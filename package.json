@@ -1,0 +1,25 @@
+{
+  "name": "portal-grupo-sete",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Portal Grupo Sete: lavouras e produtividade com dados da SSCrop (safra, fazenda, cultura, talhão, área, variedade, colheita).",
+  "main": "index.js",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "peerDependencies": {
+    "express": ">=4.18"
+  },
+  "scripts": {
+    "test": "node --test",
+    "sondar": "node --env-file=.env scripts/sondar.js",
+    "dev": "node --env-file=.env dev/servidor.js"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
+    "esbuild": "^0.28.2",
+    "express": "^4.22.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

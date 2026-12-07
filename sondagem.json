@@ -1,0 +1,205 @@
+{
+  "endpoints": {
+    "/farms": {
+      "pagina1": 12,
+      "pagina2": 0,
+      "ignora_page": false,
+      "filtro_updated_at_funciona": true
+    },
+    "/crops": {
+      "pagina1": 15,
+      "pagina2": 0,
+      "ignora_page": false,
+      "filtro_updated_at_funciona": true
+    },
+    "/agro_activities": {
+      "pagina1": 20,
+      "pagina2": 0,
+      "ignora_page": false,
+      "filtro_updated_at_funciona": true
+    },
+    "/crop_activities": {
+      "pagina1": 9,
+      "pagina2": 0,
+      "ignora_page": false,
+      "filtro_updated_at_funciona": "erro: [sscrop] GET /api/v1/crop_activities?filters%5Bg_updated_at%5D=2999-01-01 → 500 (servidor)."
+    }
+  },
+  "cultivos": {
+    "total": 9,
+    "ativos": 9,
+    "talhoes": 64,
+    "campos_cultivo": [
+      "id",
+      "quantity",
+      "farm_id",
+      "crop_id",
+      "agro_activity_id",
+      "created_at",
+      "updated_at",
+      "cost_rate_participate",
+      "nick_name",
+      "active",
+      "agro_plots"
+    ],
+    "campos_talhao": [
+      "id",
+      "agro_plot_name",
+      "area",
+      "crop_activity_id",
+      "created_at",
+      "updated_at"
+    ]
+  },
+  "categorias_insumo": [
+    {
+      "id": 62885,
+      "nome": "Corretivo Solo",
+      "parece_semente": false
+    },
+    {
+      "id": 62888,
+      "nome": "Fertilizantes",
+      "parece_semente": false
+    },
+    {
+      "id": 62893,
+      "nome": "Sementes",
+      "parece_semente": true
+    },
+    {
+      "id": 62890,
+      "nome": "Fungicidas",
+      "parece_semente": false
+    },
+    {
+      "id": 63136,
+      "nome": "Herbicidas",
+      "parece_semente": false
+    },
+    {
+      "id": 63137,
+      "nome": "Inseticidas",
+      "parece_semente": false
+    },
+    {
+      "id": 63138,
+      "nome": "Adjuvantes",
+      "parece_semente": false
+    },
+    {
+      "id": 63140,
+      "nome": "Tratamento de Sementes",
+      "parece_semente": true
+    },
+    {
+      "id": 63461,
+      "nome": "Foliar",
+      "parece_semente": false
+    },
+    {
+      "id": 63462,
+      "nome": "Biologico",
+      "parece_semente": false
+    },
+    {
+      "id": 232570,
+      "nome": "Produto de limpeza",
+      "parece_semente": false
+    },
+    {
+      "id": 200664,
+      "nome": "Regulador de Crescimento",
+      "parece_semente": false
+    }
+  ],
+  "aplicacoes": {
+    "pagina1": 200,
+    "filtro_data_funciona": true,
+    "campos": [
+      "id",
+      "service_id",
+      "initial_date",
+      "final_date",
+      "agro_input_id",
+      "category_id",
+      "item_category",
+      "subcategory_id",
+      "item_subcategory",
+      "formulation",
+      "crop_activity_id",
+      "crop_activity_name",
+      "agro_plot_id",
+      "agro_plot_name",
+      "agro_activity_id",
+      "agro_activity_name",
+      "crop_id",
+      "crop_name",
+      "farm_id",
+      "farm_name",
+      "service_type_id",
+      "service_type_name",
+      "doc_number",
+      "flow_rate",
+      "area_applied",
+      "quantity",
+      "default_cost",
+      "medium_purchases",
+      "last_purchase",
+      "unit_cost",
+      "total_cost",
+      "unit_name",
+      "stock_point_id",
+      "stock_point_name",
+      "notes",
+      "done"
+    ],
+    "amostra": {
+      "paginas": 10,
+      "linhas": 2000,
+      "terminou": false
+    },
+    "categorias_vistas": [
+      {
+        "categoria": "62888 | Fertilizantes",
+        "linhas": 1101
+      },
+      {
+        "categoria": "63137 | Inseticidas",
+        "linhas": 269
+      },
+      {
+        "categoria": "62890 | Fungicidas",
+        "linhas": 246
+      },
+      {
+        "categoria": "63136 | Herbicidas",
+        "linhas": 206
+      },
+      {
+        "categoria": "62893 | Sementes",
+        "linhas": 53
+      },
+      {
+        "categoria": "63138 | Adjuvantes",
+        "linhas": 45
+      },
+      {
+        "categoria": "63140 | Tratamento de Sementes",
+        "linhas": 36
+      },
+      {
+        "categoria": "63462 | Biologico",
+        "linhas": 26
+      },
+      {
+        "categoria": "62885 | Corretivo Solo",
+        "linhas": 18
+      }
+    ]
+  },
+  "requisicoes": {
+    "requisicoes": 38,
+    "esperas429": 0
+  }
+}
