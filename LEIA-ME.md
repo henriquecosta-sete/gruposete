@@ -41,6 +41,9 @@ tela pela lista `SSCROP_CULTURAS_IGNORAR` (ids das culturas).
 - Área: a área plantada com semente da cultura. Sem plantio lançado, usa a área do talhão (marcado com `*`).
 - Unidade: **@/ha** (15 kg) para algodão e **sc/ha** (60 kg) para as demais; sempre também em kg/ha.
   Ajuste com `SSCROP_PESO_SACA` e `SSCROP_PESO_ARROBA`.
+- Lançamento feito com outro tipo ou sem talhão (ex.: romaneio lançado como estoque → cliente, mas que saiu direto da
+  lavoura): `SSCROP_COLHEITAS_ATRIBUIDAS=idLançamento=idTalhão` faz ele contar como colheita do talhão. Na Gran7:
+  `346818=30799` (romaneio 1088 → Pivô 01 2111).
 - Por variedade: num talhão com mais de uma variedade, a produção é dividida pela área plantada de cada uma ("rateado").
 - Resumos por cultura, variedade e fazenda: produção somada ÷ área somada, só dos talhões com colheita.
 - "⚠ plantio parcial": a semente lançada cobre menos de 90% do talhão, mas a colheita é do talhão inteiro, então a
