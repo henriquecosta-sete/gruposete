@@ -11,6 +11,16 @@ function lerFiltros(texto) {
   return filtros;
 }
 
+/** "346818=30799, 400100=30805" → { '346818': 30799, '400100': 30805 } (id do lançamento → id do talhão) */
+function lerAtribuicoes(texto) {
+  const mapa = {};
+  for (const par of String(texto || '').split(/[,;\s]+/).filter(Boolean)) {
+    const [mov, talhao] = par.split(/[=:]/).map((x) => x.trim());
+    if (/^\d+$/.test(mov || '') && /^\d+$/.test(talhao || '')) mapa[mov] = Number(talhao);
+  }
+  return mapa;
+}
+
 function lerConfig(o = {}) {
   const env = { ...process.env, ...(o.env || {}) };
   const lista = (v) => String(v || '').split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
@@ -27,6 +37,7 @@ function lerConfig(o = {}) {
     sementesCobertura: lista(env.SSCROP_SEMENTES_COBERTURA),
     sementesCultura: lista(env.SSCROP_SEMENTES_CULTURA),
     pesoSaca: Number(env.SSCROP_PESO_SACA) > 0 ? Number(env.SSCROP_PESO_SACA) : 60,
+    colheitasAtribuidas: lerAtribuicoes(env.SSCROP_COLHEITAS_ATRIBUIDAS),
     pesoArroba: Number(env.SSCROP_PESO_ARROBA) > 0 ? Number(env.SSCROP_PESO_ARROBA) : 15,
     ...(o.config || {}),
   };
@@ -39,4 +50,4 @@ function lerConfig(o = {}) {
   return cfg;
 }
 
-module.exports = { lerConfig, lerFiltros };
+module.exports = { lerConfig, lerFiltros, lerAtribuicoes };

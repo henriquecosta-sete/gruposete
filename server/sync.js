@@ -139,14 +139,19 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console }) {
   }
 
   // Colheita = movimentos de produção que saem da lavoura: tipo 1 (lavoura → cliente) e 2 (lavoura → estoque).
+  // SSCROP_COLHEITAS_ATRIBUIDAS ("idLançamento=idTalhão") conta como colheita do talhão um lançamento feito com
+  // outro tipo ou sem talhão (ex.: romaneio lançado como estoque → cliente, mas que saiu direto da lavoura).
   async function colheitas(marca) {
+    const atribuidas = cfg.colheitasAtribuidas || {};
+    const tipos = Object.keys(atribuidas).length ? [1, 2, 3] : [1, 2];
     let n = 0;
-    for (const tipo of [1, 2]) {
+    for (const tipo of tipos) {
       const paginas = api.paginar('/reports/production_moves', { params: { filters: { n_type_move: tipo } } });
       for await (const pagina of paginas) {
         const linhas = pagina
-          .filter((r) => Number(r.type_move) === tipo && r.agro_plot_id != null)
-          .map(MAPAS.colheita);
+          .filter((r) => Number(r.type_move) === tipo)
+          .filter((r) => atribuidas[r.id] || ([1, 2].includes(tipo) && r.agro_plot_id != null))
+          .map((r) => (atribuidas[r.id] ? { ...MAPAS.colheita(r), talhao_id: atribuidas[r.id] } : MAPAS.colheita(r)));
         n += await repo.gravar('sscrop_colheitas', linhas, marca);
       }
     }

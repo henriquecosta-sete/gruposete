@@ -286,3 +286,27 @@ test('idsDe aceita lista separada por vírgula, array e lixo', () => {
   assert.deepEqual(idsDe('1;DROP'), []);
   assert.deepEqual(idsDe(undefined), []);
 });
+
+test('colheitas atribuídas: lançamento de outro tipo conta no talhão configurado', async () => {
+  const { lerAtribuicoes } = require('../server/config');
+  assert.deepEqual(lerAtribuicoes('346818=30799, x=1; 5:6'), { 346818: 30799, 5: 6 });
+  const porTipo = {
+    1: [{ id: 1, type_move: 1, agro_plot_id: 10, liquid_weight: '100' }],
+    2: [{ id: 2, type_move: 2, agro_plot_id: null, liquid_weight: '50' }],
+    3: [{ id: 346818, type_move: 3, agro_plot_id: null, liquid_weight: '44020' }, { id: 9, type_move: 3, liquid_weight: '1' }],
+  };
+  const api = {
+    async *paginar(caminho, { params } = {}) {
+      if (caminho === '/reports/production_moves') yield porTipo[params.filters.n_type_move] || [];
+    },
+    listarTudo: async () => [],
+  };
+  const gravados = [];
+  const repo = {
+    iniciarExecucao: async () => ({}), finalizarExecucao: async () => {}, marcarExcluidos: async () => {},
+    gravar: async (tabela, linhas) => { if (tabela === 'sscrop_colheitas') gravados.push(...linhas); return linhas.length; },
+  };
+  const sync = criarSincronizador({ api, repo, cfg: { colheitasAtribuidas: { 346818: 30799 } }, logger: {} });
+  await sync.sincronizar();
+  assert.deepEqual(gravados.map((l) => [l.id, l.talhao_id]), [[1, 10], [346818, 30799]]);
+});
