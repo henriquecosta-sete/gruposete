@@ -7,6 +7,7 @@ import { COR, s, pedir, fmtHora } from './comum';
  */
 
 const TRACOS = {
+  busca: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4.2-4.2',
   talhao: 'M3 7l9-4 9 4-9 4-9-4zm0 5l9 4 9-4M3 17l9 4 9-4',
   area: 'M4 4h16v16H4zM4 12h16M12 4v16',
   semente: 'M12 21V11m0 0c0-4 3-7 8-7 0 5-3 7-8 7zm0 3C12 10 9 7 4 7c0 5 3 7 8 7',

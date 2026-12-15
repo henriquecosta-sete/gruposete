@@ -1,5 +1,6 @@
 import React from 'react';
 import { API, COR, pedir, s } from '../comum';
+import { Icone } from '../ui';
 
 /** Peças comuns da tela Suprimentos (fluxo de compras). */
 
@@ -76,3 +77,24 @@ export const perguntar = (texto, obrigatorio = false) => {
   if (obrigatorio && !r.trim()) { window.alert('Informe o motivo.'); return null; }
   return r.trim();
 };
+
+/**
+ * Campo de busca do formulário: lupa à esquerda, borda verde com foco e, opcional, um botão dentro do campo à direita
+ * (ex.: "Item livre"). Repassa as props ao <input> (ref incluída).
+ */
+export const CampoBusca = React.forwardRef(function CampoBusca({ acao, style, onFocus, onBlur, ...props }, ref) {
+  const [foco, setFoco] = React.useState(false);
+  return (
+    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+      <span style={{ position: 'absolute', left: 14, display: 'inline-flex', color: foco ? COR.verdeForte : COR.suave, pointerEvents: 'none' }}>
+        <Icone nome="busca" tamanho={18} />
+      </span>
+      <input ref={ref} {...props}
+        onFocus={(e) => { setFoco(true); onFocus?.(e); }} onBlur={(e) => { setFoco(false); onBlur?.(e); }}
+        style={{ ...entrada, width: '100%', height: 48, paddingLeft: 42, paddingRight: acao ? 130 : 14, fontSize: 15, borderRadius: 12,
+          background: foco ? '#fff' : '#fafcf9', border: `1.5px solid ${foco ? COR.verde : COR.borda}`, boxShadow: foco ? '0 0 0 3px #e4f4da' : 'none',
+          outline: 'none', transition: 'border-color .15s, box-shadow .15s', textTransform: 'none', letterSpacing: 0, fontWeight: 400, ...style }} />
+      {acao && <div style={{ position: 'absolute', right: 6 }}>{acao}</div>}
+    </div>
+  );
+});

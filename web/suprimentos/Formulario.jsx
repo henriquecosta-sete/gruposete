@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { COR, s, fmtNum } from '../comum';
 import { Painel } from '../ui';
-import { sup, postar, entrada, rotulo, botaoPeq, PRIORIDADE_COR, PRIORIDADE_NOME, TIPO_NOME, tdM } from './base';
+import { sup, postar, entrada, rotulo, botaoPeq, PRIORIDADE_COR, PRIORIDADE_NOME, TIPO_NOME, tdM, CampoBusca } from './base';
 
 const TIPO_SISTEMA = { I: 'Insumo', F: 'Combustível', O: 'Outros' };
 // padrões da solicitação nova (pelo nome no cadastro da SSCrop)
@@ -44,10 +44,10 @@ function CampoImobilizado({ valor, aoMudar }) {
   }
   return (
     <div style={{ position: 'relative' }}>
-      <input style={{ ...entrada, width: '100%', height: 44 }} placeholder="Procurar imobilizado: código (IMOB…), descrição, marca ou chassi" value={busca}
+      <CampoBusca placeholder="Código (IMOB…), descrição, marca ou chassi" value={busca}
         onFocus={() => setAberto(true)} onBlur={() => setTimeout(() => setAberto(false), 200)} onChange={(e) => setBusca(e.target.value)} />
       {mostrar && (
-        <div style={{ position: 'absolute', zIndex: 21, left: 0, right: 0, top: 48, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 300, overflowY: 'auto' }}>
+        <div style={{ position: 'absolute', zIndex: 21, left: 0, right: 0, top: 54, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 300, overflowY: 'auto', textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
           {!lista.length && <div style={{ padding: 12, ...s.aviso }}>Nenhuma máquina encontrada. Sincronize os cadastros se acabou de cadastrar na SSCrop.</div>}
           {lista.map((m) => (
             <button key={m.id} type="button" onMouseDown={() => { aoMudar(m); setBusca(''); setAberto(false); }}
@@ -161,19 +161,18 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
       </div>
 
       {cab.tipo === 'aplicacao' && (
-        <div style={{ ...rotulo, marginBottom: 18 }}>Imobilizado (máquina onde será aplicado)
+        <div style={{ ...rotulo, gap: 8, marginBottom: 20 }}>Imobilizado · máquina onde será aplicado
           <CampoImobilizado valor={imob} aoMudar={setImob} />
         </div>
       )}
 
-      <div style={{ position: 'relative', marginBottom: 12 }}>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input ref={refBusca} style={{ ...entrada, flex: 1, height: 44 }} placeholder="Procurar item da SSCrop: nome, código ou fabricante" value={busca}
-            onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && achados[0]) { e.preventDefault(); adicionar(achados[0]); } }} />
-          <button type="button" style={s.botaoSec} onClick={livre} disabled={!busca.trim()} title="Item que não está no cadastro da SSCrop">Item livre</button>
-        </div>
+      <div style={{ ...rotulo, gap: 8, position: 'relative', marginBottom: 14 }}>Itens da solicitação
+        <CampoBusca ref={refBusca} placeholder="Procurar no cadastro da SSCrop: nome, código ou fabricante" value={busca}
+          onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && achados[0]) { e.preventDefault(); adicionar(achados[0]); } }}
+          acao={<button type="button" style={{ ...botaoPeq, height: 36, opacity: busca.trim() ? 1 : 0.55, textTransform: 'none', letterSpacing: 0 }} onClick={livre} disabled={!busca.trim()}
+            title="Item que não está no cadastro da SSCrop: usa o texto digitado como descrição">+ Item livre</button>} />
         {busca.trim().length >= 2 && (
-          <div style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, top: 48, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 320, overflowY: 'auto' }}>
+          <div style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, top: 'calc(100% + 6px)', textTransform: 'none', letterSpacing: 0, fontWeight: 400, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 320, overflowY: 'auto' }}>
             {buscando && !achados.length && <div style={{ padding: 12, ...s.aviso }}>Procurando…</div>}
             {!buscando && !achados.length && <div style={{ padding: 12, ...s.aviso }}>Nada no cadastro da SSCrop. Use “Item livre” ou sincronize os cadastros.</div>}
             {achados.map((it) => (
