@@ -447,6 +447,8 @@ ${campo('Telefone', f.telefone)}${campo('E-mail', f.email)}${campo('Localizaçã
     logoSrc = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(__dirname, '..', '..', 'dados', 'logo-faz-sete.jpg')).toString('base64');
   } catch { logoSrc = ''; }
   const logo = logoSrc ? `<img class="logo" src="${logoSrc}" alt="Faz Sete">` : '';
+  // com o quadro de faturamento (pedido), a logo vai dentro dele; senão, no topo à direita
+  const comLogo = (corpo) => (corpo.includes('<div class="fat">') ? corpo.replace('<div class="fat">', `<div class="fat">${logo.replace('class="logo"', 'class="logo logo-fat"')}`) : logo + corpo);
 
   /** Página para imprimir/salvar em PDF (cotação para o fornecedor ou pedido de compra). */
   const pagina = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title>
@@ -462,9 +464,9 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
 .fat-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
 .maq{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px;margin:0 0 12px;background:#f7faf6}.maq-t{font-size:11px;font-weight:700;color:#3c8f25;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
 .maq-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12.5px}.maq-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
-.logo{float:right;height:56px;margin:-6px 0 8px 16px}
+.logo{float:right;height:56px;margin:-6px 0 8px 16px}.logo-fat{height:64px;margin:0 0 4px 16px}
 .botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
-@media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${logo}${corpo}
+@media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${comLogo(corpo)}
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
 
   router.get('/sup/cotacoes/:id/imprimir', logado(async (req, res) => {
