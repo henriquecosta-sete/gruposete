@@ -4,6 +4,7 @@ import { naUrl } from './ui';
 import { TELAS } from './telas';
 import { Entrar } from './suprimentos/Suprimentos';
 import { sup, postar } from './suprimentos/base';
+import Sino from './Sino';
 
 /** /status; null se o portal pede login (401: site publicado, sem sessão). */
 async function carregarStatus() {
@@ -76,6 +77,7 @@ export default function Portal() {
         </nav>
         {sessao && (
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 14, fontSize: 14, color: COR.suave }}>
+            {status?.pode_ver_suprimentos && <Sino />}
             <span>{sessao.nome}</span>
             <button type="button" onClick={sair} style={{ border: `1px solid ${COR.borda}`, background: '#fff', borderRadius: 8,
               padding: '6px 12px', fontSize: 13, fontWeight: 600, color: COR.texto, cursor: 'pointer', fontFamily: FONTE }}>Sair</button>

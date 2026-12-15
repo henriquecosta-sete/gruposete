@@ -35,6 +35,25 @@ test('alçada: limite por valor, vazio = sem limite', () => {
   assert.ok(!F.podeAprovarPedido({ papeis: 'comprador', alcada: null }, 10));
 });
 
+test('notificação: a etapa chega para quem age nela', () => {
+  const solic = { id: 'u1', papeis: 'solicitante' };
+  const aprov = { id: 'u2', papeis: 'aprovador' };
+  const comp = { id: 'u3', papeis: 'comprador' };
+  const alc = { id: 'u4', papeis: 'aprovador_pedido', alcada: 1000 };
+  const card = (etapa, extra = {}) => ({ etapa, status: 'x', solicitante_id: 'u1', pedidos: [], ...extra });
+  assert.equal(F.acaoPara(solic, card('rascunho')), null);
+  assert.equal(F.acaoPara(solic, card(null, { status: 'reprovada' })), 'Corrigir e reenviar');
+  assert.equal(F.acaoPara(aprov, card(null, { status: 'reprovada' })), null);
+  assert.equal(F.acaoPara(aprov, card('aprovacao')), 'Aprovar a solicitação');
+  assert.equal(F.acaoPara(aprov, card('aprovacao', { solicitante_id: 'u2' })), null); // não aprova a própria
+  assert.equal(F.acaoPara(solic, card('aprovacao')), null);
+  assert.equal(F.acaoPara(comp, card('cotar')), 'Abrir a cotação');
+  assert.equal(F.acaoPara(comp, card('mapa')), 'Escolher e gerar os pedidos');
+  assert.equal(F.acaoPara(alc, card('aprovacao_pedido', { pedidos: [{ status: 'em_aprovacao', valor_brl: 900 }] })), 'Aprovar o pedido');
+  assert.equal(F.acaoPara(alc, card('aprovacao_pedido', { pedidos: [{ status: 'em_aprovacao', valor_brl: 5000 }] })), null); // acima da alçada
+  assert.equal(F.acaoPara({ id: 'a', papeis: 'admin' }, card('cotacao')), 'Lançar as propostas');
+});
+
 test('mapa: menor preço por item e sugestão (US$ convertido pelo dólar)', () => {
   const itens = [{ ordem: 1, descricao: 'A', quantidade: 10 }, { ordem: 2, descricao: 'B', quantidade: 2 }];
   const fs2 = [{ id: 'f1', nome: 'Um', moeda: 'R$', respondeu: 1 }, { id: 'f2', nome: 'Dois', moeda: 'US$', respondeu: 1 }];

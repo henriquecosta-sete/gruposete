@@ -143,6 +143,15 @@ valor e itens.
 **Excluir solicitação**: o administrador, enquanto não há pedido aprovado; quem pediu, enquanto em rascunho, em
 aprovação ou reprovada. Confirma digitando o número (SC-…); apaga tudo que é dela.
 
+**Notificação de etapa** (sino no topo do portal, `web/Sino.jsx`): quando uma solicitação chega numa etapa em que o
+usuário age, ela aparece no sino com o número de pendências (também na aba do navegador, "(2) Portal…"). Quem age:
+aprovador (aprovar a solicitação, menos a própria), comprador (abrir a cotação, lançar as propostas, escolher e gerar
+os pedidos), aprovador de pedido dentro da alçada (aprovar o pedido) e quem pediu (corrigir a reprovada); o
+administrador age em todas. Regra em `fluxo.acaoPara`, rota `GET /sup/pendencias`; o cartão do quadro mostra
+"Com você: …" e "Minhas pendências" usa a mesma regra. O sino confere a cada minuto e ao voltar para a aba; com a
+permissão do navegador (pedida no primeiro clique no sino), uma etapa nova mostra o aviso do sistema. E-mail e
+WhatsApp ainda não.
+
 Arquivos: `server/rotas/suprimentos.js` (rotas em `/sup`, JSON de até 15 MB só nelas, para os arquivos em base64),
 `server/suprimentos/fluxo.js` (regras puras: etapas, mapa, alçada, sugestão de NF), `server/suprimentos/repo.js`
 (banco), `server/suprimentos/xlsx.js` (gera e lê .xlsx sem dependências), `web/suprimentos/`. Anexos ficam no banco

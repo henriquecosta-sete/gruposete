@@ -122,6 +122,26 @@ function podeAprovarPedido(u, valorBrl) {
   return u.alcada == null || u.alcada === '' || Number(u.alcada) >= Number(valorBrl) - 0.005;
 }
 
+/**
+ * O que o usuário precisa fazer na solicitação (cartão do painel), ou null se não é com ele. Base das notificações
+ * ("chegou uma etapa para você"): o sino do portal e "Minhas pendências". card: { etapa, status, solicitante_id,
+ * pedidos: [{ status, valor_brl }] }. O rascunho não entra (é da própria pessoa, ainda não foi enviado).
+ */
+function acaoPara(u, card) {
+  if (!u || !card) return null;
+  const dono = card.solicitante_id === u.id;
+  if (card.status === 'reprovada') return dono ? 'Corrigir e reenviar' : null;
+  switch (card.etapa) {
+    case 'aprovacao': return tem(u, 'aprovador') && (!dono || tem(u, 'admin')) ? 'Aprovar a solicitação' : null;
+    case 'cotar': return tem(u, 'comprador') ? 'Abrir a cotação' : null;
+    case 'cotacao': return tem(u, 'comprador') ? 'Lançar as propostas' : null;
+    case 'mapa': return tem(u, 'comprador') ? 'Escolher e gerar os pedidos' : null;
+    case 'aprovacao_pedido':
+      return (card.pedidos || []).some((p) => p.status === 'em_aprovacao' && podeAprovarPedido(u, p.valor_brl)) ? 'Aprovar o pedido' : null;
+    default: return null;
+  }
+}
+
 const raizDoc = (d) => String(d || '').replace(/\D/g, '').slice(0, 8);
 // palavras de razão social que não identificam o fornecedor (LTDA, COMERCIO, MAQUINAS...)
 const GENERICAS = new Set(['LTDA', 'LTD', 'SA', 'S/A', 'ME', 'EPP', 'EIRELI', 'CIA', 'COMERCIO', 'COMERCIAL', 'INDUSTRIA', 'SERVICOS', 'AGRICOLA', 'AGRICOLAS', 'MAQUINAS', 'EQUIPAMENTOS', 'DISTRIBUIDORA', 'PECAS', 'AGRO', 'AGROPECUARIA', 'BRASIL', 'IMPORTACAO', 'EXPORTACAO', 'TRANSPORTES', 'FILIAL', 'MATRIZ', 'DOS', 'DAS', 'POSTO']);
@@ -197,4 +217,4 @@ function situacaoLogistica(saldos) {
 
 const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
 
-module.exports = { DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { acaoPara, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

@@ -14,8 +14,6 @@ import Logistica from './Logistica';
  */
 
 const ORDEM_PRIORIDADE = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
-// quem age em cada etapa (para "Minhas pendências")
-const QUEM_AGE = { rascunho: 'solicitante', aprovacao: 'aprovador', cotar: 'comprador', cotacao: 'comprador', mapa: 'comprador', aprovacao_pedido: 'aprovador_pedido' };
 
 /** Login (também usado pelo portal publicado, em web/Portal.jsx: os usuários são os mesmos). */
 export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' }) {
@@ -54,6 +52,7 @@ function Cartao({ c, aoAbrir }) {
       <div style={{ fontSize: 12.5, color: COR.suave }}>{TIPO_NOME[c.tipo]} · {c.n_itens} {c.n_itens === 1 ? 'item' : 'itens'} · {c.solicitante}</div>
       {c.imobilizado && <div style={{ fontSize: 12, color: COR.texto, background: COR.fundo, borderRadius: 6, padding: '3px 6px' }}>🚜 {c.imobilizado}</div>}
       {c.status === 'reprovada' && <Etiqueta texto="Reprovada: corrigir" cor={COR.vermelho} fundo="#fdecea" />}
+      {c.acao && <div style={{ fontSize: 12, fontWeight: 700, color: '#3c8f25' }}>● Com você: {c.acao.toLowerCase()}</div>}
       {c.pedidos.length > 0 && <div style={{ fontSize: 12.5 }}>{c.pedidos.map((p) => p.fornecedor).join(', ')} · <b>{fmtMoeda(c.valor_brl, 'R$', { compacto: true })}</b></div>}
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: dias > 3 ? '#9a5800' : COR.suave }}>
         <span>{c.etapa === 'concluida' ? `concluída ${fmtData(c.desde)}` : `${dias} dia(s) na etapa`}</span>
@@ -85,6 +84,8 @@ export default function Suprimentos() {
   const eu = sessao?.usuario;
   useEffect(() => { if (eu) sup('/cadastros').then(setCad).catch((e) => setErro(e.message)); }, [eu?.id]);
   useEffect(() => { if (eu && aba === 'fluxo' && !aberta) sup('/painel').then(setPainel).catch((e) => setErro(e.message)); }, [eu?.id, aba, aberta, recarga]);
+  // algo pode ter mudado no fluxo: o sino do portal confere de novo
+  useEffect(() => { window.dispatchEvent(new Event('gs-pendencias')); }, [aberta, recarga]);
   useEffect(() => { if (eu) sup('/pedidos-aprovados').then((r) => setSemNf(r.pedidos.filter((p) => !p.nota_chave).length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
   // pendências de logística: pedidos a receber + romaneios em trânsito
   useEffect(() => { if (eu) sup('/logistica').then((r) => setNLog(r.pedidos.filter((p) => p.saldos.some((x) => x.a_receber > 0)).length + r.envios.filter((e) => e.status === 'em_transito').length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
@@ -102,7 +103,7 @@ export default function Suprimentos() {
   const cards = useMemo(() => {
     const t = busca.trim().toLowerCase();
     return (painel?.cards || []).filter((c) => (!t || [c.numero, c.solicitante, ...c.pedidos.map((p) => p.fornecedor)].join(' ').toLowerCase().includes(t))
-      && (!minhas || (pode(QUEM_AGE[c.etapa || 'rascunho']) && (c.etapa !== 'rascunho' || c.solicitante_id === eu.id))))
+      && (!minhas || c.acao))
       .sort((a, b) => (ORDEM_PRIORIDADE[a.prioridade] - ORDEM_PRIORIDADE[b.prioridade]) || String(a.desde).localeCompare(String(b.desde)));
   }, [painel, busca, minhas, eu]);
 
@@ -112,7 +113,8 @@ export default function Suprimentos() {
   const colunas = (cad?.etapas || painel?.etapas || []).filter((e) => verFim || e.id !== 'concluida');
   const porEtapa = (id) => cards.filter((c) => (c.etapa || (c.status === 'reprovada' ? 'rascunho' : null)) === id);
   const abertos = (painel?.cards || []).filter((c) => c.etapa && c.etapa !== 'concluida');
-  const pendentes = abertos.filter((c) => pode(QUEM_AGE[c.etapa]) && (c.etapa !== 'rascunho' || c.solicitante_id === eu.id));
+  // o que chegou para o usuário (a mesma regra do sino do portal: acao vem do servidor)
+  const pendentes = (painel?.cards || []).filter((c) => c.acao);
 
   const abrir = (id) => { setAberta(id); setAba('fluxo'); window.scrollTo(0, 0); };
 

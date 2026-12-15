@@ -187,7 +187,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
   router.get('/sup/fornecedores', logado(async (req, res) => res.json({ fornecedores: await repo.fornecedoresConhecidos(String(req.query.q || '').slice(0, 60)) })));
 
   // --- painel do fluxo
-  router.get('/sup/painel', logado(async (req, res) => {
+  /** Cartões do painel (uma solicitação cada), com a ação que cabe ao usuário (acao: null se não é com ele). */
+  async function montarCards(u) {
     const [sols, cots, peds, hist] = await Promise.all([repo.solicitacoes.listar(), repo.cotacoes.todas(), repo.pedidos.todos(), repo.historico.todos()]);
     const desde = new Map(); // solicitação → quando entrou na etapa atual (último registro do histórico)
     for (const h of hist) desde.set(h.solicitacao_id, h.em);
@@ -201,7 +202,22 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
         pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0 })),
         valor_brl: ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0) };
     });
-    res.json({ cards, etapas: F.ETAPAS, usuario: { ...req.sup, papeis: [...F.papeisDe(req.sup)] } });
+    for (const c of cards) c.acao = F.acaoPara(u, c);
+    return cards;
+  }
+
+  router.get('/sup/painel', logado(async (req, res) => {
+    res.json({ cards: await montarCards(req.sup), etapas: F.ETAPAS, usuario: { ...req.sup, papeis: [...F.papeisDe(req.sup)] } });
+  }));
+
+  /** Etapas que chegaram para o usuário (sino do portal): as mais urgentes e antigas primeiro. */
+  const ORDEM_PRIORIDADE = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
+  router.get('/sup/pendencias', logado(async (req, res) => {
+    const itens = (await montarCards(req.sup)).filter((c) => c.acao)
+      .sort((a, b) => ((ORDEM_PRIORIDADE[a.prioridade] ?? 2) - (ORDEM_PRIORIDADE[b.prioridade] ?? 2)) || String(a.desde).localeCompare(String(b.desde)))
+      .map((c) => ({ id: c.id, numero: c.numero, acao: c.acao, etapa: c.etapa, prioridade: c.prioridade, solicitante: c.solicitante, desde: c.desde,
+        imobilizado: c.imobilizado, valor_brl: c.valor_brl }));
+    res.json({ total: itens.length, itens });
   }));
 
   // --- detalhe da solicitação (tudo do fluxo dela)
