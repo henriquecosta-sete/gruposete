@@ -274,6 +274,7 @@ export default function GestaoAlgodao() {
           <CampoParam rotulo="Produtividade padrão (@/ha caroço)" valor={params.produtividade} aoSalvar={(v) => salvarParams({ ...params, produtividade: v })} />
           <CampoParam rotulo="Rendimento de pluma (%)" valor={params.rendimento_pluma} aoSalvar={(v) => salvarParams({ ...params, rendimento_pluma: v })} />
           <CampoParam rotulo="Rendimento de caroço (%)" valor={params.rendimento_caroco} aoSalvar={(v) => salvarParams({ ...params, rendimento_caroco: v })} />
+          <CampoParam rotulo="Peso do rolinho (kg caroço)" valor={params.peso_rolinho} aoSalvar={(v) => salvarParams({ ...params, peso_rolinho: v })} />
         </div>
         <ResumoProducao volume={volume} />
         <div style={{ overflowX: 'auto' }}>
@@ -673,7 +674,10 @@ function ResumoProducao({ volume }) {
         <div style={op}>×</div>
         <div style={caixa}><div style={rot}>Produtividade</div><div style={grande}>{fmtNum(p.caroco_ha, 0)} @/ha</div><div style={peq}>algodão em caroço</div></div>
         <div style={op}>=</div>
-        <div style={caixa}><div style={rot}>Algodão em caroço</div><div style={grande}>{fmtNum(kgCaroco / 1000, 1)} t</div><div style={peq}>{t(p.caroco, kgCaroco)}</div></div>
+        <div style={caixa}>
+          <div style={rot}>Algodão em caroço</div><div style={grande}>{fmtNum(kgCaroco / 1000, 1)} t</div><div style={peq}>{t(p.caroco, kgCaroco)}</div>
+          {p.rolinhos != null && <div style={{ ...peq, color: COR.texto, fontWeight: 700 }}>≈ {fmtNum(p.rolinhos, 0)} rolinhos de {fmtNum(par.peso_rolinho, 0)} kg</div>}
+        </div>
         <div style={op}>→</div>
         <div style={{ ...caixa, background: COR.verdeClaro, borderColor: COR.verde }}>
           <div style={rot}>Pluma ({fmtNum(par.rendimento_pluma, 1)}%)</div><div style={grande}>{fmtNum(kgPluma / 1000, 1)} t</div><div style={peq}>{t(p.pluma, kgPluma)}</div>

@@ -1,0 +1,285 @@
+'use strict';
+/**
+ * Banco do fluxo de compras (tabelas sup_*), pela mesma função `query(sql, params)` do módulo. Placeholders `?`.
+ */
+
+const crypto = require('node:crypto');
+const { palavrasNome } = require('./fluxo');
+
+const agora = () => new Date().toISOString();
+const novoId = () => crypto.randomUUID();
+
+function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
+  function q(sql, params = []) {
+    let texto = sql;
+    if (dialeto === 'postgres') { let n = 0; texto = sql.replace(/\?/g, () => `$${++n}`); }
+    return Promise.resolve(query(texto, params)).then((r) => (Array.isArray(r) ? r : []));
+  }
+  const um = async (sql, params) => (await q(sql, params))[0] || null;
+  /** INSERT de um objeto (colunas = chaves). */
+  const inserir = (tabela, obj) => {
+    const cols = Object.keys(obj);
+    return q(`INSERT INTO ${tabela} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => obj[c]));
+  };
+  /** UPDATE de um objeto pela chave `id`. */
+  const atualizar = (tabela, id, obj) => {
+    const cols = Object.keys(obj);
+    if (!cols.length) return Promise.resolve([]);
+    return q(`UPDATE ${tabela} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => obj[c]), id]);
+  };
+
+  // --- usuários e sessões
+  const usuarios = {
+    contar: async () => Number((await um('SELECT COUNT(*) AS n FROM sup_usuarios'))?.n || 0),
+    listar: () => q('SELECT id, nome, email, papeis, alcada, ativo, criado_em FROM sup_usuarios ORDER BY nome'),
+    porEmail: (email) => um('SELECT * FROM sup_usuarios WHERE LOWER(email) = ?', [String(email).toLowerCase()]),
+    porId: (id) => um('SELECT id, nome, email, papeis, alcada, ativo FROM sup_usuarios WHERE id = ?', [id]),
+    criar: async (u) => { const id = novoId(); await inserir('sup_usuarios', { id, ...u, criado_em: agora() }); return id; },
+    atualizar: (id, u) => atualizar('sup_usuarios', id, u),
+  };
+  const sessoes = {
+    criar: (tokenHash, usuarioId, dias = 7) => inserir('sup_sessoes', { token_hash: tokenHash, usuario_id: usuarioId, criado_em: agora(),
+      expira_em: new Date(Date.now() + dias * 86400000).toISOString() }),
+    usuario: (tokenHash) => um(`SELECT u.id, u.nome, u.email, u.papeis, u.alcada, u.ativo FROM sup_sessoes s JOIN sup_usuarios u ON u.id = s.usuario_id
+      WHERE s.token_hash = ? AND s.expira_em > ? AND u.ativo = 1`, [tokenHash, agora()]),
+    apagar: (tokenHash) => q('DELETE FROM sup_sessoes WHERE token_hash = ?', [tokenHash]),
+    apagarDoUsuario: (usuarioId) => q('DELETE FROM sup_sessoes WHERE usuario_id = ?', [usuarioId]),
+  };
+
+  /** Próximo número do tipo (SC, CT, PC). */
+  async function proximoNumero(tipo) {
+    const atual = await um('SELECT ultimo FROM sup_numeracao WHERE tipo = ?', [tipo]);
+    if (!atual) { await inserir('sup_numeracao', { tipo, ultimo: 1 }); return 1; }
+    await q('UPDATE sup_numeracao SET ultimo = ultimo + 1 WHERE tipo = ?', [tipo]);
+    return Number((await um('SELECT ultimo FROM sup_numeracao WHERE tipo = ?', [tipo])).ultimo);
+  }
+
+  // --- cadastros da SSCrop
+  /** Itens compráveis (insumos, combustíveis e outros estoques), com a categoria e a unidade. */
+  const itensSscrop = (texto = '', limite = 40) => {
+    const t = `%${String(texto).trim().toLowerCase()}%`;
+    return q(`SELECT t.id, t.nome, t.tipo_sistema, t.fabricante, c.nome AS categoria, un.sigla AS unidade, un.nome AS unidade_nome
+      FROM sscrop_tipos_despesa t LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id LEFT JOIN sscrop_unidades un ON un.id = t.unidade_id
+      WHERE t.excluido_em IS NULL AND t.e_categoria = 0 AND t.ativo = 1 AND t.tipo_sistema IN ('I', 'F', 'O')
+        AND (LOWER(t.nome) LIKE ? OR CAST(t.id AS ${dialeto === 'postgres' ? 'VARCHAR(20)' : 'CHAR(20)'}) = ? OR LOWER(COALESCE(t.fabricante, '')) LIKE ?)
+      ORDER BY t.nome LIMIT ${Number(limite) || 40}`, [t, String(texto).trim(), t]);
+  };
+  /** Máquinas/imobilizado (tipos de despesa do grupo Máquinas): código, descrição, marca, chassi e ano. */
+  const COLS_MAQ = 't.id, t.nome AS descricao, t.imobilizado AS codigo, t.marca, t.chassi, t.ano_fabricacao, t.tipo_maquina, t.ativo';
+  const maquinas = (texto = '', limite = 500) => {
+    const t = `%${String(texto).trim().toLowerCase()}%`;
+    return q(`SELECT ${COLS_MAQ} FROM sscrop_tipos_despesa t
+      WHERE t.excluido_em IS NULL AND t.e_categoria = 0 AND t.tipo_sistema = 'M' AND t.ativo = 1
+        AND (LOWER(t.nome) LIKE ? OR LOWER(COALESCE(t.imobilizado, '')) LIKE ? OR LOWER(COALESCE(t.chassi, '')) LIKE ? OR LOWER(COALESCE(t.marca, '')) LIKE ?)
+      ORDER BY CASE WHEN t.imobilizado IS NULL THEN 1 ELSE 0 END, t.imobilizado, t.nome LIMIT ${Number(limite) || 500}`, [t, t, t, t]);
+  };
+  const maquina = (id) => um(`SELECT ${COLS_MAQ} FROM sscrop_tipos_despesa t WHERE t.id = ?`, [id]);
+  const cadastros = async () => ({
+    fazendas: await q('SELECT id, nome FROM sscrop_fazendas WHERE excluido_em IS NULL ORDER BY nome'),
+    safras: await q('SELECT id, nome, padrao, encerrada FROM sscrop_safras WHERE excluido_em IS NULL ORDER BY data_inicial DESC'),
+    pontos_estoque: await q('SELECT id, nome, usado_em FROM sscrop_pontos_estoque WHERE excluido_em IS NULL AND ativo = 1 ORDER BY nome'),
+  });
+  const dolarPtax = async () => Number((await um("SELECT valor FROM sscrop_dolar WHERE codigo = 'PTAX' AND excluido_em IS NULL"))?.valor) || null;
+  /** Fornecedores conhecidos (das notas de compra): nome e CNPJ, os mais recentes primeiro. */
+  const fornecedoresConhecidos = (texto = '') => {
+    const t = `%${String(texto).trim().toLowerCase()}%`;
+    return q(`SELECT fornecedor AS nome, fornecedor_doc AS documento, MAX(emissao) AS ultima FROM sscrop_notas_compra
+      WHERE excluido_em IS NULL AND fornecedor IS NOT NULL AND (LOWER(fornecedor) LIKE ? OR fornecedor_doc LIKE ?)
+      GROUP BY fornecedor, fornecedor_doc ORDER BY MAX(emissao) DESC LIMIT 20`, [t, t]);
+  };
+
+  // --- solicitações
+  const solicitacoes = {
+    listar: () => q(`SELECT s.*, u.nome AS solicitante, a.nome AS aprovador,
+      (SELECT COUNT(*) FROM sup_solicitacao_itens i WHERE i.solicitacao_id = s.id) AS n_itens
+      FROM sup_solicitacoes s LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_usuarios a ON a.id = s.aprovado_por
+      ORDER BY s.numero DESC`),
+    obter: (id) => um(`SELECT s.*, u.nome AS solicitante, a.nome AS aprovador FROM sup_solicitacoes s
+      LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_usuarios a ON a.id = s.aprovado_por WHERE s.id = ?`, [id]),
+    itens: (id) => q('SELECT * FROM sup_solicitacao_itens WHERE solicitacao_id = ? ORDER BY ordem', [id]),
+    criar: async (s, itens) => {
+      const id = novoId();
+      await inserir('sup_solicitacoes', { id, numero: await proximoNumero('SC'), ...s, criado_em: agora(), atualizado_em: agora() });
+      await solicitacoes.gravarItens(id, itens);
+      return id;
+    },
+    atualizar: (id, s) => atualizar('sup_solicitacoes', id, { ...s, atualizado_em: agora() }),
+    /** Exclui a solicitação e tudo dela (cotação, fornecedores, preços, pedidos, anexos e histórico). */
+    excluir: async (id) => {
+      const cot = await um('SELECT id FROM sup_cotacoes WHERE solicitacao_id = ?', [id]);
+      const peds = await q('SELECT id FROM sup_pedidos WHERE solicitacao_id = ?', [id]);
+      for (const p of peds) {
+        // eslint-disable-next-line no-await-in-loop
+        await q('DELETE FROM sup_pedido_itens WHERE pedido_id = ?', [p.id]);
+        // eslint-disable-next-line no-await-in-loop
+        await q("DELETE FROM sup_anexos WHERE entidade = 'pedido' AND entidade_id = ?", [p.id]);
+      }
+      await q('DELETE FROM sup_pedidos WHERE solicitacao_id = ?', [id]);
+      if (cot) {
+        await q("DELETE FROM sup_anexos WHERE entidade = 'fornecedor' AND entidade_id IN (SELECT id FROM sup_cotacao_fornecedores WHERE cotacao_id = ?)", [cot.id]);
+        await q('DELETE FROM sup_cotacao_precos WHERE cotacao_id = ?', [cot.id]);
+        await q('DELETE FROM sup_cotacao_fornecedores WHERE cotacao_id = ?', [cot.id]);
+        await q('DELETE FROM sup_cotacoes WHERE id = ?', [cot.id]);
+      }
+      await q("DELETE FROM sup_anexos WHERE entidade = 'solicitacao' AND entidade_id = ?", [id]);
+      await q('DELETE FROM sup_solicitacao_itens WHERE solicitacao_id = ?', [id]);
+      await q('DELETE FROM sup_historico WHERE solicitacao_id = ?', [id]);
+      await q('DELETE FROM sup_solicitacoes WHERE id = ?', [id]);
+    },
+    gravarItens: async (id, itens) => {
+      await q('DELETE FROM sup_solicitacao_itens WHERE solicitacao_id = ?', [id]);
+      let ordem = 0;
+      for (const it of itens) {
+        ordem += 1;
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('sup_solicitacao_itens', { solicitacao_id: id, ordem, item_id: it.item_id || null, codigo: it.codigo || null,
+          descricao: it.descricao, unidade: it.unidade || null, quantidade: it.quantidade, observacao: it.observacao || null });
+      }
+    },
+  };
+
+  // --- cotações
+  const cotacoes = {
+    daSolicitacao: (solId) => um('SELECT * FROM sup_cotacoes WHERE solicitacao_id = ?', [solId]),
+    todas: () => q('SELECT * FROM sup_cotacoes'),
+    obter: (id) => um('SELECT * FROM sup_cotacoes WHERE id = ?', [id]),
+    criar: async (c) => { const id = novoId(); await inserir('sup_cotacoes', { id, numero: await proximoNumero('CT'), ...c, criado_em: agora() }); return id; },
+    atualizar: (id, c) => atualizar('sup_cotacoes', id, c),
+    fornecedores: (id) => q('SELECT * FROM sup_cotacao_fornecedores WHERE cotacao_id = ? ORDER BY nome', [id]),
+    fornecedor: (id) => um('SELECT * FROM sup_cotacao_fornecedores WHERE id = ?', [id]),
+    addFornecedor: async (f) => { const id = novoId(); await inserir('sup_cotacao_fornecedores', { id, ...f }); return id; },
+    atualizarFornecedor: (id, f) => atualizar('sup_cotacao_fornecedores', id, f),
+    removerFornecedor: async (id) => { await q('DELETE FROM sup_cotacao_precos WHERE fornecedor_id = ?', [id]); await q('DELETE FROM sup_cotacao_fornecedores WHERE id = ?', [id]); },
+    precos: (id) => q('SELECT * FROM sup_cotacao_precos WHERE cotacao_id = ?', [id]),
+    gravarPrecos: async (cotacaoId, fornecedorId, precos) => {
+      await q('DELETE FROM sup_cotacao_precos WHERE cotacao_id = ? AND fornecedor_id = ?', [cotacaoId, fornecedorId]);
+      for (const p of precos) {
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('sup_cotacao_precos', { cotacao_id: cotacaoId, fornecedor_id: fornecedorId, ordem: p.ordem, preco_unitario: p.preco_unitario,
+          quantidade: p.quantidade ?? null, marca: p.marca || null, observacao: p.observacao || null, escolhido: 0 });
+      }
+    },
+    /** escolhas: [{ ordem, fornecedor_id | null }]: marca o preço escolhido de cada item. */
+    escolher: async (cotacaoId, escolhas) => {
+      await q('UPDATE sup_cotacao_precos SET escolhido = 0 WHERE cotacao_id = ?', [cotacaoId]);
+      for (const e of escolhas.filter((x) => x.fornecedor_id)) {
+        // eslint-disable-next-line no-await-in-loop
+        await q('UPDATE sup_cotacao_precos SET escolhido = 1 WHERE cotacao_id = ? AND fornecedor_id = ? AND ordem = ?', [cotacaoId, e.fornecedor_id, e.ordem]);
+      }
+    },
+  };
+
+  // --- pedidos
+  const pedidos = {
+    daSolicitacao: (solId) => q(`SELECT p.*, a.nome AS aprovador, c.nome AS comprador FROM sup_pedidos p LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
+      LEFT JOIN sup_usuarios c ON c.id = p.criado_por WHERE p.solicitacao_id = ? ORDER BY p.numero`, [solId]),
+    todos: () => q(`SELECT p.*, a.nome AS aprovador FROM sup_pedidos p LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por ORDER BY p.numero DESC`),
+    obter: (id) => um('SELECT * FROM sup_pedidos WHERE id = ?', [id]),
+    /** Pedidos aprovados (com ou sem NF), com a solicitação e a nota ligada. */
+    aprovados: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
+        p.prazo_entrega_dias, a.nome AS aprovador, s.numero AS sol_numero, s.tipo, s.prioridade, s.imobilizado_codigo, s.imobilizado_descricao,
+        s.imobilizado_id, s.ponto_estoque_id, s.fazenda_id, s.solicitante_id, s.necessidade_em, u.nome AS solicitante,
+        n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor
+      FROM sup_pedidos p JOIN sup_solicitacoes s ON s.id = p.solicitacao_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
+      LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
+      WHERE p.status IN ('aprovado', 'faturado') ORDER BY p.aprovado_em DESC`),
+    itens: (id) => q('SELECT * FROM sup_pedido_itens WHERE pedido_id = ? ORDER BY ordem', [id]),
+    itensDe: (ids) => (ids.length ? q(`SELECT * FROM sup_pedido_itens WHERE pedido_id IN (${ids.map(() => '?').join(', ')}) ORDER BY pedido_id, ordem`, ids) : Promise.resolve([])),
+    criar: async (p, itens) => {
+      const id = novoId();
+      await inserir('sup_pedidos', { id, numero: await proximoNumero('PC'), ...p, criado_em: agora() });
+      let ordem = 0;
+      for (const it of itens) {
+        ordem += 1;
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('sup_pedido_itens', { pedido_id: id, ordem, ...it });
+      }
+      return id;
+    },
+    atualizar: (id, p) => atualizar('sup_pedidos', id, p),
+  };
+
+  // --- fase 2: recebimento (no almoxarifado) e envio ao destino
+  const recebimentos = {
+    criar: async (r, itens) => {
+      const id = novoId();
+      await inserir('sup_recebimentos', { id, numero: await proximoNumero('RC'), ...r, recebido_em: agora() });
+      for (const it of itens) {
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('sup_recebimento_itens', { recebimento_id: id, ordem: it.ordem, quantidade: it.quantidade, divergencia: it.divergencia || 'ok', observacao: it.observacao || null });
+      }
+      return id;
+    },
+    /** Recebimentos (com o nome de quem recebeu) dos pedidos dados; [] = todos. */
+    lista: (pedidoIds = null) => q(`SELECT r.*, u.nome AS recebedor FROM sup_recebimentos r LEFT JOIN sup_usuarios u ON u.id = r.recebido_por
+      ${pedidoIds ? (pedidoIds.length ? `WHERE r.pedido_id IN (${pedidoIds.map(() => '?').join(', ')})` : 'WHERE 1 = 0') : ''} ORDER BY r.recebido_em`, pedidoIds || []),
+    itens: (ids) => (ids.length ? q(`SELECT i.*, r.pedido_id FROM sup_recebimento_itens i JOIN sup_recebimentos r ON r.id = i.recebimento_id
+      WHERE i.recebimento_id IN (${ids.map(() => '?').join(', ')}) ORDER BY i.ordem`, ids) : Promise.resolve([])),
+  };
+  const envios = {
+    criar: async (e, itens) => {
+      const id = novoId();
+      await inserir('sup_envios', { id, numero: await proximoNumero('RM'), ...e, status: 'em_transito', enviado_em: agora() });
+      let linha = 0;
+      for (const it of itens) {
+        linha += 1;
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('sup_envio_itens', { envio_id: id, linha, pedido_id: it.pedido_id, ordem: it.ordem, descricao: it.descricao, unidade: it.unidade || null, quantidade: it.quantidade });
+      }
+      return id;
+    },
+    obter: (id) => um(`SELECT e.*, u.nome AS expedidor, c.nome AS recebedor FROM sup_envios e LEFT JOIN sup_usuarios u ON u.id = e.enviado_por
+      LEFT JOIN sup_usuarios c ON c.id = e.entregue_por WHERE e.id = ?`, [id]),
+    atualizar: (id, e) => atualizar('sup_envios', id, e),
+    lista: (solicitacaoIds = null) => q(`SELECT e.*, u.nome AS expedidor, c.nome AS recebedor FROM sup_envios e LEFT JOIN sup_usuarios u ON u.id = e.enviado_por
+      LEFT JOIN sup_usuarios c ON c.id = e.entregue_por
+      ${solicitacaoIds ? (solicitacaoIds.length ? `WHERE e.solicitacao_id IN (${solicitacaoIds.map(() => '?').join(', ')})` : 'WHERE 1 = 0') : ''} ORDER BY e.enviado_em DESC`, solicitacaoIds || []),
+    /** Itens dos envios (com a situação do envio), dos pedidos dados; null = todos. */
+    itens: (pedidoIds = null) => q(`SELECT i.*, e.status, e.numero AS envio_numero FROM sup_envio_itens i JOIN sup_envios e ON e.id = i.envio_id
+      WHERE e.status <> 'cancelado' ${pedidoIds ? (pedidoIds.length ? `AND i.pedido_id IN (${pedidoIds.map(() => '?').join(', ')})` : 'AND 1 = 0') : ''} ORDER BY i.envio_id, i.linha`, pedidoIds || []),
+    itensDo: (envioId) => q('SELECT * FROM sup_envio_itens WHERE envio_id = ? ORDER BY linha', [envioId]),
+    conferirItem: (envioId, linha, c) => q('UPDATE sup_envio_itens SET quantidade_recebida = ?, divergencia = ?, obs_chegada = ? WHERE envio_id = ? AND linha = ?',
+      [c.quantidade_recebida, c.divergencia, c.obs_chegada || null, envioId, linha]),
+  };
+
+  // --- anexos e histórico
+  const anexos = {
+    listar: (entidade, ids) => (ids.length ? q(`SELECT id, entidade, entidade_id, nome, tipo, tamanho, enviado_por, enviado_em FROM sup_anexos
+      WHERE entidade = ? AND entidade_id IN (${ids.map(() => '?').join(', ')}) ORDER BY enviado_em`, [entidade, ...ids]) : Promise.resolve([])),
+    obter: (id) => um('SELECT * FROM sup_anexos WHERE id = ?', [id]),
+    criar: async (a) => { const id = novoId(); await inserir('sup_anexos', { id, ...a, enviado_em: agora() }); return id; },
+    remover: (id) => q('DELETE FROM sup_anexos WHERE id = ?', [id]),
+  };
+  const historico = {
+    add: (solicitacaoId, etapa, acao, usuario, comentario = null) => inserir('sup_historico', { id: novoId(), solicitacao_id: solicitacaoId, etapa, acao,
+      usuario_id: usuario ? usuario.id : null, usuario_nome: usuario ? usuario.nome : null, em: agora(), comentario: comentario ? String(comentario).slice(0, 1000) : null }),
+    listar: (solicitacaoId) => q('SELECT * FROM sup_historico WHERE solicitacao_id = ? ORDER BY em', [solicitacaoId]),
+    todos: () => q('SELECT solicitacao_id, etapa, em FROM sup_historico ORDER BY em'),
+  };
+
+  // --- notas fiscais (receptor de notas da SSCrop)
+  /** Notas de compra para ligar ao pedido: do fornecedor (raiz do CNPJ ou nome) a partir de uma data, com os itens. */
+  async function notasCandidatas({ raiz, nome, desde }) {
+    // com a raiz do CNPJ: só por ela; sem CNPJ: pelas palavras do nome que identificam (sem LTDA, COMERCIO...)
+    const termos = raiz ? [] : [...palavrasNome(nome)].filter((w) => w.length >= 4).slice(0, 3).map((w) => w.toLowerCase());
+    const cond = []; const params = [];
+    if (raiz) { cond.push('REPLACE(REPLACE(REPLACE(fornecedor_doc, \'.\', \'\'), \'/\', \'\'), \'-\', \'\') LIKE ?'); params.push(`${raiz}%`); }
+    for (const t of termos) { cond.push('LOWER(fornecedor) LIKE ?'); params.push(`%${t}%`); }
+    if (!cond.length) return [];
+    const notas = await q(`SELECT chave, tipo, numero, serie, chave_acesso, emissao, fornecedor, fornecedor_doc, valor_total, status FROM sscrop_notas_compra
+      WHERE excluido_em IS NULL AND emissao >= ? AND (${cond.join(' OR ')}) ORDER BY emissao DESC LIMIT 60`, [desde || '0000-00-00', ...params]);
+    if (!notas.length) return [];
+    const itens = await q(`SELECT nota_chave, descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens
+      WHERE excluido_em IS NULL AND nota_chave IN (${notas.map(() => '?').join(', ')}) ORDER BY n_item`, notas.map((n) => n.chave));
+    return notas.map((n) => ({ ...n, itens: itens.filter((i) => i.nota_chave === n.chave) }));
+  }
+  const nota = async (chave) => {
+    const n = await um('SELECT chave, tipo, numero, serie, chave_acesso, emissao, fornecedor, fornecedor_doc, valor_total, status FROM sscrop_notas_compra WHERE chave = ?', [chave]);
+    if (!n) return null;
+    return { ...n, itens: await q('SELECT descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
+  };
+
+  return { q, usuarios, sessoes, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+}
+
+module.exports = { criarRepoSuprimentos };

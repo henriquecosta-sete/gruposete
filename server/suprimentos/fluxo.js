@@ -1,0 +1,194 @@
+'use strict';
+/**
+ * Regras do fluxo de compras (sem banco): etapas, papéis, mapa de cotações com a sugestão, pedidos por fornecedor,
+ * alçada de aprovação e a sugestão da nota fiscal de cada pedido.
+ */
+
+const arred = (v, casas = 2) => { const f = 10 ** casas; return Math.round((Number(v) || 0) * f) / f; };
+
+const PAPEIS = {
+  solicitante: 'Solicitante',
+  aprovador: 'Aprova solicitações',
+  comprador: 'Comprador',
+  aprovador_pedido: 'Aprova pedidos (alçada)',
+  almoxarife: 'Almoxarife (recebe e envia)',
+  admin: 'Administrador',
+};
+const PRIORIDADES = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
+const TIPOS = { aplicacao: 'Aplicação direta', estoque: 'Estoque' };
+
+/**
+ * Etapas do painel do fluxo, na ordem. Cada solicitação fica em uma etapa, pelo status dela e dos pedidos.
+ */
+const ETAPAS = [
+  { id: 'rascunho', titulo: 'Rascunho' },
+  { id: 'aprovacao', titulo: 'Aprovação da solicitação' },
+  { id: 'cotar', titulo: 'Aguardando cotação' },
+  { id: 'cotacao', titulo: 'Em cotação' },
+  { id: 'mapa', titulo: 'Mapa de cotações' },
+  { id: 'aprovacao_pedido', titulo: 'Aprovação do pedido' },
+  { id: 'concluida', titulo: 'Concluída' },
+];
+
+const papeisDe = (u) => new Set(String((u && u.papeis) || '').split(',').map((x) => x.trim()).filter(Boolean));
+const tem = (u, papel) => { const p = papeisDe(u); return p.has(papel) || p.has('admin'); };
+
+/** Etapa da solicitação no painel, pelo status dela, da cotação e dos pedidos. */
+function etapaDe(sol, cotacao, pedidos = []) {
+  if (sol.status === 'rascunho') return 'rascunho';
+  if (sol.status === 'em_aprovacao') return 'aprovacao';
+  if (sol.status === 'reprovada' || sol.status === 'cancelada') return null;
+  if (!cotacao) return 'cotar';
+  const ativos = pedidos.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
+  if (!ativos.length) return cotacao.status === 'aberta' ? 'cotacao' : 'mapa';
+  if (ativos.some((p) => p.status === 'em_aprovacao')) return 'aprovacao_pedido';
+  // pedidos aprovados: o fluxo termina aqui; a nota fiscal é anexada à parte (lista de pedidos aprovados)
+  return 'concluida';
+}
+
+/**
+ * Mapa de cotações. itens: [{ ordem, descricao, quantidade, ... }]; fornecedores: [{ id, nome, moeda, valor_frete,
+ * prazo_entrega_dias, respondeu }]; precos: [{ fornecedor_id, ordem, preco_unitario, quantidade, escolhido }];
+ * dolar: R$ por US$ (para comparar propostas em moedas diferentes).
+ * → { linhas: [{ item, ofertas: [{ fornecedor_id, preco, preco_brl, total_brl, menor }], menor_id }],
+ *     fornecedores: [{ ...f, total, total_brl, itens_cotados, cobre_todos }], sugestao: { por_item: Map(ordem → fornecedor_id),
+ *     total_brl, unico: { fornecedor_id, total_brl } | null, economia_brl } }
+ */
+function montarMapa(itens, fornecedores, precos, { dolar = null } = {}) {
+  const fator = (f) => (f.moeda === 'US$' ? Number(dolar) || 0 : 1);
+  const resp = fornecedores.filter((f) => f.respondeu);
+  const preco = new Map(precos.filter((p) => Number(p.preco_unitario) > 0).map((p) => [`${p.fornecedor_id}|${p.ordem}`, p]));
+  const linhas = itens.map((it) => {
+    const ofertas = resp.map((f) => {
+      const p = preco.get(`${f.id}|${it.ordem}`);
+      if (!p || !fator(f)) return null;
+      const pu = Number(p.preco_unitario);
+      return { fornecedor_id: f.id, preco: pu, preco_brl: pu * fator(f), total_brl: pu * fator(f) * Number(it.quantidade),
+        marca: p.marca || null, escolhido: Boolean(Number(p.escolhido)) };
+    }).filter(Boolean);
+    // menor preço; empate: menor prazo de entrega
+    const prazo = (id) => { const f = resp.find((x) => x.id === id); return f && f.prazo_entrega_dias != null ? Number(f.prazo_entrega_dias) : 9999; };
+    const melhor = [...ofertas].sort((a, b) => a.preco_brl - b.preco_brl || prazo(a.fornecedor_id) - prazo(b.fornecedor_id))[0] || null;
+    for (const o of ofertas) o.menor = Boolean(melhor && o.fornecedor_id === melhor.fornecedor_id);
+    return { item: it, ofertas, menor_id: melhor ? melhor.fornecedor_id : null };
+  });
+  const fsMapa = resp.map((f) => {
+    const minhas = linhas.map((l) => l.ofertas.find((o) => o.fornecedor_id === f.id)).filter(Boolean);
+    const total = minhas.reduce((t, o) => t + o.preco * Number((linhas.find((l) => l.ofertas.includes(o)) || {}).item.quantidade || 0), 0);
+    const frete = Number(f.valor_frete) || 0;
+    return { ...f, total: arred(total + frete), total_brl: arred((total + frete) * fator(f)), itens_cotados: minhas.length,
+      cobre_todos: minhas.length === itens.length && itens.length > 0, menores: linhas.filter((l) => l.menor_id === f.id).length };
+  });
+  // sugestão por item (o menor de cada item) e a melhor proposta de um fornecedor só (cobre todos os itens)
+  const porItem = new Map(linhas.filter((l) => l.menor_id).map((l) => [l.item.ordem, l.menor_id]));
+  const vencedores = [...new Set(porItem.values())];
+  const fretes = vencedores.reduce((t, id) => { const f = fsMapa.find((x) => x.id === id); return t + (Number(f.valor_frete) || 0) * fator(f); }, 0);
+  const totalPorItem = linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.menor) || { total_brl: 0 }).total_brl, 0) + fretes;
+  const unicos = fsMapa.filter((f) => f.cobre_todos).sort((a, b) => a.total_brl - b.total_brl);
+  const unico = unicos[0] ? { fornecedor_id: unicos[0].id, total_brl: unicos[0].total_brl } : null;
+  return {
+    linhas,
+    fornecedores: fsMapa,
+    sugestao: { por_item: porItem, total_brl: arred(totalPorItem), fornecedores: vencedores.length, unico,
+      economia_brl: unico ? arred(unico.total_brl - totalPorItem) : null },
+    sem_cotacao: linhas.filter((l) => !l.ofertas.length).map((l) => l.item.ordem),
+  };
+}
+
+/** Pedidos a gerar pelas escolhas: Map(fornecedor_id → [{ item, preco_unitario, marca }]). */
+function agruparEscolhas(itens, precos) {
+  const r = new Map();
+  for (const p of precos.filter((x) => Number(x.escolhido) && Number(x.preco_unitario) > 0)) {
+    const it = itens.find((i) => i.ordem === p.ordem);
+    if (!it) continue;
+    if (!r.has(p.fornecedor_id)) r.set(p.fornecedor_id, []);
+    r.get(p.fornecedor_id).push({ item: it, preco_unitario: Number(p.preco_unitario), marca: p.marca || null });
+  }
+  return r;
+}
+
+/** O usuário aprova pedido deste valor (R$)? Precisa do papel e de alçada ≥ valor (alçada vazia: sem limite). */
+function podeAprovarPedido(u, valorBrl) {
+  if (!u) return false;
+  const p = papeisDe(u);
+  if (p.has('admin') && (u.alcada == null || u.alcada === '')) return true;
+  if (!p.has('aprovador_pedido') && !p.has('admin')) return false;
+  return u.alcada == null || u.alcada === '' || Number(u.alcada) >= Number(valorBrl) - 0.005;
+}
+
+const raizDoc = (d) => String(d || '').replace(/\D/g, '').slice(0, 8);
+// palavras de razão social que não identificam o fornecedor (LTDA, COMERCIO, MAQUINAS...)
+const GENERICAS = new Set(['LTDA', 'LTD', 'SA', 'S/A', 'ME', 'EPP', 'EIRELI', 'CIA', 'COMERCIO', 'COMERCIAL', 'INDUSTRIA', 'SERVICOS', 'AGRICOLA', 'AGRICOLAS', 'MAQUINAS', 'EQUIPAMENTOS', 'DISTRIBUIDORA', 'PECAS', 'AGRO', 'AGROPECUARIA', 'BRASIL', 'IMPORTACAO', 'EXPORTACAO', 'TRANSPORTES', 'FILIAL', 'MATRIZ', 'DOS', 'DAS', 'POSTO']);
+const palavras = (t) => new Set(String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 3));
+const palavrasNome = (t) => new Set([...palavras(t)].filter((w) => !GENERICAS.has(w)));
+
+/**
+ * Notas candidatas para o pedido: do mesmo fornecedor (CNPJ, raiz) ou nome parecido, emitidas a partir de 15 dias antes
+ * do pedido. Pontua valor próximo e itens com descrição parecida. notas: [{ chave, fornecedor, fornecedor_doc, emissao,
+ * valor_total, itens: [{ descricao, quantidade }] }] → ordenadas por pontuação (0 a 100).
+ */
+function sugerirNotas(pedido, itensPedido, notas) {
+  const desde = pedido.criado_em ? new Date(new Date(pedido.criado_em).getTime() - 15 * 86400000).toISOString().slice(0, 10) : '0000';
+  const raiz = raizDoc(pedido.documento);
+  const nomeP = palavrasNome(pedido.fornecedor);
+  const r = [];
+  for (const n of notas) {
+    if (n.emissao && n.emissao < desde) continue;
+    // com CNPJ no pedido: só notas da mesma raiz de CNPJ; sem CNPJ: pelo nome (sem as palavras genéricas)
+    const mesmoDoc = raiz && raizDoc(n.fornecedor_doc) === raiz;
+    const nomeN = palavrasNome(n.fornecedor);
+    const comuns = [...nomeP].filter((w) => nomeN.has(w)).length;
+    if (raiz ? !mesmoDoc : comuns === 0) continue;
+    let pts = mesmoDoc ? 50 : Math.min(30, comuns * 15);
+    const vp = Number(pedido.valor_brl || pedido.valor_total) || 0; const vn = Number(n.valor_total) || 0;
+    if (vp > 0 && vn > 0) pts += Math.max(0, 30 - (Math.abs(vn - vp) / vp) * 100);
+    const its = n.itens || [];
+    const bate = itensPedido.filter((ip) => { const a = palavras(ip.descricao); return its.some((ni) => [...palavras(ni.descricao)].filter((w) => a.has(w)).length >= 1); }).length;
+    if (itensPedido.length) pts += (bate / itensPedido.length) * 20;
+    r.push({ ...n, pontos: Math.round(Math.min(100, pts)), mesmo_doc: Boolean(mesmoDoc), itens_batem: bate });
+  }
+  return r.sort((a, b) => b.pontos - a.pontos || String(b.emissao).localeCompare(String(a.emissao)));
+}
+
+// --- fase 2: recebimento no almoxarifado e envio ao destino
+const DIVERGENCIAS = { ok: 'Conforme', falta: 'Falta', avaria: 'Avaria', errado: 'Item errado', sobra: 'Sobra' };
+
+/**
+ * Saldos de cada item de um pedido: pedido, recebido (aceito no almoxarifado), enviado (em romaneio, em trânsito ou
+ * entregue), entregue (o conferido na chegada), a receber, no CD (recebido e ainda não enviado) e dif_chegada
+ * (enviado − conferido na chegada: falta/avaria no caminho; negativo = sobra).
+ * itens: [{ ordem, quantidade }]; recebidos: [{ ordem, quantidade }]; enviados: [{ ordem, quantidade, entregue, quantidade_recebida }].
+ * noDestino: o destino é o próprio almoxarifado (o recebimento já é a entrega).
+ */
+function saldosPedido(itens, recebidos = [], enviados = [], { noDestino = false } = {}) {
+  const soma = (lista, ordem, f = () => true) => lista.filter((x) => Number(x.ordem) === Number(ordem) && f(x)).reduce((t, x) => t + Number(x.quantidade || 0), 0);
+  return itens.map((it) => {
+    const pedida = Number(it.quantidade) || 0;
+    const recebida = soma(recebidos, it.ordem);
+    const chegou = (x) => Boolean(Number(x.entregue));
+    const doItem = enviados.filter((x) => Number(x.ordem) === Number(it.ordem));
+    const enviada = noDestino ? recebida : doItem.reduce((t, x) => t + Number(x.quantidade || 0), 0);
+    // na chegada vale o conferido (quantidade_recebida); sem conferência, o que foi enviado
+    const conferida = (x) => (x.quantidade_recebida == null ? Number(x.quantidade || 0) : Number(x.quantidade_recebida));
+    const entregue = noDestino ? recebida : doItem.filter(chegou).reduce((t, x) => t + conferida(x), 0);
+    const transito = noDestino ? 0 : doItem.filter((x) => !chegou(x)).reduce((t, x) => t + Number(x.quantidade || 0), 0);
+    const difChegada = noDestino ? 0 : doItem.filter(chegou).reduce((t, x) => t + Number(x.quantidade || 0) - conferida(x), 0);
+    return { ...it, pedida, recebida: arred(recebida, 4), a_receber: arred(Math.max(0, pedida - recebida), 4), enviada: arred(enviada, 4),
+      entregue: arred(entregue, 4), no_almox: arred(Math.max(0, recebida - enviada), 4), em_transito: arred(transito, 4), dif_chegada: arred(difChegada, 4) };
+  });
+}
+
+/** Situação logística do pedido pelos saldos: a_receber | parcial | no_almox | em_transito | entregue. */
+function situacaoLogistica(saldos) {
+  const t = (k) => saldos.reduce((a, x) => a + x[k], 0);
+  if (!saldos.length) return 'a_receber';
+  if (t('recebida') <= 0) return 'a_receber';
+  if (t('a_receber') > 0.00001 && t('no_almox') <= 0.00001 && t('em_transito') <= 0.00001) return 'parcial';
+  if (t('no_almox') > 0.00001) return 'no_almox';
+  if (t('em_transito') > 0.00001) return 'em_transito';
+  return t('a_receber') > 0.00001 ? 'parcial' : 'entregue';
+}
+
+const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
+
+module.exports = { DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

@@ -75,13 +75,15 @@ function montarVolume(talhoes, contratos, { parametros = PADRAO, produtividades 
   const prodPluma = somar('producao_pluma');
   const necPluma = area > 0 ? vendidoPluma / area : null;
   return {
-    parametros: { produtividade: Number(p.produtividade), rendimento_pluma: Number(p.rendimento_pluma), rendimento_caroco: Number(p.rendimento_caroco) },
+    parametros: { produtividade: Number(p.produtividade), rendimento_pluma: Number(p.rendimento_pluma), rendimento_caroco: Number(p.rendimento_caroco),
+      peso_rolinho: Number(p.peso_rolinho) > 0 ? Number(p.peso_rolinho) : null },
     talhoes: linhas,
     area,
     talhoes_incluidos: dentro.length,
     area_fora: arred(linhas.reduce((t, l) => t + l.area, 0) - area),
     producao: { caroco: arred(somar('producao_caroco'), 0), pluma: arred(prodPluma, 0), semente_t: arred(somar('producao_semente_t'), 1),
-      pluma_ha: area > 0 ? arred(prodPluma / area, 1) : null, caroco_ha: area > 0 ? arred(somar('producao_caroco') / area, 1) : null },
+      pluma_ha: area > 0 ? arred(prodPluma / area, 1) : null, caroco_ha: area > 0 ? arred(somar('producao_caroco') / area, 1) : null,
+      rolinhos: Number(p.peso_rolinho) > 0 ? Math.ceil((somar('producao_caroco') * KG_ARROBA) / Number(p.peso_rolinho)) : null },
     vendido: { pluma: arred(vendidoPluma, 0), pluma_t: arred((vendidoPluma * KG_ARROBA) / 1000, 1), entregue_pluma: arred(entreguePluma, 0),
       semente_t: arred(vendidoSemente, 1), contratos_pluma: pluma.length, contratos_semente: semente.length },
     necessaria: { pluma_ha: necPluma == null ? null : arred(necPluma, 1), caroco_ha: necPluma == null || !rp ? null : arred(necPluma / rp, 1) },

@@ -107,11 +107,12 @@ function rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos
     return res.json(r);
   }));
 
-  // { safra_id, produtividade, rendimento_pluma, rendimento_caroco }
+  // { safra_id, produtividade, rendimento_pluma, rendimento_caroco, peso_rolinho (kg de caroço por rolinho; opcional) }
   router.post('/contratos/algodao/parametros', exigir(async (req, res) => {
     const b = req.body || {};
-    const p = { produtividade: numero(b.produtividade, 1, 1000), rendimento_pluma: numero(b.rendimento_pluma, 1, 100), rendimento_caroco: numero(b.rendimento_caroco, 0, 100) };
-    if (!Number.isInteger(Number(b.safra_id)) || Object.values(p).some(Number.isNaN)) return res.status(400).json({ error: 'Parâmetros inválidos.' });
+    const p = { produtividade: numero(b.produtividade, 1, 1000), rendimento_pluma: numero(b.rendimento_pluma, 1, 100), rendimento_caroco: numero(b.rendimento_caroco, 0, 100),
+      peso_rolinho: numero(b.peso_rolinho, 1, 20000) };
+    if (!Number.isInteger(Number(b.safra_id)) || Object.values(p).some(Number.isNaN)) return res.status(400).json({ error: 'Parâmetros inválidos (peso do rolinho: 1 a 20.000 kg).' });
     await repo.salvarAlgodaoParametros(Number(b.safra_id), p, req.sscropUsuario);
     return res.json({ ok: true });
   }));

@@ -1,0 +1,282 @@
+'use strict';
+/**
+ * Fluxo de compras (Suprimentos): regras puras (fluxo.js), planilha (xlsx.js) e o fluxo completo pelas rotas,
+ * num banco PGlite em memória (não toca no banco do dev).
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const express = require('express');
+const F = require('../server/suprimentos/fluxo');
+const { gerarXlsx, lerXlsx } = require('../server/suprimentos/xlsx');
+const { rotasSuprimentos, lerRespostaCotacao, hashSenha, confereSenha } = require('../server/rotas/suprimentos');
+
+test('senha: scrypt confere e recusa', () => {
+  const h = hashSenha('segredo1');
+  assert.ok(confereSenha('segredo1', h));
+  assert.ok(!confereSenha('outra', h));
+  assert.ok(!confereSenha('segredo1', 'lixo'));
+});
+
+test('xlsx: gera e lê de volta', () => {
+  const buf = gerarXlsx([['a', 1.5, { v: 'x', s: 2 }], [null, { f: 'B1*2', s: 3 }, 'ção']]);
+  const g = lerXlsx(buf);
+  assert.equal(g[0][0], 'a');
+  assert.equal(g[0][1], 1.5);
+  assert.equal(g[1][2], 'ção');
+});
+
+test('alçada: limite por valor, vazio = sem limite', () => {
+  assert.ok(F.podeAprovarPedido({ papeis: 'aprovador_pedido', alcada: '50000' }, 49999));
+  assert.ok(!F.podeAprovarPedido({ papeis: 'aprovador_pedido', alcada: 50000 }, 50001));
+  assert.ok(F.podeAprovarPedido({ papeis: 'aprovador_pedido', alcada: null }, 1e9));
+  assert.ok(!F.podeAprovarPedido({ papeis: 'comprador', alcada: null }, 10));
+});
+
+test('mapa: menor preço por item e sugestão (US$ convertido pelo dólar)', () => {
+  const itens = [{ ordem: 1, descricao: 'A', quantidade: 10 }, { ordem: 2, descricao: 'B', quantidade: 2 }];
+  const fs2 = [{ id: 'f1', nome: 'Um', moeda: 'R$', respondeu: 1 }, { id: 'f2', nome: 'Dois', moeda: 'US$', respondeu: 1 }];
+  const precos = [{ fornecedor_id: 'f1', ordem: 1, preco_unitario: 10 }, { fornecedor_id: 'f1', ordem: 2, preco_unitario: 100 },
+    { fornecedor_id: 'f2', ordem: 1, preco_unitario: 1.8 }, { fornecedor_id: 'f2', ordem: 2, preco_unitario: 30 }];
+  const m = F.montarMapa(itens, fs2, precos, { dolar: 5 });
+  assert.equal(m.sugestao.por_item.get(1), 'f2'); // 1,80 × 5 = R$ 9 < R$ 10
+  assert.equal(m.sugestao.por_item.get(2), 'f1'); // 100 < 30 × 5 = 150
+});
+
+test('etapas do painel', () => {
+  assert.equal(F.etapaDe({ status: 'rascunho' }), 'rascunho');
+  assert.equal(F.etapaDe({ status: 'em_aprovacao' }), 'aprovacao');
+  assert.equal(F.etapaDe({ status: 'aprovada' }, null), 'cotar');
+  assert.equal(F.etapaDe({ status: 'em_cotacao' }, { status: 'aberta' }, []), 'cotacao');
+  assert.equal(F.etapaDe({ status: 'em_cotacao' }, { status: 'mapa' }, [{ status: 'reprovado' }]), 'mapa');
+  assert.equal(F.etapaDe({ status: 'em_pedido' }, { status: 'fechada' }, [{ status: 'em_aprovacao' }, { status: 'aprovado' }]), 'aprovacao_pedido');
+  assert.equal(F.etapaDe({ status: 'em_pedido' }, { status: 'fechada' }, [{ status: 'aprovado' }, { status: 'cancelado' }]), 'concluida'); // aprovado = fim do fluxo
+  assert.equal(F.etapaDe({ status: 'concluida' }, { status: 'fechada' }, [{ status: 'faturado' }]), 'concluida');
+});
+
+test('fluxo completo pelas rotas: solicitação → aprovação → cotação (planilha) → mapa → pedido → alçada → NF', async () => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  await query("INSERT INTO sscrop_dolar (codigo, tipo, valor) VALUES ('PTAX', 'ptax', 5)");
+  await query(`INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, valor_total)
+    VALUES ('NF1', 'nfe', '123', '2099-01-01', 'AGRO UM LTDA', '11.222.333/0001-44', 1000)`).catch((e) => { throw e; });
+
+  const app = express();
+  const router = express.Router();
+  router.use('/sup', express.json({ limit: '15mb' }));
+  const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
+  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {} });
+  app.use('/api', router);
+  const srv = app.listen(0);
+  const base = `http://127.0.0.1:${srv.address().port}/api/sup`;
+  const cookies = {};
+  const chamar = async (quem, metodo, url, corpo) => {
+    const r = await fetch(base + url, { method: metodo, headers: { 'content-type': 'application/json', cookie: cookies[quem] || '' },
+      body: corpo ? JSON.stringify(corpo) : undefined });
+    const sc = r.headers.get('set-cookie');
+    if (sc) cookies[quem] = sc.split(';')[0];
+    const tipo = r.headers.get('content-type') || '';
+    return { status: r.status, corpo: tipo.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) };
+  };
+  try {
+    assert.equal((await chamar('adm', 'GET', '/sessao')).corpo.configurar, true);
+    assert.equal((await chamar('adm', 'POST', '/configurar', { nome: 'Adm', email: 'adm@x.com', senha: '123456' })).status, 200);
+    assert.equal((await chamar('adm', 'POST', '/configurar', { nome: 'B', email: 'b@x.com', senha: '123456' })).status, 409);
+    // usuários: solicitante, aprovador e aprovador de pedido com alçada de R$ 1.000
+    for (const [email, papeis, alcada] of [['sol@x.com', ['solicitante'], null], ['apr@x.com', ['aprovador', 'aprovador_pedido'], 1000]]) {
+      assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: email, email, senha: '123456', papeis, alcada })).status, 200);
+    }
+    assert.equal((await chamar('sol', 'POST', '/entrar', { email: 'sol@x.com', senha: 'errada' })).status, 401);
+    assert.equal((await chamar('sol', 'POST', '/entrar', { email: 'sol@x.com', senha: '123456' })).status, 200);
+    assert.equal((await chamar('apr', 'POST', '/entrar', { email: 'apr@x.com', senha: '123456' })).status, 200);
+    assert.equal((await chamar('sol', 'GET', '/usuarios')).status, 403);
+
+    // aplicação direta com imobilizado (máquina do cadastro da SSCrop): modelo, chassi e ano vêm do cadastro
+    await query(`INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema, imobilizado, chassi, ano_fabricacao, marca, tipo_maquina)
+      VALUES (197708, 'PLANTADEIRA MOMENTUM 30F', 0, 1, 'M', 'IMOB0036', 'MOM3581900', 2020, 'FENDT', 'I')`);
+    assert.equal((await chamar('sol', 'GET', '/maquinas?q=imob0036')).corpo.maquinas[0].chassi, 'MOM3581900');
+    const ap = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'aplicacao', prioridade: 'normal', imobilizado_id: 197708, itens: [{ descricao: 'Disco de corte', quantidade: 4 }] });
+    const dap = (await chamar('sol', 'GET', `/solicitacoes/${ap.corpo.id}`)).corpo;
+    assert.equal(dap.acoes.excluir, true); // rascunho de quem pediu
+    assert.equal(dap.imobilizado.codigo, 'IMOB0036');
+    assert.equal(dap.imobilizado.ano_fabricacao, 2020);
+    assert.equal(dap.solicitacao.imobilizado_descricao, 'PLANTADEIRA MOMENTUM 30F');
+
+    // solicitação
+    const nova = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'alta', enviar: true,
+      itens: [{ descricao: 'Glifosato', unidade: 'L', quantidade: '100' }, { descricao: 'Óleo', unidade: 'L', quantidade: 20 }] });
+    assert.equal(nova.status, 200);
+    const sid = nova.corpo.id;
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/acao`, { acao: 'aprovar' })).status, 403); // não aprova a própria
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${sid}/acao`, { acao: 'aprovar' })).status, 200);
+
+    // cotação com dois fornecedores; um responde pela planilha, outro digitado
+    const cot = await chamar('adm', 'POST', `/solicitacoes/${sid}/cotacao`, {});
+    const cid = cot.corpo.id;
+    const f1 = (await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores`, { nome: 'Agro Um Ltda', documento: '11.222.333/0001-44' })).corpo.id;
+    const f2 = (await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores`, { nome: 'Dois SA' })).corpo.id;
+    const planilha = await chamar('adm', 'GET', `/cotacoes/${cid}/planilha?fornecedor=${f1}`);
+    assert.equal(planilha.status, 200);
+    // o fornecedor preenche: preço da linha de cada item e as condições
+    const g = lerXlsx(planilha.corpo);
+    const hi = g.findIndex((l) => (l || []).includes('Preço unitário'));
+    g[hi + 1][5] = '8,50'; g[hi + 2][5] = 30;
+    const rMoeda = g.findIndex((l) => l && typeof l[1] === 'string' && l[1].startsWith('Moeda'));
+    g[rMoeda][2] = 'R$';
+    g[rMoeda + 1][2] = 10;
+    const devolvida = gerarXlsx(g);
+    const lido = lerRespostaCotacao(devolvida);
+    assert.equal(lido.marca, `COT:${cid}:${f1}`);
+    assert.equal(lido.precos.length, 2);
+    // planilha de outro fornecedor é recusada
+    const errada = await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f2}/resposta`, { arquivo: { nome: 'c.xlsx', base64: devolvida.toString('base64') } });
+    assert.equal(errada.status, 400);
+    const lida = await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f1}/resposta`, { arquivo: { nome: 'c.xlsx', base64: devolvida.toString('base64') } });
+    assert.equal(lida.status, 200);
+    assert.equal(lida.corpo.precos.length, 2); // a tela preenche os campos com isto
+    // salvar a janela vazia depois de ler a planilha não apaga os preços lidos
+    assert.equal((await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f1}/resposta`, { precos: [], condicoes: {} })).status, 400);
+    let dd = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo;
+    assert.equal(dd.etapa, 'cotacao'); // um de dois respondeu: continua em cotação (o mapa é prévia)
+    assert.equal(dd.cotacao.precos.filter((p) => p.fornecedor_id === f1).length, 2);
+    // "Ler de novo" a planilha já anexada
+    await db.query('DELETE FROM sup_cotacao_precos WHERE fornecedor_id = $1', [f1]);
+    const anexo = dd.cotacao.anexos.find((x) => x.entidade_id === f1);
+    assert.equal((await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f1}/resposta`, { anexo_id: anexo.id })).corpo.lidos, 2);
+    dd = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo;
+    assert.equal(dd.cotacao.precos.filter((p) => p.fornecedor_id === f1).length, 2);
+    assert.equal((await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f2}/resposta`, {
+      precos: [{ ordem: 1, preco_unitario: '9,00' }, { ordem: 2, preco_unitario: 25 }], condicoes: { moeda: 'R$', prazo_entrega_dias: 5 } })).status, 200);
+
+    let d = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo;
+    assert.equal(d.etapa, 'mapa');
+    assert.equal(d.cotacao.fornecedores.find((f) => f.id === f1).prazo_entrega_dias, 10);
+    const sug = d.cotacao.mapa.sugestao.por_item;
+    assert.equal(sug[1], f1);
+    assert.equal(sug[2], f2);
+
+    // escolhe a sugestão e gera os pedidos (um por fornecedor)
+    await chamar('adm', 'POST', `/cotacoes/${cid}/escolhas`, { escolhas: Object.entries(sug).map(([ordem, fid]) => ({ ordem: Number(ordem), fornecedor_id: fid })) });
+    assert.equal((await chamar('adm', 'POST', `/cotacoes/${cid}/gerar-pedidos`, {})).corpo.pedidos, 2);
+    d = (await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo;
+    assert.equal(d.etapa, 'aprovacao_pedido');
+    const p1 = d.pedidos.find((p) => p.fornecedor_id === f1); // 100 × 8,50 = 850
+    const p2 = d.pedidos.find((p) => p.fornecedor_id === f2); // 20 × 25 = 500
+    assert.equal(Number(p1.valor_total), 850);
+    assert.equal(p1.pode_aprovar, true);
+    assert.equal((await chamar('adm', 'GET', `/pedidos/${p1.id}/imprimir`)).status, 403); // só imprime depois de aprovado
+    assert.equal((await chamar('apr', 'POST', `/pedidos/${p1.id}/acao`, { acao: 'aprovar' })).status, 200);
+    assert.equal((await chamar('apr', 'POST', `/pedidos/${p2.id}/acao`, { acao: 'aprovar' })).status, 200);
+
+    // NF: sugerida pelo CNPJ e anexada; com os dois pedidos faturados a solicitação conclui
+    const notas = (await chamar('adm', 'GET', `/pedidos/${p1.id}/notas`)).corpo.notas;
+    assert.equal(notas[0].chave, 'NF1');
+    // com pedido aprovado não exclui (cancela o pedido); a outra (rascunho) exclui com confirmação
+    assert.equal((await chamar('adm', 'POST', `/solicitacoes/${sid}/excluir`, { confirmacao: 'SC-00002' })).status, 403);
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${ap.corpo.id}/excluir`, { confirmacao: 'errado' })).status, 400);
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${ap.corpo.id}/excluir`, { confirmacao: 'sc-00001' })).status, 200);
+    assert.equal((await chamar('sol', 'GET', `/solicitacoes/${ap.corpo.id}`)).status, 404);
+    // pedidos aprovados: a solicitação já está concluída; a NF é anexada à parte
+    assert.equal((await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo.solicitacao.status, 'concluida');
+    const aprov = (await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos;
+    assert.equal(aprov.length, 2);
+    assert.ok(aprov.every((p) => !p.nota_chave));
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${p1.id}/nota`, { nota_chave: 'NF1' })).status, 200);
+    const aprov2 = (await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos;
+    assert.equal(aprov2.find((p) => p.id === p1.id).nota_numero, '123');
+    const painel = (await chamar('sol', 'GET', '/painel')).corpo;
+    assert.equal(painel.cards[0].etapa, 'concluida');
+    const impresso = (await chamar('adm', 'GET', `/pedidos/${p1.id}/imprimir`)).corpo.toString();
+    assert.ok(impresso.includes(p1.codigo));
+    assert.ok(impresso.includes('apr@x.com')); // nome de quem aprovou (no teste o nome é o e-mail)
+    assert.ok(impresso.includes('Aprovado no sistema em'));
+
+    // fase 2: recebimento no almoxarifado (por item, parcial vale) e romaneio ao destino
+    assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Almox', email: 'alm@x.com', senha: '123456', papeis: ['almoxarife'] })).status, 200);
+    assert.equal((await chamar('alm', 'POST', '/entrar', { email: 'alm@x.com', senha: '123456' })).status, 200);
+    let log = (await chamar('alm', 'GET', '/logistica')).corpo;
+    let lp = log.pedidos.find((p) => p.id === p1.id);
+    assert.equal(lp.situacao, 'a_receber');
+    assert.equal(lp.no_destino, false); // estoque sem ponto: precisa de envio
+    const it1 = lp.saldos[0];
+    assert.equal(it1.a_receber, 100);
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { itens: [{ ordem: it1.ordem, quantidade: 10 }] })).status, 403); // só almoxarife
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/recebimentos`, { itens: [{ ordem: it1.ordem, quantidade: 150 }] })).status, 400); // mais que o saldo
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/recebimentos`, { itens: [{ ordem: it1.ordem, quantidade: 60, divergencia: 'falta' }] })).status, 400); // divergência sem descrição
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/recebimentos`, { nota_numero: '123', itens: [{ ordem: it1.ordem, quantidade: '60', divergencia: 'falta', observacao: 'veio 60' }] })).status, 200);
+    lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
+    assert.equal(lp.saldos[0].a_receber, 40);
+    assert.equal(lp.saldos[0].no_almox, 60);
+    assert.equal(lp.situacao, 'no_almox');
+    assert.equal(lp.recebimentos[0].codigo, 'RC-00001');
+    // romaneio: não manda mais que o saldo no almoxarifado
+    assert.equal((await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 70 }] })).status, 400);
+    const env = await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, motorista: 'João', veiculo: 'ABC1D23', itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: '50' }] });
+    assert.equal(env.status, 200);
+    assert.equal(env.corpo.codigo, 'RM-00001');
+    lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
+    assert.deepEqual([lp.saldos[0].no_almox, lp.saldos[0].em_transito], [10, 50]);
+    const rom = (await chamar('alm', 'GET', `/envios/${env.corpo.id}/romaneio`)).corpo.toString();
+    assert.ok(rom.includes('RM-00001') && rom.includes('João') && rom.includes('Recebimento no destino'));
+    // cancelar devolve ao almoxarifado; outro romaneio chega e quem pediu confirma
+    assert.equal((await chamar('alm', 'POST', `/envios/${env.corpo.id}/cancelar`, {})).status, 400); // sem motivo
+    assert.equal((await chamar('alm', 'POST', `/envios/${env.corpo.id}/cancelar`, { motivo: 'caminhão quebrou' })).status, 200);
+    lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
+    assert.equal(lp.saldos[0].no_almox, 60);
+    const env2 = await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 60 }] });
+    assert.equal((await chamar('apr', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 403); // nem pediu nem é almoxarife
+    // conferência na chegada: chegou menos sem divergência é recusado; com falta descrita, fica registrado
+    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58 }] })).status, 400);
+    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58, divergencia: 'falta' }] })).status, 400);
+    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 61 }] })).status, 400); // mais que o enviado
+    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { observacao: 'ok', itens: [{ linha: 1, quantidade: '58', divergencia: 'falta', observacao: '2 galões vazando' }] })).status, 200);
+    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 409);
+    const dl = (await chamar('sol', 'GET', `/solicitacoes/${sid}`)).corpo.logistica;
+    const dp1 = dl.pedidos.find((p) => p.id === p1.id);
+    assert.deepEqual([dp1.saldos[0].entregue, dp1.saldos[0].dif_chegada, dp1.saldos[0].em_transito, dp1.saldos[0].a_receber, dp1.situacao], [58, 2, 0, 40, 'parcial']);
+    const ie = dl.envios.find((e) => e.id === env2.corpo.id).itens[0];
+    assert.deepEqual([Number(ie.quantidade_recebida), ie.divergencia, ie.obs_chegada], [58, 'falta', '2 galões vazando']);
+    assert.ok((await chamar('sol', 'GET', `/envios/${env2.corpo.id}/romaneio`)).corpo.toString().includes('2 galões vazando'));
+    assert.deepEqual(dl.envios.map((e) => e.status).sort(), ['cancelado', 'entregue']);
+  } finally {
+    srv.close();
+    await db.close();
+  }
+});
+
+test('logística: saldos por item e situação do pedido', () => {
+  const itens = [{ ordem: 1, quantidade: 10 }, { ordem: 2, quantidade: 5 }];
+  let sd = F.saldosPedido(itens);
+  assert.equal(F.situacaoLogistica(sd), 'a_receber');
+  sd = F.saldosPedido(itens, [{ ordem: 1, quantidade: 4 }]);
+  assert.deepEqual([sd[0].a_receber, sd[0].no_almox], [6, 4]);
+  assert.equal(F.situacaoLogistica(sd), 'no_almox');
+  sd = F.saldosPedido(itens, [{ ordem: 1, quantidade: 10 }, { ordem: 2, quantidade: 5 }], [{ ordem: 1, quantidade: 10, entregue: 1 }, { ordem: 2, quantidade: 5, entregue: 0 }]);
+  assert.equal(sd[1].em_transito, 5);
+  assert.equal(F.situacaoLogistica(sd), 'em_transito');
+  sd = F.saldosPedido(itens, [{ ordem: 1, quantidade: 4 }], [{ ordem: 1, quantidade: 4, entregue: 1 }]);
+  assert.equal(F.situacaoLogistica(sd), 'parcial'); // entregou o que veio, falta chegar o resto
+  // na chegada vale o conferido; a diferença fica registrada
+  sd = F.saldosPedido(itens, [{ ordem: 1, quantidade: 10 }], [{ ordem: 1, quantidade: 10, entregue: 1, quantidade_recebida: 9 }]);
+  assert.deepEqual([sd[0].entregue, sd[0].dif_chegada, sd[0].em_transito, sd[0].no_almox], [9, 1, 0, 0]);
+  // destino = almoxarifado: receber já é entregar
+  sd = F.saldosPedido(itens, [{ ordem: 1, quantidade: 10 }, { ordem: 2, quantidade: 5 }], [], { noDestino: true });
+  assert.deepEqual([sd[0].no_almox, sd[0].entregue], [0, 10]);
+  assert.equal(F.situacaoLogistica(sd), 'entregue');
+});
+
+test('NF do pedido: com CNPJ só a mesma raiz; sem CNPJ, nome sem palavras genéricas (LTDA, MAQUINAS...)', () => {
+  const notas = [
+    { chave: 'a', fornecedor: 'Agrosul Maquinas Ltda', fornecedor_doc: '40512337000445', emissao: '2099-01-02', valor_total: 100, itens: [] },
+    { chave: 'b', fornecedor: 'Campoeste Maquinas Ltda', fornecedor_doc: '40355474000170', emissao: '2099-01-02', valor_total: 100, itens: [] },
+    { chave: 'c', fornecedor: 'HOTEL LIMA LTDA', fornecedor_doc: '33340724000133', emissao: '2099-01-02', valor_total: 100, itens: [] },
+  ];
+  const comDoc = F.sugerirNotas({ fornecedor: 'Agrosul Maquinas Ltda', documento: '40.512.337/0001-00', valor_brl: 100, criado_em: '2099-01-01' }, [], notas);
+  assert.deepEqual(comDoc.map((n) => n.chave), ['a']);
+  const semDoc = F.sugerirNotas({ fornecedor: 'Agrosul Maquinas Ltda', valor_brl: 100, criado_em: '2099-01-01' }, [], notas);
+  assert.deepEqual(semDoc.map((n) => n.chave), ['a']);
+});

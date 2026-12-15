@@ -283,6 +283,14 @@ CREATE TABLE IF NOT EXISTS sscrop_tipos_despesa (
   e_categoria      SMALLINT      NOT NULL DEFAULT 0,
   tipo_dc          VARCHAR(2),
   ativo            SMALLINT      NOT NULL DEFAULT 1,
+  tipo_sistema     VARCHAR(4),
+  unidade_id       BIGINT,
+  fabricante       VARCHAR(255),
+  imobilizado      VARCHAR(40),
+  chassi           VARCHAR(80),
+  ano_fabricacao   INTEGER,
+  marca            VARCHAR(255),
+  tipo_maquina     VARCHAR(4),
   sincronizado_em  VARCHAR(30),
   excluido_em      VARCHAR(30)
 ) DEFAULT CHARSET = utf8mb4;
@@ -421,6 +429,7 @@ CREATE TABLE IF NOT EXISTS sscrop_algodao_parametros (
   produtividade      NUMERIC(10,2),
   rendimento_pluma   NUMERIC(6,2),
   rendimento_caroco  NUMERIC(6,2),
+  peso_rolinho       NUMERIC(10,2),
   atualizado_em      VARCHAR(30),
   atualizado_por     VARCHAR(255)
 ) DEFAULT CHARSET = utf8mb4;
@@ -570,4 +579,233 @@ CREATE TABLE IF NOT EXISTS sscrop_contratos_fixacao_brl (
   cambio             NUMERIC(10,4) NOT NULL,
   atualizado_em      VARCHAR(30),
   atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Cadastros da SSCrop usados no fluxo de compras: unidades de medida e pontos de estoque (destino das compras).
+CREATE TABLE IF NOT EXISTS sscrop_unidades (
+  id               BIGINT        PRIMARY KEY,
+  nome             VARCHAR(120),
+  sigla            VARCHAR(20),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_pontos_estoque (
+  id               BIGINT        PRIMARY KEY,
+  nome             VARCHAR(255),
+  usado_em         VARCHAR(4),
+  proprio          SMALLINT      NOT NULL DEFAULT 1,
+  ativo            SMALLINT      NOT NULL DEFAULT 1,
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Fluxo de compras (tela Suprimentos): usuários e sessões próprios (login do fluxo), solicitações, cotações, pedidos,
+-- anexos e o histórico de cada passo. Só no portal: a SSCrop não é alterada.
+-- papeis: lista separada por vírgula (solicitante, aprovador, comprador, aprovador_pedido, admin); alcada: valor máximo
+-- (R$) de pedido que o usuário aprova (vazio: sem limite, se tiver o papel aprovador_pedido).
+CREATE TABLE IF NOT EXISTS sup_usuarios (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  nome               VARCHAR(120)  NOT NULL,
+  email              VARCHAR(160)  NOT NULL,
+  senha_hash         VARCHAR(255)  NOT NULL,
+  papeis             VARCHAR(255)  NOT NULL DEFAULT '',
+  alcada             NUMERIC(18,2),
+  ativo              SMALLINT      NOT NULL DEFAULT 1,
+  criado_em          VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sup_sessoes (
+  token_hash         VARCHAR(80)   PRIMARY KEY,
+  usuario_id         VARCHAR(40)   NOT NULL,
+  criado_em          VARCHAR(30),
+  expira_em          VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+-- Numeração por tipo (SC: solicitação, CT: cotação, PC: pedido).
+CREATE TABLE IF NOT EXISTS sup_numeracao (
+  tipo               VARCHAR(4)    PRIMARY KEY,
+  ultimo             INTEGER       NOT NULL DEFAULT 0
+) DEFAULT CHARSET = utf8mb4;
+-- status: rascunho, em_aprovacao, aprovada, reprovada, em_cotacao, em_pedido, concluida, cancelada
+CREATE TABLE IF NOT EXISTS sup_solicitacoes (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  numero             INTEGER       NOT NULL,
+  tipo               VARCHAR(20)   NOT NULL,
+  prioridade         VARCHAR(10)   NOT NULL,
+  fazenda_id         BIGINT,
+  safra_id           BIGINT,
+  ponto_estoque_id   BIGINT,
+  necessidade_em     VARCHAR(10),
+  observacao         VARCHAR(2000),
+  status             VARCHAR(20)   NOT NULL,
+  solicitante_id     VARCHAR(40),
+  criado_em          VARCHAR(30),
+  enviado_em         VARCHAR(30),
+  aprovado_por       VARCHAR(40),
+  aprovado_em        VARCHAR(30),
+  motivo             VARCHAR(1000),
+  atualizado_em      VARCHAR(30),
+  imobilizado_id     BIGINT,
+  imobilizado_codigo VARCHAR(40),
+  imobilizado_descricao VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sup_solicitacao_itens (
+  solicitacao_id     VARCHAR(40)   NOT NULL,
+  ordem              INTEGER       NOT NULL,
+  item_id            BIGINT,
+  codigo             VARCHAR(40),
+  descricao          VARCHAR(255)  NOT NULL,
+  unidade            VARCHAR(20),
+  quantidade         NUMERIC(18,4) NOT NULL,
+  observacao         VARCHAR(500),
+  PRIMARY KEY (solicitacao_id, ordem)
+) DEFAULT CHARSET = utf8mb4;
+-- Uma cotação por solicitação aprovada. status: aberta, mapa (respostas recebidas), fechada (pedidos gerados)
+CREATE TABLE IF NOT EXISTS sup_cotacoes (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  numero             INTEGER       NOT NULL,
+  solicitacao_id     VARCHAR(40)   NOT NULL,
+  comprador_id       VARCHAR(40),
+  prazo_resposta     VARCHAR(10),
+  status             VARCHAR(20)   NOT NULL,
+  criado_em          VARCHAR(30),
+  fechado_em         VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+-- Fornecedores convidados e a resposta de cada um (condições gerais da proposta).
+CREATE TABLE IF NOT EXISTS sup_cotacao_fornecedores (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  cotacao_id         VARCHAR(40)   NOT NULL,
+  nome               VARCHAR(255)  NOT NULL,
+  documento          VARCHAR(20),
+  email              VARCHAR(160),
+  respondeu          SMALLINT      NOT NULL DEFAULT 0,
+  moeda              VARCHAR(4)    NOT NULL DEFAULT 'R$',
+  prazo_entrega_dias INTEGER,
+  condicao_pagamento VARCHAR(255),
+  frete              VARCHAR(10),
+  valor_frete        NUMERIC(18,2),
+  validade           VARCHAR(10),
+  observacao         VARCHAR(1000),
+  respondido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+-- Preço de cada fornecedor por item (ordem do item na solicitação); escolhido: o comprador escolheu este preço.
+CREATE TABLE IF NOT EXISTS sup_cotacao_precos (
+  cotacao_id         VARCHAR(40)   NOT NULL,
+  fornecedor_id      VARCHAR(40)   NOT NULL,
+  ordem              INTEGER       NOT NULL,
+  preco_unitario     NUMERIC(18,6),
+  quantidade         NUMERIC(18,4),
+  marca              VARCHAR(160),
+  observacao         VARCHAR(500),
+  escolhido          SMALLINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (cotacao_id, fornecedor_id, ordem)
+) DEFAULT CHARSET = utf8mb4;
+-- Pedido de compra (um por fornecedor vencedor). status: em_aprovacao, aprovado, reprovado, faturado (NF anexada), cancelado
+CREATE TABLE IF NOT EXISTS sup_pedidos (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  numero             INTEGER       NOT NULL,
+  solicitacao_id     VARCHAR(40)   NOT NULL,
+  cotacao_id         VARCHAR(40),
+  fornecedor_id      VARCHAR(40),
+  fornecedor         VARCHAR(255),
+  documento          VARCHAR(20),
+  moeda              VARCHAR(4)    NOT NULL DEFAULT 'R$',
+  valor_total        NUMERIC(18,2) NOT NULL,
+  valor_brl          NUMERIC(18,2),
+  prazo_entrega_dias INTEGER,
+  condicao_pagamento VARCHAR(255),
+  frete              VARCHAR(10),
+  valor_frete        NUMERIC(18,2),
+  status             VARCHAR(20)   NOT NULL,
+  criado_por         VARCHAR(40),
+  criado_em          VARCHAR(30),
+  aprovado_por       VARCHAR(40),
+  aprovado_em        VARCHAR(30),
+  motivo             VARCHAR(1000),
+  nota_chave         VARCHAR(40),
+  nota_em            VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sup_pedido_itens (
+  pedido_id          VARCHAR(40)   NOT NULL,
+  ordem              INTEGER       NOT NULL,
+  item_id            BIGINT,
+  codigo             VARCHAR(40),
+  descricao          VARCHAR(255)  NOT NULL,
+  unidade            VARCHAR(20),
+  quantidade         NUMERIC(18,4) NOT NULL,
+  preco_unitario     NUMERIC(18,6) NOT NULL,
+  marca              VARCHAR(160),
+  PRIMARY KEY (pedido_id, ordem)
+) DEFAULT CHARSET = utf8mb4;
+-- Arquivos anexados (cotação recebida, PDF, etc.), em base64. entidade: solicitacao, cotacao, fornecedor, pedido
+CREATE TABLE IF NOT EXISTS sup_anexos (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  entidade           VARCHAR(20)   NOT NULL,
+  entidade_id        VARCHAR(40)   NOT NULL,
+  nome               VARCHAR(255)  NOT NULL,
+  tipo               VARCHAR(120),
+  tamanho            INTEGER,
+  conteudo           LONGTEXT     NOT NULL,
+  enviado_por        VARCHAR(40),
+  enviado_em         VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+-- Histórico de cada passo do fluxo (mapa do fluxo): sempre ligado à solicitação.
+CREATE TABLE IF NOT EXISTS sup_historico (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  solicitacao_id     VARCHAR(40)   NOT NULL,
+  etapa              VARCHAR(30)   NOT NULL,
+  acao               VARCHAR(255)  NOT NULL,
+  usuario_id         VARCHAR(40),
+  usuario_nome       VARCHAR(120),
+  em                 VARCHAR(30)   NOT NULL,
+  comentario         VARCHAR(1000)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Suprimentos, fase 2: recebimento no almoxarifado (conferência por item, parcial) e envio ao destino (romaneio)
+CREATE TABLE IF NOT EXISTS sup_recebimentos (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  numero             INTEGER       NOT NULL,
+  pedido_id          VARCHAR(40)   NOT NULL,
+  solicitacao_id     VARCHAR(40)   NOT NULL,
+  recebido_por       VARCHAR(40),
+  recebido_em        VARCHAR(30)   NOT NULL,
+  nota_numero        VARCHAR(40),
+  observacao         VARCHAR(2000),
+  no_destino         SMALLINT      NOT NULL DEFAULT 0
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sup_recebimento_itens (
+  recebimento_id     VARCHAR(40)   NOT NULL,
+  ordem              INTEGER       NOT NULL,
+  quantidade         NUMERIC(18,4) NOT NULL,
+  divergencia        VARCHAR(20),
+  observacao         VARCHAR(500),
+  PRIMARY KEY (recebimento_id, ordem)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sup_envios (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  numero             INTEGER       NOT NULL,
+  solicitacao_id     VARCHAR(40)   NOT NULL,
+  destino            VARCHAR(255),
+  ponto_estoque_id   BIGINT,
+  imobilizado_id     BIGINT,
+  motorista          VARCHAR(120),
+  veiculo            VARCHAR(120),
+  observacao         VARCHAR(2000),
+  status             VARCHAR(20)   NOT NULL,
+  enviado_por        VARCHAR(40),
+  enviado_em         VARCHAR(30)   NOT NULL,
+  entregue_por       VARCHAR(40),
+  entregue_em        VARCHAR(30),
+  obs_chegada        VARCHAR(1000)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sup_envio_itens (
+  envio_id           VARCHAR(40)   NOT NULL,
+  linha              INTEGER       NOT NULL,
+  pedido_id          VARCHAR(40)   NOT NULL,
+  ordem              INTEGER       NOT NULL,
+  descricao          VARCHAR(255),
+  unidade            VARCHAR(20),
+  quantidade         NUMERIC(18,4) NOT NULL,
+  quantidade_recebida NUMERIC(18,4),
+  divergencia        VARCHAR(20),
+  obs_chegada        VARCHAR(500),
+  PRIMARY KEY (envio_id, linha)
 ) DEFAULT CHARSET = utf8mb4;

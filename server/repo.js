@@ -33,7 +33,7 @@ const CHAVES = {
   sscrop_notas_itens: 'chave',
   sscrop_dolar: 'codigo',
   sscrop_lancamentos: 'id', sscrop_lancamentos_parcelas: 'id', sscrop_contas_bancarias: 'id', sscrop_pessoas: 'id',
-  sscrop_tipos_documento: 'id', sscrop_formas_pagamento: 'id',
+  sscrop_tipos_documento: 'id', sscrop_formas_pagamento: 'id', sscrop_unidades: 'id', sscrop_pontos_estoque: 'id',
 };
 
 function criarRepo({ query, dialeto = 'postgres' }) {
@@ -528,18 +528,18 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     : `ON DUPLICATE KEY UPDATE ${colunas.map((c) => `${c} = VALUES(${c})`).join(', ')}`);
 
   async function algodaoParametros(safraId) {
-    const r = await q('SELECT produtividade, rendimento_pluma, rendimento_caroco, atualizado_em, atualizado_por FROM sscrop_algodao_parametros WHERE safra_id = ?', [Number(safraId)]);
+    const r = await q('SELECT produtividade, rendimento_pluma, rendimento_caroco, peso_rolinho, atualizado_em, atualizado_por FROM sscrop_algodao_parametros WHERE safra_id = ?', [Number(safraId)]);
     if (!r.length) return null;
     const x = r[0];
     const n = (v) => (v == null ? null : Number(v));
-    return { produtividade: n(x.produtividade), rendimento_pluma: n(x.rendimento_pluma), rendimento_caroco: n(x.rendimento_caroco), atualizado_em: x.atualizado_em, atualizado_por: x.atualizado_por };
+    return { produtividade: n(x.produtividade), rendimento_pluma: n(x.rendimento_pluma), rendimento_caroco: n(x.rendimento_caroco), peso_rolinho: n(x.peso_rolinho), atualizado_em: x.atualizado_em, atualizado_por: x.atualizado_por };
   }
 
-  async function salvarAlgodaoParametros(safraId, { produtividade, rendimento_pluma: rp, rendimento_caroco: rc }, usuario) {
+  async function salvarAlgodaoParametros(safraId, { produtividade, rendimento_pluma: rp, rendimento_caroco: rc, peso_rolinho: pr }, usuario) {
     const v = (x) => (x == null || x === '' ? null : String(x));
-    await q(`INSERT INTO sscrop_algodao_parametros (safra_id, produtividade, rendimento_pluma, rendimento_caroco, atualizado_em, atualizado_por)
-      VALUES (?, ?, ?, ?, ?, ?) ${upsertSql('safra_id', ['produtividade', 'rendimento_pluma', 'rendimento_caroco', 'atualizado_em', 'atualizado_por'])}`,
-    [Number(safraId), v(produtividade), v(rp), v(rc), agoraISO(), quemDe(usuario)]);
+    await q(`INSERT INTO sscrop_algodao_parametros (safra_id, produtividade, rendimento_pluma, rendimento_caroco, peso_rolinho, atualizado_em, atualizado_por)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ${upsertSql('safra_id', ['produtividade', 'rendimento_pluma', 'rendimento_caroco', 'peso_rolinho', 'atualizado_em', 'atualizado_por'])}`,
+    [Number(safraId), v(produtividade), v(rp), v(rc), v(pr), agoraISO(), quemDe(usuario)]);
   }
 
   /** Map(talhao_id → produtividade @/ha caroço) dos talhões informados. */

@@ -1268,6 +1268,10 @@ test('algodão: volume, produtividade necessária e saldo', () => {
   assert.equal(v.necessaria.caroco_ha, 250); // ÷ 40%
   assert.equal(v.saldo.pluma, 2000);
   assert.equal(v.producao.semente_t, 453.8); // 55.000 @ × 15 kg × 55%
+  assert.equal(v.producao.rolinhos, null); // sem peso do rolinho, sem a conta
+  const r = montarVolume(talhoes, contratos, { parametros: { produtividade: 300, rendimento_pluma: 40, peso_rolinho: 2200 }, produtividades: new Map([[2, 250]]) });
+  assert.equal(r.parametros.peso_rolinho, 2200);
+  assert.equal(r.producao.rolinhos, 375); // 55.000 @ × 15 kg = 825.000 kg ÷ 2.200 kg
 });
 
 test('algodão: casamento por mês, acumulado e cobertura no prazo', () => {

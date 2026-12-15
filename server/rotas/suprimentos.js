@@ -1,0 +1,831 @@
+'use strict';
+/**
+ * Rotas da tela Suprimentos (fluxo de compras), em /sup: login próprio do fluxo (usuários e papéis cadastrados no
+ * portal), solicitação → aprovação → cotação (planilha/PDF para o fornecedor e upload da resposta) → mapa de cotações →
+ * pedido → aprovação por alçada → nota fiscal (receptor de notas da SSCrop). Nada é gravado na SSCrop.
+ */
+
+const crypto = require('node:crypto');
+const { criarRepoSuprimentos } = require('../suprimentos/repo');
+const { gerarXlsx, lerXlsx } = require('../suprimentos/xlsx');
+const F = require('../suprimentos/fluxo');
+
+const COOKIE = 'gs_sup';
+const DATA = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_ARQUIVO = 10 * 1024 * 1024;
+
+// --- senha e sessão
+const hashSenha = (senha) => {
+  const sal = crypto.randomBytes(16).toString('hex');
+  return `scrypt$${sal}$${crypto.scryptSync(String(senha), sal, 64).toString('hex')}`;
+};
+const confereSenha = (senha, guardado) => {
+  const [alg, sal, hash] = String(guardado || '').split('$');
+  if (alg !== 'scrypt' || !sal || !hash) return false;
+  const calc = crypto.scryptSync(String(senha), sal, 64);
+  const ref = Buffer.from(hash, 'hex');
+  return ref.length === calc.length && crypto.timingSafeEqual(ref, calc);
+};
+const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+const lerCookie = (req, nome) => {
+  for (const p of String(req.headers.cookie || '').split(';')) {
+    const [k, ...v] = p.trim().split('=');
+    if (k === nome) return decodeURIComponent(v.join('='));
+  }
+  return null;
+};
+
+// --- números e textos
+const txt = (v, max = 255) => (v == null ? null : String(v).trim().slice(0, max) || null);
+const numBr = (v) => {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  let t = String(v).replace(/[^\d,.-]/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+};
+const fmtBr = (v, casas = 2) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+const dataBr = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
+const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const nomeArquivo = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(0, 80);
+
+/** Máquina para o fornecedor: descrição, marca, chassi e ano (peças certas). */
+const textoMaquina = (m) => (m ? [m.codigo, m.descricao, m.marca && `marca ${m.marca}`, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') : '');
+
+/** Lê a planilha de cotação devolvida pelo fornecedor (o modelo gerado em /planilha). */
+function lerRespostaCotacao(buf) {
+  const g = lerXlsx(buf);
+  const marca = g.flat().find((v) => typeof v === 'string' && v.startsWith('COT:')) || null;
+  const hi = g.findIndex((l) => (l || []).some((v) => typeof v === 'string' && /^pre[çc]o unit/i.test(v)));
+  if (hi < 0) throw new Error('Não achei a coluna "Preço unitário": use a planilha gerada pelo portal.');
+  const cab = g[hi];
+  const col = (re) => cab.findIndex((v) => typeof v === 'string' && re.test(v));
+  const cOrdem = Math.max(0, col(/^item$/i)); const cPreco = col(/^pre[çc]o unit/i); const cMarca = col(/marca|obs/i); const cQtd = col(/^quantidade/i);
+  const precos = [];
+  for (let r = hi + 1; r < g.length; r += 1) {
+    const l = g[r] || [];
+    const ordem = Number(l[cOrdem]);
+    if (!Number.isInteger(ordem) || ordem <= 0) break;
+    const preco = numBr(l[cPreco]);
+    if (preco != null && preco > 0) precos.push({ ordem, preco_unitario: preco, quantidade: cQtd >= 0 ? numBr(l[cQtd]) : null, marca: cMarca >= 0 ? txt(l[cMarca], 160) : null });
+  }
+  // condições: rótulo na coluna B, valor na C
+  const cond = {};
+  for (const l of g) {
+    if (!l || typeof l[1] !== 'string') continue;
+    const rot = l[1].toLowerCase(); const v = l[2];
+    if (rot.startsWith('moeda')) cond.moeda = /us|d[oó]lar/i.test(String(v || '')) ? 'US$' : 'R$';
+    else if (rot.startsWith('prazo de entrega')) cond.prazo_entrega_dias = numBr(v) == null ? null : Math.round(numBr(v));
+    else if (rot.startsWith('condi')) cond.condicao_pagamento = txt(v);
+    else if (rot.startsWith('frete (')) cond.frete = v ? (/fob/i.test(String(v)) ? 'FOB' : 'CIF') : null;
+    else if (rot.startsWith('valor do frete')) cond.valor_frete = numBr(v);
+    else if (rot.startsWith('validade')) cond.validade = txt(v, 10);
+    else if (rot.startsWith('observa')) cond.observacao = txt(v, 1000);
+  }
+  return { marca, precos, condicoes: cond };
+}
+
+function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
+  const repo = criarRepoSuprimentos({ query, dialeto });
+
+  // --- sessão do fluxo
+  const usuarioDaSessao = async (req) => {
+    const t = lerCookie(req, COOKIE);
+    return t ? repo.sessoes.usuario(hashToken(t)) : null;
+  };
+  const abrirSessao = async (req, res, usuarioId) => {
+    const token = crypto.randomBytes(32).toString('hex');
+    await repo.sessoes.criar(hashToken(token), usuarioId);
+    res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 86400}${req.secure ? '; Secure' : ''}`);
+  };
+  /** Rota que exige login no fluxo (e, opcional, um papel). */
+  const logado = (fn, papel = null) => rota(async (req, res) => {
+    const u = await usuarioDaSessao(req);
+    if (!u) return res.status(401).json({ error: 'Entre com seu usuário de Suprimentos.', login: true });
+    if (papel && !F.tem(u, papel)) return res.status(403).json({ error: 'Seu usuário não tem permissão para isso.' });
+    req.sup = u;
+    return fn(req, res);
+  });
+
+  router.get('/sup/sessao', rota(async (req, res) => {
+    const u = await usuarioDaSessao(req);
+    res.json({ usuario: u ? { ...u, papeis: [...F.papeisDe(u)] } : null, configurar: (await repo.usuarios.contar()) === 0 });
+  }));
+  // primeiro acesso: cria o administrador
+  router.post('/sup/configurar', rota(async (req, res) => {
+    if ((await repo.usuarios.contar()) > 0) return res.status(409).json({ error: 'O fluxo já tem usuários.' });
+    const b = req.body || {};
+    if (!txt(b.nome) || !/^\S+@\S+$/.test(String(b.email || '')) || String(b.senha || '').length < 6) return res.status(400).json({ error: 'Informe nome, e-mail e senha (mínimo 6).' });
+    const id = await repo.usuarios.criar({ nome: txt(b.nome, 120), email: String(b.email).trim().toLowerCase(), senha_hash: hashSenha(b.senha),
+      papeis: 'admin,solicitante,aprovador,comprador,aprovador_pedido', alcada: null, ativo: 1 });
+    await abrirSessao(req, res, id);
+    return res.json({ ok: true });
+  }));
+  router.post('/sup/entrar', rota(async (req, res) => {
+    const b = req.body || {};
+    const u = await repo.usuarios.porEmail(String(b.email || '').trim());
+    if (!u || !Number(u.ativo) || !confereSenha(b.senha, u.senha_hash)) {
+      await new Promise((r) => setTimeout(r, 600));
+      return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
+    }
+    await abrirSessao(req, res, u.id);
+    return res.json({ ok: true });
+  }));
+  router.post('/sup/sair', rota(async (req, res) => {
+    const t = lerCookie(req, COOKIE);
+    if (t) await repo.sessoes.apagar(hashToken(t));
+    res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+    res.json({ ok: true });
+  }));
+  router.post('/sup/senha', logado(async (req, res) => {
+    const b = req.body || {};
+    const u = await repo.usuarios.porEmail(req.sup.email);
+    if (!confereSenha(b.atual, u.senha_hash)) return res.status(400).json({ error: 'Senha atual incorreta.' });
+    if (String(b.nova || '').length < 6) return res.status(400).json({ error: 'A nova senha precisa de 6 caracteres ou mais.' });
+    await repo.usuarios.atualizar(u.id, { senha_hash: hashSenha(b.nova) });
+    res.json({ ok: true });
+  }));
+
+  // --- usuários (admin)
+  const papeisValidos = (lista) => [].concat(lista || []).map(String).filter((p) => p in F.PAPEIS).join(',');
+  router.get('/sup/usuarios', logado(async (req, res) => res.json({ usuarios: await repo.usuarios.listar(), papeis: F.PAPEIS }), 'admin'));
+  router.post('/sup/usuarios', logado(async (req, res) => {
+    const b = req.body || {};
+    const email = String(b.email || '').trim().toLowerCase();
+    if (!txt(b.nome) || !/^\S+@\S+$/.test(email)) return res.status(400).json({ error: 'Informe nome e e-mail.' });
+    const alcada = b.alcada === '' || b.alcada == null ? null : numBr(b.alcada);
+    if (b.id) {
+      const dados = { nome: txt(b.nome, 120), email, papeis: papeisValidos(b.papeis), alcada, ativo: b.ativo === false ? 0 : 1 };
+      if (b.senha) { if (String(b.senha).length < 6) return res.status(400).json({ error: 'Senha com 6 caracteres ou mais.' }); dados.senha_hash = hashSenha(b.senha); }
+      if (b.id === req.sup.id && !dados.papeis.split(',').includes('admin')) return res.status(400).json({ error: 'Você não pode tirar o seu próprio acesso de administrador.' });
+      await repo.usuarios.atualizar(b.id, dados);
+      if (!dados.ativo || dados.senha_hash) await repo.sessoes.apagarDoUsuario(b.id);
+      return res.json({ ok: true });
+    }
+    if (await repo.usuarios.porEmail(email)) return res.status(409).json({ error: 'Já existe usuário com esse e-mail.' });
+    if (String(b.senha || '').length < 6) return res.status(400).json({ error: 'Senha inicial com 6 caracteres ou mais.' });
+    await repo.usuarios.criar({ nome: txt(b.nome, 120), email, senha_hash: hashSenha(b.senha), papeis: papeisValidos(b.papeis), alcada, ativo: 1 });
+    return res.json({ ok: true });
+  }, 'admin'));
+
+  // --- cadastros e buscas
+  router.get('/sup/cadastros', logado(async (req, res) => {
+    res.json({ ...(await repo.cadastros()), papeis: F.PAPEIS, prioridades: F.PRIORIDADES, tipos: F.TIPOS, etapas: F.ETAPAS, dolar: await repo.dolarPtax() });
+  }));
+  router.get('/sup/itens', logado(async (req, res) => res.json({ itens: await repo.itensSscrop(String(req.query.q || '').slice(0, 60)) })));
+  router.get('/sup/maquinas', logado(async (req, res) => res.json({ maquinas: await repo.maquinas(String(req.query.q || '').slice(0, 60)) })));
+  router.get('/sup/fornecedores', logado(async (req, res) => res.json({ fornecedores: await repo.fornecedoresConhecidos(String(req.query.q || '').slice(0, 60)) })));
+
+  // --- painel do fluxo
+  router.get('/sup/painel', logado(async (req, res) => {
+    const [sols, cots, peds, hist] = await Promise.all([repo.solicitacoes.listar(), repo.cotacoes.todas(), repo.pedidos.todos(), repo.historico.todos()]);
+    const desde = new Map(); // solicitação → quando entrou na etapa atual (último registro do histórico)
+    for (const h of hist) desde.set(h.solicitacao_id, h.em);
+    const cards = sols.map((s) => {
+      const cot = cots.find((c) => c.solicitacao_id === s.id) || null;
+      const ps = peds.filter((p) => p.solicitacao_id === s.id);
+      const ativos = ps.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
+      return { id: s.id, numero: F.numeroFmt('SC', s.numero), status: s.status, etapa: F.etapaDe(s, cot, ps), tipo: s.tipo, prioridade: s.prioridade,
+        solicitante: s.solicitante, solicitante_id: s.solicitante_id, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
+        desde: desde.get(s.id) || s.criado_em, imobilizado: s.imobilizado_codigo ? `${s.imobilizado_codigo} · ${s.imobilizado_descricao || ''}` : null, cotacao: cot ? F.numeroFmt('CT', cot.numero) : null,
+        pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0 })),
+        valor_brl: ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0) };
+    });
+    res.json({ cards, etapas: F.ETAPAS, usuario: { ...req.sup, papeis: [...F.papeisDe(req.sup)] } });
+  }));
+
+  // --- detalhe da solicitação (tudo do fluxo dela)
+  async function detalhe(id, u) {
+    const s = await repo.solicitacoes.obter(id);
+    if (!s) return null;
+    const [itens, hist, cot, peds] = await Promise.all([repo.solicitacoes.itens(id), repo.historico.listar(id), repo.cotacoes.daSolicitacao(id), repo.pedidos.daSolicitacao(id)]);
+    let cotacao = null;
+    if (cot) {
+      const [fs, precos] = await Promise.all([repo.cotacoes.fornecedores(cot.id), repo.cotacoes.precos(cot.id)]);
+      const dolar = await repo.dolarPtax();
+      const mapa = F.montarMapa(itens, fs, precos, { dolar });
+      cotacao = { ...cot, codigo: F.numeroFmt('CT', cot.numero), fornecedores: fs, precos, dolar,
+        mapa: { ...mapa, sugestao: { ...mapa.sugestao, por_item: Object.fromEntries(mapa.sugestao.por_item) } },
+        anexos: await repo.anexos.listar('fornecedor', fs.map((f) => f.id)) };
+    }
+    const pedidos = [];
+    for (const p of peds) {
+      // eslint-disable-next-line no-await-in-loop
+      pedidos.push({ ...p, codigo: F.numeroFmt('PC', p.numero), itens: await repo.pedidos.itens(p.id), nota: p.nota_chave ? await repo.nota(p.nota_chave) : null,
+        pode_aprovar: p.status === 'em_aprovacao' && F.podeAprovarPedido(u, p.valor_brl) });
+    }
+    const etapa = F.etapaDe(s, cot, peds);
+    const dono = s.solicitante_id === u.id;
+    const acoes = {
+      editar: ['rascunho', 'reprovada'].includes(s.status) && (dono || F.tem(u, 'admin')),
+      enviar: s.status === 'rascunho' && (dono || F.tem(u, 'admin')),
+      aprovar: s.status === 'em_aprovacao' && F.tem(u, 'aprovador') && (!dono || F.tem(u, 'admin')),
+      cancelar: ['rascunho', 'em_aprovacao', 'aprovada', 'reprovada'].includes(s.status) && (dono || F.tem(u, 'admin')),
+      // excluir: o administrador enquanto não há pedido aprovado; quem pediu, enquanto não foi aprovada
+      excluir: !peds.some((p) => ['aprovado', 'faturado'].includes(p.status))
+        && (F.tem(u, 'admin') || (dono && ['rascunho', 'em_aprovacao', 'reprovada'].includes(s.status))),
+      cotar: s.status === 'aprovada' && !cot && F.tem(u, 'comprador'),
+      comprar: Boolean(cot) && F.tem(u, 'comprador'),
+    };
+    const imobilizado = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
+    const logPeds = peds.some((p) => ['aprovado', 'faturado'].includes(p.status)) ? (await montarLogistica(id)).pedidos : [];
+    const logEnvs = logPeds.length ? await Promise.all((await repo.envios.lista([id])).map(async (e) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: await repo.envios.itensDo(e.id) }))) : [];
+    const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs } : null;
+    return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero) }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
+      anexos: await repo.anexos.listar('solicitacao', [id]) };
+  }
+  router.get('/sup/solicitacoes/:id', logado(async (req, res) => {
+    const d = await detalhe(req.params.id, req.sup);
+    if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    return res.json(d);
+  }));
+
+  // criar ou editar (rascunho ou reprovada → volta a rascunho); enviar: true manda para aprovação
+  router.post('/sup/solicitacoes', logado(async (req, res) => {
+    const b = req.body || {};
+    if (!F.tem(req.sup, 'solicitante') && !F.tem(req.sup, 'comprador')) return res.status(403).json({ error: 'Seu usuário não abre solicitações.' });
+    if (!(b.tipo in F.TIPOS) || !(b.prioridade in F.PRIORIDADES)) return res.status(400).json({ error: 'Informe o tipo (aplicação direta ou estoque) e a prioridade.' });
+    if (b.necessidade_em && !DATA.test(b.necessidade_em)) return res.status(400).json({ error: 'Data de necessidade inválida.' });
+    const itens = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ item_id: Number(i.item_id) || null, codigo: txt(i.codigo, 40), descricao: txt(i.descricao),
+      unidade: txt(i.unidade, 20), quantidade: numBr(i.quantidade), observacao: txt(i.observacao, 500) })).filter((i) => i.descricao);
+    if (!itens.length) return res.status(400).json({ error: 'Inclua pelo menos um item.' });
+    if (itens.some((i) => !(i.quantidade > 0))) return res.status(400).json({ error: 'Informe a quantidade de todos os itens.' });
+    if (itens.length > 200) return res.status(400).json({ error: 'No máximo 200 itens por solicitação.' });
+    const cab = { tipo: b.tipo, prioridade: b.prioridade, fazenda_id: Number(b.fazenda_id) || null, safra_id: Number(b.safra_id) || null,
+      ponto_estoque_id: b.tipo === 'estoque' ? Number(b.ponto_estoque_id) || null : null, necessidade_em: b.necessidade_em || null, observacao: txt(b.observacao, 2000),
+      imobilizado_id: null, imobilizado_codigo: null, imobilizado_descricao: null };
+    // aplicação direta: o imobilizado (máquina) do cadastro da SSCrop; guarda código e descrição do momento
+    if (b.tipo === 'aplicacao' && b.imobilizado_id) {
+      const m = await repo.maquina(Number(b.imobilizado_id));
+      if (!m) return res.status(400).json({ error: 'Imobilizado não encontrado no cadastro de máquinas.' });
+      Object.assign(cab, { imobilizado_id: m.id, imobilizado_codigo: m.codigo, imobilizado_descricao: m.descricao });
+    }
+    let id = b.id;
+    if (id) {
+      const s = await repo.solicitacoes.obter(id);
+      if (!s) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+      if (!['rascunho', 'reprovada'].includes(s.status) || (s.solicitante_id !== req.sup.id && !F.tem(req.sup, 'admin'))) return res.status(409).json({ error: 'Essa solicitação não pode mais ser editada.' });
+      await repo.solicitacoes.atualizar(id, { ...cab, status: 'rascunho', motivo: null });
+      await repo.solicitacoes.gravarItens(id, itens);
+      await repo.historico.add(id, 'rascunho', 'Solicitação editada', req.sup);
+    } else {
+      id = await repo.solicitacoes.criar({ ...cab, status: 'rascunho', solicitante_id: req.sup.id }, itens);
+      await repo.historico.add(id, 'rascunho', 'Solicitação criada', req.sup);
+    }
+    if (b.enviar) {
+      await repo.solicitacoes.atualizar(id, { status: 'em_aprovacao', enviado_em: new Date().toISOString() });
+      await repo.historico.add(id, 'aprovacao', 'Enviada para aprovação', req.sup);
+    }
+    return res.json({ ok: true, id });
+  }));
+
+  router.post('/sup/solicitacoes/:id/acao', logado(async (req, res) => {
+    const d = await detalhe(req.params.id, req.sup);
+    if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    const { acao, comentario } = req.body || {};
+    const id = req.params.id; const a = d.acoes;
+    if (acao === 'enviar' && a.enviar) {
+      await repo.solicitacoes.atualizar(id, { status: 'em_aprovacao', enviado_em: new Date().toISOString() });
+      await repo.historico.add(id, 'aprovacao', 'Enviada para aprovação', req.sup, comentario);
+    } else if (acao === 'aprovar' && a.aprovar) {
+      await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: req.sup.id, aprovado_em: new Date().toISOString(), motivo: null });
+      await repo.historico.add(id, 'cotar', 'Solicitação aprovada', req.sup, comentario);
+    } else if (acao === 'reprovar' && a.aprovar) {
+      if (!txt(comentario)) return res.status(400).json({ error: 'Informe o motivo da reprovação.' });
+      await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: req.sup.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
+      await repo.historico.add(id, 'aprovacao', 'Solicitação reprovada (volta ao solicitante)', req.sup, comentario);
+    } else if (acao === 'cancelar' && a.cancelar) {
+      await repo.solicitacoes.atualizar(id, { status: 'cancelada', motivo: txt(comentario, 1000) });
+      await repo.historico.add(id, 'cancelada', 'Solicitação cancelada', req.sup, comentario);
+    } else return res.status(403).json({ error: 'Ação não permitida nesta etapa ou para o seu usuário.' });
+    return res.json({ ok: true });
+  }));
+
+  router.post('/sup/solicitacoes/:id/excluir', logado(async (req, res) => {
+    const d = await detalhe(req.params.id, req.sup);
+    if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    if (!d.acoes.excluir) {
+      return res.status(403).json({ error: d.pedidos.some((p) => ['aprovado', 'faturado'].includes(p.status))
+        ? 'A solicitação tem pedido aprovado: cancele o pedido em vez de excluir.' : 'Seu usuário não pode excluir esta solicitação.' });
+    }
+    if (String((req.body || {}).confirmacao || '').trim().toUpperCase() !== d.solicitacao.codigo) return res.status(400).json({ error: `Digite ${d.solicitacao.codigo} para confirmar.` });
+    await repo.solicitacoes.excluir(req.params.id);
+    logger.info?.(`[sscrop] suprimentos: ${d.solicitacao.codigo} excluída por ${req.sup.email}`);
+    return res.json({ ok: true });
+  }));
+
+  // --- cotação
+  const cotacaoDoComprador = async (req, res) => {
+    if (!F.tem(req.sup, 'comprador')) { res.status(403).json({ error: 'Só o comprador mexe na cotação.' }); return null; }
+    const c = await repo.cotacoes.obter(req.params.id);
+    if (!c) { res.status(404).json({ error: 'Cotação não encontrada.' }); return null; }
+    return c;
+  };
+  router.post('/sup/solicitacoes/:id/cotacao', logado(async (req, res) => {
+    const d = await detalhe(req.params.id, req.sup);
+    if (!d || !d.acoes.cotar) return res.status(409).json({ error: 'A solicitação precisa estar aprovada e sem cotação.' });
+    const prazo = req.body && req.body.prazo_resposta;
+    if (prazo && !DATA.test(prazo)) return res.status(400).json({ error: 'Prazo de resposta inválido.' });
+    const id = await repo.cotacoes.criar({ solicitacao_id: req.params.id, comprador_id: req.sup.id, prazo_resposta: prazo || null, status: 'aberta' });
+    await repo.solicitacoes.atualizar(req.params.id, { status: 'em_cotacao' });
+    await repo.historico.add(req.params.id, 'cotacao', 'Cotação aberta', req.sup);
+    return res.json({ ok: true, id });
+  }, 'comprador'));
+  router.post('/sup/cotacoes/:id', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    const prazo = req.body && req.body.prazo_resposta;
+    if (prazo && !DATA.test(prazo)) return res.status(400).json({ error: 'Prazo de resposta inválido.' });
+    await repo.cotacoes.atualizar(c.id, { prazo_resposta: prazo || null });
+    return res.json({ ok: true });
+  }));
+  router.post('/sup/cotacoes/:id/fornecedores', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status === 'fechada') return res.status(409).json({ error: 'Cotação já fechada (pedidos gerados).' });
+    const b = req.body || {};
+    if (!txt(b.nome)) return res.status(400).json({ error: 'Informe o fornecedor.' });
+    const fid = await repo.cotacoes.addFornecedor({ cotacao_id: c.id, nome: txt(b.nome), documento: txt(b.documento, 20), email: txt(b.email, 160) });
+    // fornecedor novo: volta a esperar respostas
+    if (c.status === 'mapa') await repo.cotacoes.atualizar(c.id, { status: 'aberta' });
+    await repo.historico.add(c.solicitacao_id, 'cotacao', `Fornecedor convidado: ${txt(b.nome)}`, req.sup);
+    return res.json({ ok: true, id: fid });
+  }));
+  router.post('/sup/cotacoes/:id/fornecedores/:fid/remover', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status === 'fechada') return res.status(409).json({ error: 'Cotação já fechada.' });
+    const f = await repo.cotacoes.fornecedor(req.params.fid);
+    if (!f || f.cotacao_id !== c.id) return res.status(404).json({ error: 'Fornecedor não encontrado.' });
+    await repo.cotacoes.removerFornecedor(f.id);
+    await repo.historico.add(c.solicitacao_id, 'cotacao', `Fornecedor retirado: ${f.nome}`, req.sup);
+    return res.json({ ok: true });
+  }));
+
+  /** Planilha (xlsx) da cotação para o fornecedor preencher. */
+  router.get('/sup/cotacoes/:id/planilha', logado(async (req, res) => {
+    const c = await repo.cotacoes.obter(req.params.id);
+    const f = c && (await repo.cotacoes.fornecedor(String(req.query.fornecedor || '')));
+    if (!c || !f || f.cotacao_id !== c.id) return res.status(404).json({ error: 'Cotação ou fornecedor não encontrado.' });
+    const s = await repo.solicitacoes.obter(c.solicitacao_id);
+    const itens = await repo.solicitacoes.itens(c.solicitacao_id);
+    const L = [];
+    L.push([{ v: `Grupo Sete — Cotação ${F.numeroFmt('CT', c.numero)}`, s: 4 }, null, null, null, null, null, null, null, null, { v: `COT:${c.id}:${f.id}`, s: 8 }]);
+    L.push([{ v: 'Fornecedor:', s: 5 }, f.nome]);
+    L.push([{ v: 'Responder até:', s: 5 }, c.prazo_resposta ? dataBr(c.prazo_resposta) : 'o quanto antes']);
+    L.push([{ v: 'Referência:', s: 5 }, `${F.numeroFmt('SC', s.numero)} · ${F.TIPOS[s.tipo] || ''} · prioridade ${F.PRIORIDADES[s.prioridade] || ''}${s.necessidade_em ? ` · necessidade ${dataBr(s.necessidade_em)}` : ''}`]);
+    const maq = s.imobilizado_id ? await repo.maquina(s.imobilizado_id) : null;
+    if (maq) L.push([{ v: 'Aplicação:', s: 5 }, textoMaquina(maq)]);
+    L.push([{ v: 'Preencha as células amarelas (preço unitário sem impostos destacados, marca e condições) e devolva este arquivo.', s: 9 }]);
+    L.push([]);
+    const hi = L.length;
+    L.push(['Item', 'Código', 'Descrição', 'Unidade', 'Quantidade', 'Preço unitário', 'Total', 'Marca / observação'].map((v) => ({ v, s: 1 })));
+    itens.forEach((it, i) => {
+      const r = hi + 2 + i; // linha do Excel (1-based)
+      L.push([{ v: it.ordem, s: 6 }, { v: it.codigo || (it.item_id ? String(it.item_id) : ''), s: 6 }, { v: it.descricao, s: 6 }, { v: it.unidade || '', s: 6 },
+        { v: Number(it.quantidade), s: 3 }, { v: '', s: 7 }, { f: `IF(F${r}="","",E${r}*F${r})`, s: 3 }, { v: '', s: 2 }]);
+    });
+    const ult = hi + 1 + itens.length;
+    L.push([null, null, null, null, null, { v: 'Total', s: 5 }, { f: `SUM(G${hi + 2}:G${ult})`, s: 3 }]);
+    L.push([]);
+    L.push([null, { v: 'Condições da proposta', s: 5 }]);
+    for (const [rot, ex] of [['Moeda (R$ ou US$)', 'R$'], ['Prazo de entrega (dias)', ''], ['Condição de pagamento', ''], ['Frete (CIF ou FOB)', 'CIF'],
+      ['Valor do frete', ''], ['Validade da proposta (data)', ''], ['Observações', '']]) {
+      L.push([null, { v: rot, s: 6 }, { v: ex, s: 2 }]);
+    }
+    const buf = gerarXlsx(L, { aba: 'Cotação', larguras: [7, 12, 46, 10, 13, 16, 16, 30, 4, 4], proteger: true });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivo(`Cotacao_${F.numeroFmt('CT', c.numero)}_${f.nome}`)}.xlsx"`);
+    return res.send(buf);
+  }));
+
+  /** Página para imprimir/salvar em PDF (cotação para o fornecedor ou pedido de compra). */
+  const pagina = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title>
+<style>body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;margin:32px;font-size:13px}h1{font-size:20px;margin:0 0 4px}
+.sub{color:#5f6b63;margin-bottom:18px}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border:1px solid #c9d2cb;padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04em}.n{text-align:right;white-space:nowrap}.campo{background:#fff6cc;min-width:90px}
+.grade{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 24px;margin:12px 0}.grade b{display:block;font-size:11px;color:#5f6b63;text-transform:uppercase}
+.assins{display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:56px;page-break-inside:avoid}.assin-t{font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.05em}
+.assin-n{font-size:15px;font-weight:700;margin-top:6px;min-height:20px}.assin-d{font-size:12px;color:#5f6b63;margin-top:2px}.assin-d .ok{color:#3c8f25;font-weight:700}
+.assin-l{border-bottom:1px solid #1d2a22;height:56px}.assin-r{font-size:11px;color:#5f6b63;margin-top:4px;text-align:center}
+.botao{position:fixed;top:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
+@media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${corpo}
+<script>setTimeout(function(){window.print()},400)</script></body></html>`;
+
+  router.get('/sup/cotacoes/:id/imprimir', logado(async (req, res) => {
+    const c = await repo.cotacoes.obter(req.params.id);
+    const f = c && (await repo.cotacoes.fornecedor(String(req.query.fornecedor || '')));
+    if (!c || !f || f.cotacao_id !== c.id) return res.status(404).send('Cotação não encontrada.');
+    const s = await repo.solicitacoes.obter(c.solicitacao_id);
+    const itens = await repo.solicitacoes.itens(c.solicitacao_id);
+    const maq = s.imobilizado_id ? await repo.maquina(s.imobilizado_id) : null;
+    const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}</td><td>${esc(it.unidade || '')}</td>
+      <td class="n">${fmtBr(it.quantidade, 2)}</td><td class="campo"></td><td class="campo"></td><td class="campo"></td></tr>`).join('');
+    res.type('html').send(pagina(`Cotação ${F.numeroFmt('CT', c.numero)}`, `<h1>Solicitação de cotação ${F.numeroFmt('CT', c.numero)}</h1>
+<div class="sub">Grupo Sete · para <b>${esc(f.nome)}</b>${c.prazo_resposta ? ` · responder até <b>${dataBr(c.prazo_resposta)}</b>` : ''} · referência ${F.numeroFmt('SC', s.numero)}${s.necessidade_em ? ` · necessidade ${dataBr(s.necessidade_em)}` : ''}</div>
+${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}
+<table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th>Preço unitário</th><th>Total</th><th>Marca / obs.</th></tr></thead><tbody>${linhas}</tbody></table>
+<div class="grade"><div><b>Moeda</b>________</div><div><b>Prazo de entrega (dias)</b>________</div><div><b>Condição de pagamento</b>________________</div>
+<div><b>Frete (CIF/FOB)</b>________</div><div><b>Valor do frete</b>________</div><div><b>Validade da proposta</b>________</div></div>`));
+  }));
+
+  /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */
+  router.post('/sup/cotacoes/:id/fornecedores/:fid/resposta', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status === 'fechada') return res.status(409).json({ error: 'Cotação já fechada (pedidos gerados).' });
+    const f = await repo.cotacoes.fornecedor(req.params.fid);
+    if (!f || f.cotacao_id !== c.id) return res.status(404).json({ error: 'Fornecedor não encontrado.' });
+    const b = req.body || {};
+    const itens = await repo.solicitacoes.itens(c.solicitacao_id);
+    let precos = Array.isArray(b.precos) ? b.precos.map((p) => ({ ordem: Number(p.ordem), preco_unitario: numBr(p.preco_unitario), marca: txt(p.marca, 160) }))
+      .filter((p) => itens.some((i) => i.ordem === p.ordem) && p.preco_unitario > 0) : null;
+    let cond = b.condicoes || {};
+    let lido = null;
+    let buf = null; let nome = null;
+    if (b.arquivo && b.arquivo.base64) {
+      buf = Buffer.from(String(b.arquivo.base64), 'base64');
+      if (buf.length > MAX_ARQUIVO) return res.status(413).json({ error: 'Arquivo acima de 10 MB.' });
+      nome = txt(b.arquivo.nome) || 'cotacao';
+    } else if (b.anexo_id) {
+      // ler de novo uma planilha já anexada a este fornecedor
+      const a = await repo.anexos.obter(String(b.anexo_id));
+      if (!a || a.entidade !== 'fornecedor' || a.entidade_id !== f.id) return res.status(404).json({ error: 'Arquivo não encontrado neste fornecedor.' });
+      buf = Buffer.from(a.conteudo, 'base64'); nome = a.nome;
+    }
+    if (buf && /\.xlsx$/i.test(nome)) {
+      try {
+        lido = lerRespostaCotacao(buf);
+      } catch (e) {
+        return res.status(400).json({ error: `Não consegui ler a planilha: ${e.message}` });
+      }
+      if (lido.marca && lido.marca !== `COT:${c.id}:${f.id}`) {
+        return res.status(400).json({ error: 'Essa planilha é de outra cotação ou de outro fornecedor. Confira o arquivo.' });
+      }
+      if (!lido.precos.length) return res.status(400).json({ error: 'A planilha não tem nenhum preço preenchido (coluna "Preço unitário").' });
+      if (!precos || !precos.length) precos = lido.precos.filter((p) => itens.some((i) => i.ordem === p.ordem));
+      cond = { ...lido.condicoes, ...Object.fromEntries(Object.entries(cond).filter(([, v]) => v != null && v !== '')) };
+    }
+    if (buf && !b.anexo_id) {
+      await repo.anexos.criar({ entidade: 'fornecedor', entidade_id: f.id, nome, tipo: txt(b.arquivo.tipo, 120), tamanho: buf.length,
+        conteudo: buf.toString('base64'), enviado_por: req.sup.id });
+      await repo.historico.add(c.solicitacao_id, 'cotacao', `Arquivo da cotação recebido: ${f.nome} (${nome})`, req.sup);
+    }
+    // sem preço nenhum não grava (não apaga os preços que já estão no mapa)
+    if (!precos || !precos.length) {
+      if (buf) return res.json({ ok: true, lidos: null, itens: itens.length });
+      return res.status(400).json({ error: 'Informe pelo menos um preço (ou envie a planilha preenchida).' });
+    }
+    await repo.cotacoes.gravarPrecos(c.id, f.id, precos);
+    const vf = numBr(cond.valor_frete);
+    const condFinal = { moeda: cond.moeda === 'US$' ? 'US$' : 'R$', prazo_entrega_dias: cond.prazo_entrega_dias == null || cond.prazo_entrega_dias === '' ? null : Math.round(numBr(cond.prazo_entrega_dias)),
+      condicao_pagamento: txt(cond.condicao_pagamento), frete: cond.frete === 'FOB' ? 'FOB' : cond.frete === 'CIF' ? 'CIF' : null, valor_frete: vf,
+      validade: cond.validade && DATA.test(cond.validade) ? cond.validade : null, observacao: txt(cond.observacao, 1000) };
+    await repo.cotacoes.atualizarFornecedor(f.id, { respondeu: 1, respondido_em: new Date().toISOString(), ...condFinal });
+    // a cotação só vai para o mapa quando todos os fornecedores convidados responderem (ou o comprador encerrar)
+    const todos = await repo.cotacoes.fornecedores(c.id);
+    const faltam = todos.filter((x) => !Number(x.respondeu)).length;
+    if (c.status === 'aberta' && !faltam) {
+      await repo.cotacoes.atualizar(c.id, { status: 'mapa' });
+      await repo.historico.add(c.solicitacao_id, 'mapa', 'Todos os fornecedores responderam: mapa de cotações', req.sup);
+    }
+    await repo.historico.add(c.solicitacao_id, 'mapa', `Preços de ${f.nome}${lido ? ' (lidos da planilha)' : ''}: ${precos.length} de ${itens.length} itens`, req.sup);
+    // devolve o que ficou gravado, para a tela mostrar os campos preenchidos
+    return res.json({ ok: true, lidos: lido ? precos.length : null, itens: itens.length, precos, condicoes: condFinal });
+  }));
+
+  /** Comprador encerra a espera: vai para o mapa com as propostas que já chegaram. */
+  router.post('/sup/cotacoes/:id/encerrar-respostas', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status !== 'aberta') return res.status(409).json({ error: 'A cotação não está esperando respostas.' });
+    const todos = await repo.cotacoes.fornecedores(c.id);
+    const resp = todos.filter((x) => Number(x.respondeu));
+    if (!resp.length) return res.status(400).json({ error: 'Nenhum fornecedor respondeu ainda.' });
+    await repo.cotacoes.atualizar(c.id, { status: 'mapa' });
+    await repo.historico.add(c.solicitacao_id, 'mapa', `Ida para o mapa sem esperar ${todos.length - resp.length} fornecedor(es): ${todos.filter((x) => !Number(x.respondeu)).map((x) => x.nome).join(', ')}`, req.sup);
+    return res.json({ ok: true });
+  }));
+
+  router.post('/sup/cotacoes/:id/escolhas', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status === 'fechada') return res.status(409).json({ error: 'Cotação já fechada.' });
+    const escolhas = (Array.isArray(req.body && req.body.escolhas) ? req.body.escolhas : []).map((e) => ({ ordem: Number(e.ordem), fornecedor_id: txt(e.fornecedor_id, 40) }));
+    await repo.cotacoes.escolher(c.id, escolhas);
+    return res.json({ ok: true });
+  }));
+
+  /** Gera um pedido por fornecedor escolhido (vai para aprovação por alçada). */
+  router.post('/sup/cotacoes/:id/gerar-pedidos', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status === 'fechada') return res.status(409).json({ error: 'Os pedidos desta cotação já foram gerados.' });
+    const itens = await repo.solicitacoes.itens(c.solicitacao_id);
+    const [fs, precos] = await Promise.all([repo.cotacoes.fornecedores(c.id), repo.cotacoes.precos(c.id)]);
+    const grupos = F.agruparEscolhas(itens, precos);
+    if (!grupos.size) return res.status(400).json({ error: 'Escolha o fornecedor de pelo menos um item no mapa.' });
+    const dolar = await repo.dolarPtax();
+    const criados = [];
+    for (const [fid, linhas] of grupos) {
+      const f = fs.find((x) => x.id === fid);
+      const total = linhas.reduce((t, l) => t + l.preco_unitario * Number(l.item.quantidade), 0) + (Number(f.valor_frete) || 0);
+      const valorBrl = f.moeda === 'US$' ? (dolar ? total * dolar : null) : total;
+      // eslint-disable-next-line no-await-in-loop
+      const pid = await repo.pedidos.criar({ solicitacao_id: c.solicitacao_id, cotacao_id: c.id, fornecedor_id: f.id, fornecedor: f.nome, documento: f.documento,
+        moeda: f.moeda, valor_total: F.arred(total), valor_brl: valorBrl == null ? null : F.arred(valorBrl), prazo_entrega_dias: f.prazo_entrega_dias,
+        condicao_pagamento: f.condicao_pagamento, frete: f.frete, valor_frete: f.valor_frete, status: 'em_aprovacao', criado_por: req.sup.id },
+      linhas.map((l) => ({ item_id: l.item.item_id, codigo: l.item.codigo, descricao: l.item.descricao, unidade: l.item.unidade, quantidade: l.item.quantidade,
+        preco_unitario: l.preco_unitario, marca: l.marca })));
+      criados.push({ pid, fornecedor: f.nome, total, moeda: f.moeda });
+    }
+    await repo.cotacoes.atualizar(c.id, { status: 'fechada', fechado_em: new Date().toISOString() });
+    await repo.solicitacoes.atualizar(c.solicitacao_id, { status: 'em_pedido' });
+    await repo.historico.add(c.solicitacao_id, 'aprovacao_pedido', `${criados.length} pedido(s) gerado(s): ${criados.map((x) => `${x.fornecedor} ${x.moeda} ${fmtBr(x.total)}`).join('; ')}`, req.sup);
+    return res.json({ ok: true, pedidos: criados.length });
+  }));
+
+  // --- pedidos
+  router.post('/sup/pedidos/:id/acao', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    const { acao, comentario } = req.body || {};
+    const cod = F.numeroFmt('PC', p.numero);
+    if ((acao === 'aprovar' || acao === 'reprovar') && p.status === 'em_aprovacao') {
+      if (p.valor_brl == null) return res.status(409).json({ error: 'Pedido em US$ sem dólar (PTAX) para a alçada: sincronize o dólar.' });
+      if (!F.podeAprovarPedido(req.sup, p.valor_brl)) return res.status(403).json({ error: `Valor acima da sua alçada (${req.sup.alcada == null ? 'sem papel de aprovador' : `até R$ ${fmtBr(req.sup.alcada)}`}).` });
+      if (acao === 'reprovar' && !txt(comentario)) return res.status(400).json({ error: 'Informe o motivo da reprovação.' });
+      await repo.pedidos.atualizar(p.id, { status: acao === 'aprovar' ? 'aprovado' : 'reprovado', aprovado_por: req.sup.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
+      if (acao === 'reprovar') {
+        // pedido reprovado: a cotação volta ao mapa para o comprador escolher de novo
+        const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
+        if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
+      }
+      await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'}`, req.sup, comentario);
+      if (acao === 'aprovar') {
+        // todos os pedidos ativos aprovados: a solicitação termina (a NF é anexada à parte)
+        const ativos = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => !['reprovado', 'cancelado'].includes(x.status));
+        if (ativos.length && ativos.every((x) => ['aprovado', 'faturado'].includes(x.status))) {
+          await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'concluida' });
+          await repo.historico.add(p.solicitacao_id, 'concluida', 'Solicitação concluída: pedidos aprovados', req.sup);
+        }
+      }
+      return res.json({ ok: true });
+    }
+    if (acao === 'cancelar' && ['em_aprovacao', 'aprovado'].includes(p.status) && F.tem(req.sup, 'comprador')) {
+      await repo.pedidos.atualizar(p.id, { status: 'cancelado', motivo: txt(comentario, 1000) });
+      const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
+      if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
+      await repo.historico.add(p.solicitacao_id, 'mapa', `Pedido ${cod} cancelado`, req.sup, comentario);
+      return res.json({ ok: true });
+    }
+    return res.status(403).json({ error: 'Ação não permitida para este pedido.' });
+  }));
+
+  /** Pedido para imprimir/PDF: só depois de aprovado, com o bloco de assinaturas (nome de quem aprovou no sistema). */
+  router.get('/sup/pedidos/:id/imprimir', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p) return res.status(404).send('Pedido não encontrado.');
+    if (!['aprovado', 'faturado'].includes(p.status)) {
+      return res.status(403).type('html').send(pagina('Pedido não aprovado', `<h1>Pedido ${F.numeroFmt('PC', p.numero)} ainda não aprovado</h1>
+<div class="sub">A versão para impressão só sai depois da aprovação do pedido no sistema.</div>`));
+    }
+    const [itens, s] = await Promise.all([repo.pedidos.itens(p.id), repo.solicitacoes.obter(p.solicitacao_id)]);
+    const [ap, comp] = await Promise.all([repo.usuarios.porId(p.aprovado_por), p.criado_por ? repo.usuarios.porId(p.criado_por) : null]);
+    const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
+    const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}${it.marca ? `<br><small>${esc(it.marca)}</small>` : ''}</td>
+      <td>${esc(it.unidade || '')}</td><td class="n">${fmtBr(it.quantidade, 2)}</td><td class="n">${p.moeda} ${fmtBr(it.preco_unitario, 2)}</td><td class="n">${p.moeda} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}</td></tr>`).join('');
+    const bloco = (titulo, nome, detalhe) => `<div class="assin"><div class="assin-t">${titulo}</div>
+<div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
+    res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
+<div class="sub">Grupo Sete · fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · referência ${F.numeroFmt('SC', s.numero)}</div>
+<table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th class="n">Preço unitário</th><th class="n">Total</th></tr></thead><tbody>${linhas}
+${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
+<tr><th colspan="6">Total</th><th class="n">${p.moeda} ${fmtBr(p.valor_total)}</th></tr></tbody></table>
+<div class="grade"><div><b>Prazo de entrega</b>${p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dias` : '–'}</div><div><b>Condição de pagamento</b>${esc(p.condicao_pagamento || '–')}</div><div><b>Frete</b>${esc(p.frete || '–')}</div></div>
+<div class="assins">
+${bloco('Comprador', comp ? comp.nome : '', `Pedido gerado em ${quando(p.criado_em)}`)}
+${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sistema em ${quando(p.aprovado_em)}</span>`)}
+</div>`));
+  }));
+
+  /** Pedidos aprovados com a situação da NF (lista à parte do fluxo). */
+  router.get('/sup/pedidos-aprovados', logado(async (req, res) => {
+    const lista = (await repo.pedidos.aprovados()).map((p) => ({ ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: F.numeroFmt('SC', p.sol_numero) }));
+    res.json({ pedidos: lista });
+  }));
+
+  router.get('/sup/pedidos/:id/notas', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    const itens = await repo.pedidos.itens(p.id);
+    const desde = new Date(new Date(p.criado_em).getTime() - 15 * 86400000).toISOString().slice(0, 10);
+    const raiz = String(p.documento || '').replace(/\D/g, '').slice(0, 8);
+    const notas = F.sugerirNotas(p, itens, await repo.notasCandidatas({ raiz, nome: p.fornecedor, desde }));
+    return res.json({ notas: notas.slice(0, 15) });
+  }));
+  router.post('/sup/pedidos/:id/nota', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    if (!['aprovado', 'faturado'].includes(p.status)) return res.status(409).json({ error: 'Só pedido aprovado recebe a nota fiscal.' });
+    const chave = req.body && req.body.nota_chave ? String(req.body.nota_chave) : null;
+    const cod = F.numeroFmt('PC', p.numero);
+    if (chave) {
+      const n = await repo.nota(chave);
+      if (!n) return res.status(404).json({ error: 'Nota não encontrada no receptor de notas.' });
+      await repo.pedidos.atualizar(p.id, { nota_chave: chave, nota_em: new Date().toISOString(), status: 'faturado' });
+      await repo.historico.add(p.solicitacao_id, 'concluida', `NF ${n.numero || ''} de ${n.fornecedor} anexada ao pedido ${cod}`, req.sup);
+    } else {
+      await repo.pedidos.atualizar(p.id, { nota_chave: null, nota_em: null, status: 'aprovado' });
+      await repo.historico.add(p.solicitacao_id, 'concluida', `NF retirada do pedido ${cod}`, req.sup);
+    }
+    // a NF não mexe no fluxo (a solicitação já terminou na aprovação do pedido)
+    return res.json({ ok: true });
+  }, 'comprador'));
+
+  // --- fase 2: recebimento no CD da cidade e envio ao destino
+  /** Destino da mercadoria: ponto de estoque da fazenda (estoque) ou a máquina/fazenda (aplicação direta). Tudo chega
+   *  antes no CD da cidade, então todo destino recebe por romaneio (noDestino fica sempre falso). */
+  function destinoDe(sol, cad) {
+    const ponto = (cad.pontos_estoque || []).find((x) => String(x.id) === String(sol.ponto_estoque_id));
+    const fazenda = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));
+    if (sol.tipo === 'estoque') {
+      return { texto: ['Estoque', ponto ? ponto.nome : '(ponto não informado)', fazenda && fazenda.nome].filter(Boolean).join(' · '), noDestino: false };
+    }
+    const maq = sol.imobilizado_codigo ? `${sol.imobilizado_codigo} · ${sol.imobilizado_descricao || ''}` : null;
+    return { texto: ['Aplicação direta', maq, fazenda && fazenda.nome].filter(Boolean).join(' · '), noDestino: false };
+  }
+  /** Pedidos aprovados com itens, saldos (recebido, no CD, enviado, entregue), recebimentos e destino. */
+  async function montarLogistica(filtroSolicitacao = null) {
+    let peds = await repo.pedidos.aprovados();
+    if (filtroSolicitacao) peds = peds.filter((p) => p.solicitacao_id === filtroSolicitacao);
+    const ids = peds.map((p) => p.id);
+    const [cad, itens, recs, envItens] = await Promise.all([repo.cadastros(), repo.pedidos.itensDe(ids), repo.recebimentos.lista(ids), repo.envios.itens(ids)]);
+    const recItens = await repo.recebimentos.itens(recs.map((x) => x.id));
+    const pedidos = peds.map((p) => {
+      const dest = destinoDe(p, cad);
+      const its = itens.filter((i) => i.pedido_id === p.id);
+      const saldos = F.saldosPedido(its, recItens.filter((x) => x.pedido_id === p.id),
+        envItens.filter((x) => x.pedido_id === p.id).map((x) => ({ ...x, entregue: x.status === 'entregue' })), { noDestino: dest.noDestino });
+      const rs = recs.filter((x) => x.pedido_id === p.id).map((x) => ({ ...x, codigo: F.numeroFmt('RC', x.numero), itens: recItens.filter((i) => i.recebimento_id === x.id) }));
+      return { ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: F.numeroFmt('SC', p.sol_numero), destino: dest.texto, no_destino: dest.noDestino,
+        saldos, situacao: F.situacaoLogistica(saldos), recebimentos: rs };
+    });
+    return { pedidos, cad };
+  }
+
+  router.get('/sup/logistica', logado(async (req, res) => {
+    const { pedidos } = await montarLogistica();
+    const envs = await repo.envios.lista();
+    const envItens = await repo.envios.itens();
+    res.json({
+      pedidos,
+      envios: envs.map((e) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: envItens.filter((i) => i.envio_id === e.id) })),
+      divergencias: F.DIVERGENCIAS,
+    });
+  }));
+
+  /** Recebimento (conferência por item; parcial vale). */
+  router.post('/sup/pedidos/:id/recebimentos', logado(async (req, res) => {
+    const { pedidos } = await montarLogistica();
+    const p = pedidos.find((x) => x.id === req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido aprovado não encontrado.' });
+    const b = req.body || {};
+    const linhas = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ ordem: Number(i.ordem), quantidade: numBr(i.quantidade) || 0,
+      divergencia: i.divergencia in F.DIVERGENCIAS ? i.divergencia : 'ok', observacao: txt(i.observacao, 500) }))
+      .filter((i) => p.saldos.some((x) => x.ordem === i.ordem) && (i.quantidade > 0 || i.divergencia !== 'ok'));
+    if (!linhas.length) return res.status(400).json({ error: 'Informe a quantidade recebida de pelo menos um item.' });
+    for (const l of linhas) {
+      const sd = p.saldos.find((x) => x.ordem === l.ordem);
+      if (l.quantidade < 0) return res.status(400).json({ error: 'Quantidade inválida.' });
+      if (l.quantidade > sd.a_receber + 0.0001 && l.divergencia !== 'sobra') {
+        return res.status(400).json({ error: `${sd.descricao}: recebido (${fmtBr(l.quantidade, 2)}) maior que o saldo a receber (${fmtBr(sd.a_receber, 2)}). Se veio a mais, marque "Sobra".` });
+      }
+      if (l.divergencia !== 'ok' && !l.observacao) return res.status(400).json({ error: `${sd.descricao}: descreva a divergência (${F.DIVERGENCIAS[l.divergencia]}).` });
+    }
+    const id = await repo.recebimentos.criar({ pedido_id: p.id, solicitacao_id: p.solicitacao_id, recebido_por: req.sup.id, nota_numero: txt(b.nota_numero, 40),
+      observacao: txt(b.observacao, 2000), no_destino: p.no_destino ? 1 : 0 }, linhas);
+    if (b.arquivo && b.arquivo.base64) {
+      const buf = Buffer.from(String(b.arquivo.base64), 'base64');
+      if (buf.length <= MAX_ARQUIVO) {
+        await repo.anexos.criar({ entidade: 'recebimento', entidade_id: id, nome: txt(b.arquivo.nome) || 'foto', tipo: txt(b.arquivo.tipo, 120), tamanho: buf.length,
+          conteudo: buf.toString('base64'), enviado_por: req.sup.id });
+      }
+    }
+    const div = linhas.filter((l) => l.divergencia !== 'ok');
+    await repo.historico.add(p.solicitacao_id, 'recebimento', `Recebido no CD: pedido ${p.codigo} (${p.fornecedor}), ${linhas.filter((l) => l.quantidade > 0).length} item(ns)`
+      + `${div.length ? ` · ${div.length} divergência(s): ${div.map((l) => F.DIVERGENCIAS[l.divergencia]).join(', ')}` : ''}`, req.sup, b.observacao);
+    return res.json({ ok: true, id });
+  }, 'almoxarife'));
+
+  /** Romaneio: envio do CD ao destino (itens recebidos de uma solicitação). */
+  router.post('/sup/envios', logado(async (req, res) => {
+    const b = req.body || {};
+    const { pedidos } = await montarLogistica(String(b.solicitacao_id || ''));
+    if (!pedidos.length) return res.status(404).json({ error: 'Solicitação sem pedidos aprovados.' });
+    const linhas = [];
+    for (const i of Array.isArray(b.itens) ? b.itens : []) {
+      const q = numBr(i.quantidade) || 0;
+      if (q <= 0) continue;
+      const p = pedidos.find((x) => x.id === i.pedido_id);
+      const sd = p && p.saldos.find((x) => x.ordem === Number(i.ordem));
+      if (!sd) return res.status(400).json({ error: 'Item não encontrado.' });
+      if (q > sd.no_almox + 0.0001) return res.status(400).json({ error: `${sd.descricao}: enviar ${fmtBr(q, 2)} é mais que o saldo no CD (${fmtBr(sd.no_almox, 2)}).` });
+      linhas.push({ pedido_id: p.id, ordem: sd.ordem, descricao: sd.descricao, unidade: sd.unidade, quantidade: q });
+    }
+    if (!linhas.length) return res.status(400).json({ error: 'Escolha os itens e as quantidades do romaneio.' });
+    const p0 = pedidos[0];
+    const id = await repo.envios.criar({ solicitacao_id: p0.solicitacao_id, destino: p0.destino, ponto_estoque_id: p0.tipo === 'estoque' ? p0.ponto_estoque_id : null,
+      imobilizado_id: p0.imobilizado_id || null, motorista: txt(b.motorista, 120), veiculo: txt(b.veiculo, 120), observacao: txt(b.observacao, 2000), enviado_por: req.sup.id }, linhas);
+    const e = await repo.envios.obter(id);
+    await repo.historico.add(p0.solicitacao_id, 'envio', `Romaneio ${F.numeroFmt('RM', e.numero)} enviado para ${p0.destino}: ${linhas.length} item(ns)${b.motorista ? ` · motorista ${txt(b.motorista, 120)}` : ''}`, req.sup, b.observacao);
+    return res.json({ ok: true, id, codigo: F.numeroFmt('RM', e.numero) });
+  }, 'almoxarife'));
+
+  /** Chegada no destino: quem pediu, o almoxarife ou o administrador confirma. */
+  router.post('/sup/envios/:id/chegada', logado(async (req, res) => {
+    const e = await repo.envios.obter(req.params.id);
+    if (!e) return res.status(404).json({ error: 'Romaneio não encontrado.' });
+    if (e.status !== 'em_transito') return res.status(409).json({ error: 'Este romaneio não está em trânsito.' });
+    const sol = await repo.solicitacoes.obter(e.solicitacao_id);
+    if (!(F.tem(req.sup, 'almoxarife') || sol.solicitante_id === req.sup.id)) return res.status(403).json({ error: 'Quem confirma a chegada é quem pediu ou o almoxarife.' });
+    const b = req.body || {};
+    const obs = txt(b.observacao, 1000);
+    // conferência por item: sem itens, tudo chegou conforme
+    const its = await repo.envios.itensDo(e.id);
+    const conf = its.map((i) => {
+      const l = (Array.isArray(b.itens) ? b.itens : []).find((x) => Number(x.linha) === Number(i.linha));
+      const q = l && l.quantidade != null && l.quantidade !== '' ? numBr(l.quantidade) : Number(i.quantidade);
+      return { i, quantidade_recebida: q, divergencia: l && l.divergencia in F.DIVERGENCIAS ? l.divergencia : 'ok', obs_chegada: l ? txt(l.observacao, 500) : '' };
+    });
+    for (const c of conf) {
+      const env = Number(c.i.quantidade);
+      if (!Number.isFinite(c.quantidade_recebida) || c.quantidade_recebida < 0) return res.status(400).json({ error: `${c.i.descricao}: quantidade inválida.` });
+      if (c.quantidade_recebida > env + 0.0001 && c.divergencia !== 'sobra') return res.status(400).json({ error: `${c.i.descricao}: chegou mais (${fmtBr(c.quantidade_recebida, 2)}) do que foi enviado (${fmtBr(env, 2)}). Se veio a mais, marque "Sobra".` });
+      if (c.quantidade_recebida < env - 0.0001 && c.divergencia === 'ok') return res.status(400).json({ error: `${c.i.descricao}: chegou menos (${fmtBr(c.quantidade_recebida, 2)}) do que foi enviado (${fmtBr(env, 2)}). Marque a divergência (falta, avaria…) e descreva.` });
+      if (c.divergencia !== 'ok' && !c.obs_chegada) return res.status(400).json({ error: `${c.i.descricao}: descreva a divergência (${F.DIVERGENCIAS[c.divergencia]}).` });
+    }
+    for (const c of conf) {
+      // eslint-disable-next-line no-await-in-loop
+      await repo.envios.conferirItem(e.id, c.i.linha, { quantidade_recebida: c.quantidade_recebida, divergencia: c.divergencia, obs_chegada: c.obs_chegada });
+    }
+    await repo.envios.atualizar(e.id, { status: 'entregue', entregue_por: req.sup.id, entregue_em: new Date().toISOString(), obs_chegada: obs });
+    const div = conf.filter((c) => c.divergencia !== 'ok');
+    await repo.historico.add(e.solicitacao_id, 'entregue', `Chegada confirmada: romaneio ${F.numeroFmt('RM', e.numero)} em ${e.destino}`
+      + `${div.length ? ` · ${div.length} divergência(s): ${div.map((c) => `${F.DIVERGENCIAS[c.divergencia]} em ${c.i.descricao} (${fmtBr(c.quantidade_recebida, 2)} de ${fmtBr(c.i.quantidade, 2)})`).join('; ')}` : ' · tudo conforme'}`, req.sup, obs);
+    return res.json({ ok: true });
+  }));
+  router.post('/sup/envios/:id/cancelar', logado(async (req, res) => {
+    const e = await repo.envios.obter(req.params.id);
+    if (!e || e.status !== 'em_transito') return res.status(409).json({ error: 'Só romaneio em trânsito pode ser cancelado.' });
+    const motivo = txt((req.body || {}).motivo, 1000);
+    if (!motivo) return res.status(400).json({ error: 'Informe o motivo.' });
+    await repo.envios.atualizar(e.id, { status: 'cancelado', obs_chegada: motivo });
+    await repo.historico.add(e.solicitacao_id, 'envio', `Romaneio ${F.numeroFmt('RM', e.numero)} cancelado: itens voltam ao CD`, req.sup, motivo);
+    return res.json({ ok: true });
+  }, 'almoxarife'));
+
+  /** Romaneio para imprimir: itens, destino, motorista/veículo e assinaturas (expedição, motorista, recebimento). */
+  router.get('/sup/envios/:id/romaneio', logado(async (req, res) => {
+    const e = await repo.envios.obter(req.params.id);
+    if (!e) return res.status(404).send('Romaneio não encontrado.');
+    const [its, sol] = await Promise.all([repo.envios.itensDo(e.id), repo.solicitacoes.obter(e.solicitacao_id)]);
+    const peds = await repo.pedidos.daSolicitacao(e.solicitacao_id);
+    const maq = sol.imobilizado_id ? await repo.maquina(sol.imobilizado_id) : null;
+    const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
+    const codPed = (pid) => { const p = peds.find((x) => x.id === pid); return p ? F.numeroFmt('PC', p.numero) : ''; };
+    const linhas = its.map((i) => `<tr><td>${i.linha}</td><td>${esc(i.descricao)}</td><td>${codPed(i.pedido_id)}</td><td>${esc(i.unidade || '')}</td><td class="n">${fmtBr(i.quantidade, 2)}</td>${i.quantidade_recebida == null ? '<td class="campo"></td>'
+      : `<td>${fmtBr(i.quantidade_recebida, 2)}${i.divergencia && i.divergencia !== 'ok' ? ` · <b>${esc(F.DIVERGENCIAS[i.divergencia] || i.divergencia)}</b>: ${esc(i.obs_chegada || '')}` : ' · conforme'}</td>`}</tr>`).join('');
+    const bloco = (titulo, nome, detalhe) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
+    res.type('html').send(pagina(`Romaneio ${F.numeroFmt('RM', e.numero)}`, `<h1>Romaneio de envio ${F.numeroFmt('RM', e.numero)}</h1>
+<div class="sub">Grupo Sete · do <b>CD (cidade)</b> para <b>${esc(e.destino || '')}</b> · saída ${quando(e.enviado_em)}</div>
+<div class="sub" style="margin-top:-10px"><b>Pedido(s):</b> ${[...new Set(its.map((i) => i.pedido_id))].map((pid) => { const p = peds.find((x) => x.id === pid); return p ? `${F.numeroFmt('PC', p.numero)} (${esc(p.fornecedor)})` : ''; }).filter(Boolean).join(', ')} · solicitação ${F.numeroFmt('SC', sol.numero)}</div>
+${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}
+<div class="grade"><div><b>Motorista</b>${esc(e.motorista || '________________')}</div><div><b>Veículo / placa</b>${esc(e.veiculo || '________________')}</div><div><b>Situação</b>${e.status === 'entregue' ? `entregue em ${quando(e.entregue_em)}` : e.status === 'cancelado' ? 'CANCELADO' : 'em trânsito'}</div></div>
+<table><thead><tr><th>#</th><th>Item</th><th>Pedido</th><th>Un.</th><th class="n">Quantidade</th><th>Conferido no destino</th></tr></thead><tbody>${linhas}</tbody></table>
+${e.observacao ? `<div class="sub" style="margin-top:12px">Observação: ${esc(e.observacao)}</div>` : ''}
+${e.status === 'entregue' && e.obs_chegada ? `<div class="sub">Observação na chegada: ${esc(e.obs_chegada)}</div>` : ''}
+<div class="assins" style="grid-template-columns:1fr 1fr 1fr">
+${bloco('Expedição (CD)', e.expedidor, `Saída em ${quando(e.enviado_em)}`)}
+${bloco('Motorista', e.motorista, 'Retirada')}
+${bloco('Recebimento no destino', e.recebedor || '', e.entregue_em ? `<span class="ok">✓ Chegada confirmada em ${quando(e.entregue_em)}</span>` : 'Data: ____/____/______')}
+</div>`));
+  }));
+
+  // --- anexos
+  router.get('/sup/anexos/:id', logado(async (req, res) => {
+    const a = await repo.anexos.obter(req.params.id);
+    if (!a) return res.status(404).send('Anexo não encontrado.');
+    res.setHeader('Content-Type', a.tipo || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivo(a.nome)}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(Buffer.from(a.conteudo, 'base64'));
+  }));
+  router.post('/sup/anexos', logado(async (req, res) => {
+    const b = req.body || {};
+    if (!['solicitacao', 'fornecedor', 'pedido', 'recebimento'].includes(b.entidade) || !txt(b.entidade_id, 40) || !b.arquivo || !b.arquivo.base64) return res.status(400).json({ error: 'Arquivo inválido.' });
+    const buf = Buffer.from(String(b.arquivo.base64), 'base64');
+    if (buf.length > MAX_ARQUIVO) return res.status(413).json({ error: 'Arquivo acima de 10 MB.' });
+    await repo.anexos.criar({ entidade: b.entidade, entidade_id: b.entidade_id, nome: txt(b.arquivo.nome) || 'arquivo', tipo: txt(b.arquivo.tipo, 120),
+      tamanho: buf.length, conteudo: buf.toString('base64'), enviado_por: req.sup.id });
+    return res.json({ ok: true });
+  }));
+
+  logger.info?.('[sscrop] fluxo de compras (Suprimentos) em /sup');
+}
+
+module.exports = { rotasSuprimentos, lerRespostaCotacao, hashSenha, confereSenha };

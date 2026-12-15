@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Servidor local para ver o módulo funcionando, sem o portal:
- * - banco Postgres embutido (PGlite), gravado em dev/.dados;
+ * - banco: o Postgres externo (Supabase) do .env, se DB_HOST e DB_PASSWORD estiverem preenchidos; senão o Postgres
+ *   embutido (PGlite), gravado em dev/.dados. BANCO=local força o embutido mesmo com o .env preenchido;
  * - Express com o módulo em /api/sscrop e um usuário fixo "local";
  * - a tela web/Lavouras.jsx empacotada pelo esbuild.
  *
@@ -15,17 +16,34 @@ const path = require('node:path');
 const express = require('express');
 const esbuild = require('esbuild');
 const criarModuloSscrop = require('..');
+const { temBancoExterno, criarPool, aplicarEsquema } = require('../scripts/conexao-pg');
 
 const RAIZ = path.join(__dirname, '..');
 const PORTA = Number(process.env.PORTA) || 3333;
 
 async function main() {
   // --- banco
-  const { PGlite } = await import('@electric-sql/pglite');
-  const pastaDados = path.join(__dirname, '.dados');
-  const db = new PGlite(pastaDados);
-  await db.exec(fs.readFileSync(path.join(RAIZ, 'sql', 'postgres.sql'), 'utf8'));
-  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  let query;
+  let banco;
+  if (process.env.BANCO !== 'local' && temBancoExterno()) {
+    const { pool, descricao } = await criarPool();
+    const cli = await pool.connect();
+    try {
+      const { tabelas, novas } = await aplicarEsquema(cli);
+      if (novas.length) console.log(`Tabelas novas no banco externo: ${novas.join(', ')} (${tabelas.length} no total).`);
+    } finally {
+      cli.release();
+    }
+    query = async (sql, params) => (await pool.query(sql, params)).rows;
+    banco = `Supabase ${descricao}`;
+  } else {
+    const { PGlite } = await import('@electric-sql/pglite');
+    const pastaDados = path.join(__dirname, '.dados');
+    const db = new PGlite(pastaDados);
+    await db.exec(fs.readFileSync(path.join(RAIZ, 'sql', 'postgres.sql'), 'utf8'));
+    query = async (sql, params) => (await db.query(sql, params)).rows;
+    banco = `local ${pastaDados}`;
+  }
 
   // --- front
   const build = await esbuild.build({
@@ -57,7 +75,7 @@ async function main() {
 
   app.listen(PORTA, '127.0.0.1', () => {
     console.log(`Portal Grupo Sete: http://localhost:${PORTA}`);
-    console.log(`Banco local: ${pastaDados}`);
+    console.log(`Banco: ${banco}`);
   });
 
   // Sincroniza na subida, se a última sincronização tiver mais de 1 hora (reiniciar não espera de novo).

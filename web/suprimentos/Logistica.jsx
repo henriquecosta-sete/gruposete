@@ -1,0 +1,427 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { COR, s, fmtData, fmtHora, fmtNum, estiloAba } from '../comum';
+import { Kpi, Painel, BarraAndamento } from '../ui';
+import { sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM } from './base';
+
+/**
+ * Recebimento e envio (fase 2): o pedido aprovado chega no CD (conferência por item, parcial vale),
+ * e do CD vai ao destino num romaneio, com confirmação de chegada.
+ */
+
+export const SITUACAO_LOG = {
+  a_receber: ['A receber', '#9a5800', '#fff1dc'], parcial: ['Recebido em parte', '#9a5800', '#fff1dc'],
+  no_almox: ['No CD', '#2853a8', '#e6efff'], em_transito: ['Em trânsito', '#6b3fa0', '#f1e8fb'], entregue: ['Entregue', COR.verdeForte, COR.verdeClaro],
+};
+export const STATUS_ENVIO = { em_transito: ['Em trânsito', '#6b3fa0', '#f1e8fb'], entregue: ['Entregue', COR.verdeForte, COR.verdeClaro], cancelado: ['Cancelado', COR.suave, COR.trilha] };
+const DIV_NOME = { ok: 'Conforme', falta: 'Falta', avaria: 'Avaria', errado: 'Item errado', sobra: 'Sobra' };
+const DIV_COR = { falta: '#9a5800', avaria: COR.vermelho, errado: COR.vermelho, sobra: '#2853a8' };
+
+const n2 = (v) => fmtNum(v, 2).replace(/,00$/, '');
+const paraCampo = (v) => String(Number(v) || 0).replace('.', ',');
+const soma = (lista, k) => lista.reduce((t, x) => t + (Number(x[k]) || 0), 0);
+const temSaldo = (p, k) => p.saldos.some((x) => x[k] > 0.00001);
+export const EtiquetaSituacao = ({ st, mapa = SITUACAO_LOG }) => { const [t, c, f] = mapa[st] || [st, COR.suave, COR.trilha]; return <Etiqueta texto={t} cor={c} fundo={f} />; };
+
+/** Conferência do recebimento: por item, com divergência, NF e foto. */
+function JanelaRecebimento({ p, divergencias, aoFechar, aoSalvar }) {
+  const [linhas, setLinhas] = useState(() => p.saldos.map((x) => ({ ordem: x.ordem, quantidade: x.a_receber > 0 ? paraCampo(x.a_receber) : '', divergencia: 'ok', observacao: '' })));
+  const [nota, setNota] = useState('');
+  const [obs, setObs] = useState('');
+  const [arquivo, setArquivo] = useState(null);
+  const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const muda = (i, k, v) => setLinhas((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const salvar = async () => {
+    setErro(''); setSalvando(true);
+    try {
+      const arq = arquivo ? await lerArquivo(arquivo) : null;
+      await postar(`/pedidos/${p.id}/recebimentos`, { itens: linhas, nota_numero: nota, observacao: obs, arquivo: arq });
+      aoSalvar();
+    } catch (x) { setErro(x.message); setSalvando(false); }
+  };
+  return (
+    <Janela titulo={`Conferir recebimento · ${p.codigo}`} subtitulo={`${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`} largura={980} aoFechar={aoFechar}>
+      <div style={{ ...s.aviso, marginBottom: 10 }}>Informe o que chegou de cada item. Recebeu só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.</div>
+      {erro && <div style={s.erro}>{erro}</div>}
+      <table style={s.tabela}>
+        <thead><tr>
+          <th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Pedido</th><th style={{ ...s.th, textAlign: 'right' }}>Já recebido</th>
+          <th style={{ ...s.th, textAlign: 'right' }}>A receber</th><th style={s.th}>Recebido agora</th><th style={s.th}>Conferência</th><th style={s.th}>Observação</th>
+        </tr></thead>
+        <tbody>
+          {p.saldos.map((x, i) => {
+            const l = linhas[i];
+            return (
+              <tr key={x.ordem} style={{ opacity: x.a_receber <= 0 && l.divergencia === 'ok' && !l.quantidade ? 0.55 : 1 }}>
+                <td style={tdM}><b>{x.descricao}</b></td>
+                <td style={{ ...tdM, ...s.num }}>{n2(x.pedida)} {x.unidade}</td>
+                <td style={{ ...tdM, ...s.num, color: COR.suave }}>{n2(x.recebida)}</td>
+                <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{n2(x.a_receber)}</td>
+                <td style={tdM}><input aria-label={`Recebido ${x.descricao}`} style={{ ...entrada, width: 100, textAlign: 'right' }} inputMode="decimal" value={l.quantidade} onChange={(e) => muda(i, 'quantidade', e.target.value)} /></td>
+                <td style={tdM}>
+                  <select aria-label={`Conferência ${x.descricao}`} style={{ ...entrada, width: 130, color: DIV_COR[l.divergencia] || COR.texto }} value={l.divergencia} onChange={(e) => muda(i, 'divergencia', e.target.value)}>
+                    {Object.entries(divergencias).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                </td>
+                <td style={tdM}><input style={{ ...entrada, width: '100%', minWidth: 160, borderColor: l.divergencia !== 'ok' && !l.observacao ? COR.vermelho : COR.borda }}
+                  placeholder={l.divergencia !== 'ok' ? 'descreva a divergência' : ''} value={l.observacao} onChange={(e) => muda(i, 'observacao', e.target.value)} /></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr 1fr', gap: 12, marginTop: 14 }}>
+        <label style={rotulo}>Nº da nota fiscal<input style={entrada} value={nota} placeholder="opcional" onChange={(e) => setNota(e.target.value)} /></label>
+        <label style={rotulo}>Observação<input style={entrada} value={obs} onChange={(e) => setObs(e.target.value)} /></label>
+        <label style={rotulo}>Foto / canhoto (opcional)<input type="file" accept="image/*,application/pdf" style={{ ...entrada, paddingTop: 8 }} onChange={(e) => setArquivo(e.target.files[0] || null)} /></label>
+      </div>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
+        <button type="button" style={s.botaoSec} onClick={() => setLinhas((ls) => ls.map((l) => ({ ...l, quantidade: '' })))}>Zerar quantidades</button>
+        <button type="button" style={s.botaoSec} onClick={aoFechar}>Cancelar</button>
+        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Salvando…' : 'Confirmar recebimento'}</button>
+      </div>
+    </Janela>
+  );
+}
+
+/** Romaneio: escolhe itens do CD de uma solicitação e envia ao destino. */
+function JanelaRomaneio({ grupo, aoFechar, aoSalvar }) {
+  const itens = grupo.pedidos.flatMap((p) => p.saldos.filter((x) => x.no_almox > 0).map((x) => ({ p, x })));
+  const [qtd, setQtd] = useState(() => itens.map(({ x }) => paraCampo(x.no_almox)));
+  const [f, setF] = useState({ motorista: '', veiculo: '', observacao: '' });
+  const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const salvar = async () => {
+    setErro(''); setSalvando(true);
+    try {
+      const r = await postar('/envios', { solicitacao_id: grupo.solicitacao_id, ...f, itens: itens.map(({ p, x }, i) => ({ pedido_id: p.id, ordem: x.ordem, quantidade: qtd[i] })) });
+      aoSalvar(r);
+    } catch (x) { setErro(x.message); setSalvando(false); }
+  };
+  return (
+    <Janela titulo={`Romaneio de envio · ${grupo.solicitacao}`} subtitulo={`Do CD para: ${grupo.destino}`} largura={860} aoFechar={aoFechar}>
+      {erro && <div style={s.erro}>{erro}</div>}
+      <table style={s.tabela}>
+        <thead><tr><th style={s.th}>Item</th><th style={s.th}>Pedido</th><th style={{ ...s.th, textAlign: 'right' }}>No CD</th><th style={s.th}>Enviar</th></tr></thead>
+        <tbody>
+          {itens.map(({ p, x }, i) => (
+            <tr key={`${p.id}-${x.ordem}`}>
+              <td style={tdM}><b>{x.descricao}</b></td>
+              <td style={{ ...tdM, color: COR.suave }}>{p.codigo} · {p.fornecedor}</td>
+              <td style={{ ...tdM, ...s.num }}>{n2(x.no_almox)} {x.unidade}</td>
+              <td style={tdM}><input aria-label={`Enviar ${x.descricao}`} style={{ ...entrada, width: 100, textAlign: 'right' }} inputMode="decimal" value={qtd[i]}
+                onChange={(e) => setQtd((q) => q.map((v, j) => (j === i ? e.target.value : v)))} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 14 }}>
+        <label style={rotulo}>Motorista<input style={entrada} value={f.motorista} onChange={(e) => setF({ ...f, motorista: e.target.value })} /></label>
+        <label style={rotulo}>Veículo / placa<input style={entrada} value={f.veiculo} onChange={(e) => setF({ ...f, veiculo: e.target.value })} /></label>
+        <label style={{ ...rotulo, gridColumn: '1 / -1' }}>Observação<input style={entrada} value={f.observacao} onChange={(e) => setF({ ...f, observacao: e.target.value })} /></label>
+      </div>
+      <div style={{ ...s.aviso, marginTop: 10 }}>Quer mandar só uma parte? Ajuste a quantidade (0 = não vai neste romaneio). O restante continua no CD.</div>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
+        <button type="button" style={s.botaoSec} onClick={aoFechar}>Cancelar</button>
+        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Gerando…' : 'Gerar romaneio e enviar'}</button>
+      </div>
+    </Janela>
+  );
+}
+
+/** Conferência na chegada ao destino: por item, o que chegou, a divergência e a observação. */
+function JanelaChegada({ e, aoFechar, aoSalvar }) {
+  const itens = e.itens || [];
+  const [linhas, setLinhas] = useState(() => itens.map((i) => ({ linha: i.linha, quantidade: paraCampo(i.quantidade), divergencia: 'ok', observacao: '' })));
+  const [obs, setObs] = useState('');
+  const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const muda = (k, campo, v) => setLinhas((ls) => ls.map((l, j) => (j === k ? { ...l, [campo]: v } : l)));
+  const salvar = async () => {
+    setErro(''); setSalvando(true);
+    try { await postar(`/envios/${e.id}/chegada`, { itens: linhas, observacao: obs }); aoSalvar(); } catch (x) { setErro(x.message); setSalvando(false); }
+  };
+  const num = (v) => Number(String(v).replace(/\./g, '').replace(',', '.'));
+  return (
+    <Janela titulo={`Conferir chegada · ${e.codigo}`} subtitulo={`Destino: ${e.destino}${e.motorista ? ` · motorista ${e.motorista}` : ''} · saída ${fmtHora(e.enviado_em)}`} largura={940} aoFechar={aoFechar}>
+      <div style={{ ...s.aviso, marginBottom: 10 }}>Confira o que chegou. Chegou menos (ou avariado)? Ajuste a quantidade, marque a divergência e descreva: fica registrado no romaneio e no histórico.</div>
+      {erro && <div style={s.erro}>{erro}</div>}
+      <table style={s.tabela}>
+        <thead><tr>
+          <th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Enviado</th><th style={s.th}>Chegou</th><th style={s.th}>Conferência</th><th style={s.th}>Observação</th>
+        </tr></thead>
+        <tbody>
+          {itens.map((i, k) => {
+            const l = linhas[k];
+            const menos = num(l.quantidade) < Number(i.quantidade) - 0.0001;
+            return (
+              <tr key={i.linha}>
+                <td style={tdM}><b>{i.descricao}</b></td>
+                <td style={{ ...tdM, ...s.num }}>{n2(i.quantidade)} {i.unidade}</td>
+                <td style={tdM}><input aria-label={`Chegou ${i.descricao}`} style={{ ...entrada, width: 100, textAlign: 'right', borderColor: menos && l.divergencia === 'ok' ? COR.vermelho : COR.borda }}
+                  inputMode="decimal" value={l.quantidade} onChange={(ev) => muda(k, 'quantidade', ev.target.value)} /></td>
+                <td style={tdM}>
+                  <select aria-label={`Conferência ${i.descricao}`} style={{ ...entrada, width: 130, color: DIV_COR[l.divergencia] || COR.texto }} value={l.divergencia} onChange={(ev) => muda(k, 'divergencia', ev.target.value)}>
+                    {Object.entries(DIV_NOME).map(([kk, v]) => <option key={kk} value={kk}>{v}</option>)}
+                  </select>
+                </td>
+                <td style={tdM}><input style={{ ...entrada, width: '100%', minWidth: 180, borderColor: l.divergencia !== 'ok' && !l.observacao ? COR.vermelho : COR.borda }}
+                  placeholder={l.divergencia !== 'ok' ? 'descreva a divergência' : 'opcional'} value={l.observacao} onChange={(ev) => muda(k, 'observacao', ev.target.value)} /></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <label style={{ ...rotulo, marginTop: 14 }}>Observação geral<input style={entrada} value={obs} placeholder="opcional" onChange={(ev) => setObs(ev.target.value)} /></label>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
+        <button type="button" style={s.botaoSec} onClick={aoFechar}>Cancelar</button>
+        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Salvando…' : 'Confirmar chegada'}</button>
+      </div>
+    </Janela>
+  );
+}
+
+/** Itens de um romaneio, com o conferido na chegada (quando houver). */
+export function ItensEnvio({ e }) {
+  return (e.itens || []).map((i) => {
+    const conf = i.quantidade_recebida != null;
+    const div = conf && i.divergencia && i.divergencia !== 'ok';
+    return (
+      <div key={i.linha} style={{ fontSize: 13 }}>
+        {n2(i.quantidade)} {i.unidade} · {i.descricao}
+        {conf && !div && <span style={{ color: COR.verdeForte }}> · chegou ✓</span>}
+        {div && <span style={{ color: DIV_COR[i.divergencia], fontWeight: 700 }}> · chegou {n2(i.quantidade_recebida)} · {DIV_NOME[i.divergencia]}{i.obs_chegada ? `: ${i.obs_chegada}` : ''}</span>}
+      </div>
+    );
+  });
+}
+
+/** Ações de um romaneio: imprimir, conferir chegada, cancelar. */
+export function AcoesEnvio({ e, eu, solicitanteId, aoMudar, setErro }) {
+  const almox = eu.papeis.includes('almoxarife') || eu.papeis.includes('admin');
+  const [conferir, setConferir] = useState(false);
+  const chegada = () => setConferir(true);
+  const cancelar = async () => {
+    const motivo = perguntar(`Cancelar o romaneio ${e.codigo}? Os itens voltam para o CD.\nMotivo:`, true);
+    if (!motivo) return;
+    try { await postar(`/envios/${e.id}/cancelar`, { motivo }); aoMudar(); } catch (x) { setErro(x.message); }
+  };
+  return (
+    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', whiteSpace: 'nowrap' }}>
+      <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/envios/${e.id}/romaneio`)}>Imprimir</a>
+      {e.status === 'em_transito' && (almox || solicitanteId === eu.id) && <button type="button" style={botaoPeqVerde} onClick={chegada}>Conferir chegada</button>}
+      {e.status === 'em_transito' && almox && <button type="button" style={{ ...botaoPeq, ...botaoPerigo, padding: '6px 12px', fontSize: 13 }} onClick={cancelar}>Cancelar</button>}
+      {conferir && <div style={{ textAlign: 'left', whiteSpace: 'normal' }}><JanelaChegada e={e} aoFechar={() => setConferir(false)} aoSalvar={() => { setConferir(false); aoMudar(); }} /></div>}
+    </div>
+  );
+}
+
+/** Lista de recebimentos de um pedido (conferências feitas). */
+export function Recebimentos({ p, divergencias = DIV_NOME }) {
+  if (!p.recebimentos.length) return null;
+  const desc = (ordem) => p.saldos.find((x) => x.ordem === ordem)?.descricao || `item ${ordem}`;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+      {p.recebimentos.map((r) => (
+        <div key={r.id} style={{ fontSize: 12.5, color: COR.suave }}>
+          <b style={{ color: COR.texto }}>{r.codigo}</b> · {fmtHora(r.recebido_em)} · {r.recebedor}{r.nota_numero ? ` · NF ${r.nota_numero}` : ''} · {r.itens.filter((i) => Number(i.quantidade) > 0).length} item(ns)
+          {r.itens.filter((i) => i.divergencia !== 'ok').map((i) => (
+            <span key={i.ordem} style={{ color: DIV_COR[i.divergencia], fontWeight: 700 }}> · {divergencias?.[i.divergencia] || i.divergencia}: {desc(i.ordem)} ({i.observacao})</span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Tabela de saldos de um pedido (pedido, recebido, no CD, em trânsito, entregue). */
+export function TabelaSaldos({ p }) {
+  const th = { ...s.th, textAlign: 'right' };
+  return (
+    <table style={s.tabela}>
+      <thead><tr><th style={s.th}>Item</th><th style={th}>Pedido</th><th style={th}>Recebido</th><th style={th}>A receber</th>
+        {!p.no_destino && <><th style={th}>No CD</th><th style={th}>Em trânsito</th></>}<th style={th}>Entregue</th></tr></thead>
+      <tbody>
+        {p.saldos.map((x) => (
+          <tr key={x.ordem}>
+            <td style={s.td}>{x.descricao}</td>
+            <td style={{ ...s.td, ...s.num }}>{n2(x.pedida)} {x.unidade}</td>
+            <td style={{ ...s.td, ...s.num }}>{n2(x.recebida)}</td>
+            <td style={{ ...s.td, ...s.num, color: x.a_receber > 0 ? '#9a5800' : COR.suave, fontWeight: x.a_receber > 0 ? 700 : 400 }}>{n2(x.a_receber)}</td>
+            {!p.no_destino && <><td style={{ ...s.td, ...s.num, color: x.no_almox > 0 ? '#2853a8' : COR.suave }}>{n2(x.no_almox)}</td>
+              <td style={{ ...s.td, ...s.num, color: x.em_transito > 0 ? '#6b3fa0' : COR.suave }}>{n2(x.em_transito)}</td></>}
+            <td style={{ ...s.td, ...s.num, color: x.entregue > 0 ? COR.verdeForte : COR.suave, fontWeight: 700 }}>{n2(x.entregue)}
+              {Math.abs(x.dif_chegada || 0) > 0.00001 && <div style={{ fontSize: 11.5, color: COR.vermelho, fontWeight: 700 }}>{x.dif_chegada > 0 ? `faltou ${n2(x.dif_chegada)} na chegada` : `sobrou ${n2(-x.dif_chegada)}`}</div>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const pct = (p) => { const t = soma(p.saldos, 'pedida'); return t ? Math.min(100, (soma(p.saldos, 'recebida') / t) * 100) : 0; };
+
+export default function Logistica({ eu, aoAbrir, aoMudar }) {
+  const [dados, setDados] = useState(null);
+  const [erro, setErro] = useState('');
+  const [aba, setAba] = useState('receber');
+  const [busca, setBusca] = useState('');
+  const [conferir, setConferir] = useState(null);
+  const [romaneio, setRomaneio] = useState(null);
+  const [aviso, setAviso] = useState(null);
+  const almox = eu.papeis.includes('almoxarife') || eu.papeis.includes('admin');
+
+  const carregar = () => sup('/logistica').then(setDados).catch((e) => setErro(e.message));
+  useEffect(() => { carregar(); }, []);
+  const mudou = () => { carregar(); if (aoMudar) aoMudar(); };
+
+  const t = busca.trim().toLowerCase();
+  const casa = (...campos) => !t || campos.join(' ').toLowerCase().includes(t);
+  const pedidos = dados?.pedidos || [];
+  const pedDe = useMemo(() => Object.fromEntries(pedidos.map((p) => [p.id, p])), [dados]);
+  const solDe = useMemo(() => Object.fromEntries(pedidos.map((p) => [p.solicitacao_id, p])), [dados]);
+
+  const aReceber = pedidos.filter((p) => temSaldo(p, 'a_receber'));
+  // no CD aguardando envio, agrupado por solicitação (um romaneio leva o que for da mesma solicitação)
+  const grupos = useMemo(() => {
+    const g = {};
+    pedidos.filter((p) => !p.no_destino && temSaldo(p, 'no_almox')).forEach((p) => {
+      g[p.solicitacao_id] = g[p.solicitacao_id] || { solicitacao_id: p.solicitacao_id, solicitacao: p.solicitacao, destino: p.destino, solicitante: p.solicitante, prioridade: p.prioridade, pedidos: [] };
+      g[p.solicitacao_id].pedidos.push(p);
+    });
+    return Object.values(g);
+  }, [dados]);
+  const envios = dados?.envios || [];
+  const transito = envios.filter((e) => e.status === 'em_transito');
+  const entregues = envios.filter((e) => e.status === 'entregue');
+  const nDiverg = pedidos.reduce((n, p) => n + p.recebimentos.reduce((m, r) => m + r.itens.filter((i) => i.divergencia !== 'ok').length, 0), 0)
+    + (dados?.envios || []).reduce((n, e) => n + (e.itens || []).filter((i) => i.divergencia && i.divergencia !== 'ok').length, 0);
+
+  if (!dados) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel>;
+
+  const abas = [['receber', `A receber (${aReceber.length})`], ['almox', `No CD (${grupos.length})`], ['transito', `Em trânsito (${transito.length})`], ['entregues', 'Entregues']];
+  const linkSol = (id, cod) => <button type="button" onClick={() => aoAbrir(id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit' }}>{cod}</button>;
+  const linhaEnvio = (e) => {
+    const p = solDe[e.solicitacao_id];
+    return (
+      <tr key={e.id}>
+        <td style={tdM}>
+          <b style={{ whiteSpace: 'nowrap' }}>{e.codigo}</b>
+          {/* documento principal: o(s) pedido(s) de compra; a solicitação fica de referência */}
+          {[...new Set((e.itens || []).map((i) => i.pedido_id))].map((id) => pedDe[id]).filter(Boolean).map((pp) => (
+            <div key={pp.id} style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>{pp.codigo} <span style={{ fontWeight: 400, color: COR.suave, fontSize: 12 }}>{pp.fornecedor}</span></div>
+          ))}
+          <div style={{ fontSize: 12, color: COR.suave }}>{p ? <>sol. {linkSol(e.solicitacao_id, p.solicitacao)}</> : ''}</div>
+        </td>
+        <td style={tdM}>{e.destino}</td>
+        <td style={tdM}><ItensEnvio e={e} /></td>
+        <td style={tdM}><div style={{ fontSize: 13 }}>{e.motorista || '–'}{e.veiculo ? ` · ${e.veiculo}` : ''}</div><div style={{ fontSize: 12, color: COR.suave }}>saída {fmtHora(e.enviado_em)} · {e.expedidor}</div></td>
+        <td style={tdM}>{e.status === 'entregue'
+          ? <><div style={{ fontSize: 13 }}>{fmtHora(e.entregue_em)} · {e.recebedor}</div>{e.obs_chegada && <div style={{ fontSize: 12, color: COR.suave }}>“{e.obs_chegada}”</div>}</>
+          : <span style={{ fontSize: 13, color: diasDesde(e.enviado_em) > 2 ? '#9a5800' : COR.suave }}>{diasDesde(e.enviado_em)} dia(s) em trânsito</span>}</td>
+        <td style={{ ...tdM, textAlign: 'right' }}><AcoesEnvio e={e} eu={eu} solicitanteId={p?.solicitante_id} aoMudar={mudou} setErro={setErro} /></td>
+      </tr>
+    );
+  };
+
+  return (
+    <>
+      <div style={s.cartoes}>
+        <Kpi rotulo="Pedidos a receber" valor={aReceber.length} icone="caminhao" nota={`${aReceber.filter((p) => soma(p.saldos, 'recebida') > 0).length} recebido(s) em parte`} />
+        <Kpi rotulo="No CD, a enviar" valor={grupos.length} icone="balanca" nota={grupos.length ? 'solicitação(ões) prontas para romaneio' : 'nada parado'} />
+        <Kpi rotulo="Romaneios em trânsito" valor={transito.length} icone="relogio" nota={`${transito.filter((e) => diasDesde(e.enviado_em) > 2).length} há mais de 2 dias`} corNota="#9a5800" />
+        <Kpi rotulo="Divergências (CD e chegada)" valor={nDiverg} icone="sino" nota="falta, avaria, item errado ou sobra" corNota={nDiverg ? COR.vermelho : undefined} />
+      </div>
+      <Painel titulo="Recebimento e envio" subtitulo="O pedido aprovado chega no CD (conferência por item), e de lá segue ao destino num romaneio, com confirmação de chegada."
+        acoes={(
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
+            <input style={{ ...entrada, width: 220 }} placeholder="Procurar nº, fornecedor, destino" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          </div>
+        )}>
+        {erro && <div style={s.erro}>{erro}</div>}
+        {aviso && (
+          <div style={{ background: COR.verdeClaro, color: COR.verdeForte, borderRadius: 10, padding: '10px 14px', marginBottom: 12, display: 'flex', gap: 12, alignItems: 'center' }}>
+            <b>Romaneio {aviso.codigo} gerado: os itens estão em trânsito.</b>
+            <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/envios/${aviso.id}/romaneio`)}>Imprimir romaneio</a>
+            <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => setAviso(null)}>×</button>
+          </div>
+        )}
+        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>Quem confere o recebimento no CD e gera os romaneios é o almoxarife. Você pode acompanhar e confirmar a chegada do que pediu.</div>}
+
+        {aba === 'receber' && (aReceber.filter((p) => casa(p.codigo, p.solicitacao, p.fornecedor, p.destino)).length === 0
+          ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhum pedido aguardando recebimento.</div>
+          : (
+            <table style={s.tabela}>
+              <thead><tr><th style={s.th}>Pedido</th><th style={s.th}>Fornecedor</th><th style={s.th}>Destino</th><th style={s.th}>Previsão</th><th style={s.th}>Recebido</th><th style={s.th} /></tr></thead>
+              <tbody>
+                {aReceber.filter((p) => casa(p.codigo, p.solicitacao, p.fornecedor, p.destino)).map((p) => {
+                  const prev = p.aprovado_em && p.prazo_entrega_dias != null ? new Date(new Date(p.aprovado_em).getTime() + Number(p.prazo_entrega_dias) * 86400000) : null;
+                  const atrasado = prev && prev < new Date();
+                  return (
+                    <tr key={p.id}>
+                      <td style={tdM}><b>{p.codigo}</b><div style={{ fontSize: 12, color: COR.suave }}>{linkSol(p.solicitacao_id, p.solicitacao)} · {p.solicitante}</div></td>
+                      <td style={tdM}>{p.fornecedor}{p.nota_numero && <div style={{ fontSize: 12, color: COR.suave }}>NF {p.nota_numero}</div>}</td>
+                      <td style={tdM}>{p.destino}</td>
+                      <td style={{ ...tdM, color: atrasado ? COR.vermelho : COR.texto, fontWeight: atrasado ? 700 : 400 }}>{prev ? fmtData(prev.toISOString()) : '–'}{atrasado ? ' · atrasado' : ''}</td>
+                      <td style={{ ...tdM, minWidth: 180 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><BarraAndamento pct={pct(p)} largura={100} /><span style={{ fontSize: 12.5 }}>{fmtNum(pct(p), 0)}%</span></div>
+                        <Recebimentos p={p} divergencias={dados.divergencias} />
+                      </td>
+                      <td style={{ ...tdM, textAlign: 'right' }}>{almox && <button type="button" style={botaoPeqVerde} onClick={() => setConferir(p)}>Conferir recebimento</button>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          ))}
+
+        {aba === 'almox' && (grupos.filter((g) => casa(g.solicitacao, g.destino, ...g.pedidos.map((p) => `${p.codigo} ${p.fornecedor}`))).length === 0
+          ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nada no CD aguardando envio.</div>
+          : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {grupos.filter((g) => casa(g.solicitacao, g.destino, ...g.pedidos.map((p) => `${p.codigo} ${p.fornecedor}`))).map((g) => (
+                <div key={g.solicitacao_id} style={{ border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 16px' }}>
+                  <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+                    <b>{linkSol(g.solicitacao_id, g.solicitacao)}</b>
+                    <span>→ <b>{g.destino}</b></span>
+                    <span style={{ color: COR.suave, fontSize: 13 }}>pediu: {g.solicitante}</span>
+                    {almox && <button type="button" style={{ ...botaoPeqVerde, marginLeft: 'auto' }} onClick={() => setRomaneio(g)}>Gerar romaneio</button>}
+                  </div>
+                  {g.pedidos.flatMap((p) => p.saldos.filter((x) => x.no_almox > 0).map((x) => (
+                    <div key={`${p.id}-${x.ordem}`} style={{ fontSize: 13.5, padding: '3px 0' }}>
+                      <b>{n2(x.no_almox)} {x.unidade}</b> · {x.descricao} <span style={{ color: COR.suave }}>({p.codigo} · {p.fornecedor}{x.a_receber > 0 ? ` · faltam ${n2(x.a_receber)} chegar` : ''})</span>
+                    </div>
+                  )))}
+                </div>
+              ))}
+            </div>
+          ))}
+
+        {aba === 'transito' && (transito.filter((e) => casa(e.codigo, e.destino, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).length === 0
+          ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhum romaneio em trânsito.</div>
+          : (
+            <table style={s.tabela}>
+              <thead><tr><th style={s.th}>Romaneio</th><th style={s.th}>Destino</th><th style={s.th}>Itens</th><th style={s.th}>Motorista · saída</th><th style={s.th}>Tempo</th><th style={s.th} /></tr></thead>
+              <tbody>{transito.filter((e) => casa(e.codigo, e.destino, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).map(linhaEnvio)}</tbody>
+            </table>
+          ))}
+
+        {aba === 'entregues' && (
+          <>
+            {entregues.filter((e) => casa(e.codigo, e.destino, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).length === 0
+              ? <div style={{ ...s.aviso, padding: 12 }}>Nenhum romaneio entregue ainda.</div>
+              : (
+                <table style={s.tabela}>
+                  <thead><tr><th style={s.th}>Romaneio</th><th style={s.th}>Destino</th><th style={s.th}>Itens</th><th style={s.th}>Motorista · saída</th><th style={s.th}>Chegada</th><th style={s.th} /></tr></thead>
+                  <tbody>{entregues.filter((e) => casa(e.codigo, e.destino, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).map(linhaEnvio)}</tbody>
+                </table>
+              )}
+          </>
+        )}
+      </Painel>
+      {conferir && <JanelaRecebimento p={conferir} divergencias={dados.divergencias} aoFechar={() => setConferir(null)} aoSalvar={() => { setConferir(null); mudou(); }} />}
+      {romaneio && <JanelaRomaneio grupo={romaneio} aoFechar={() => setRomaneio(null)} aoSalvar={(r) => { setRomaneio(null); setAviso(r); setAba('transito'); mudou(); }} />}
+    </>
+  );
+}

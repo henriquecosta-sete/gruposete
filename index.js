@@ -34,6 +34,7 @@ const { rotasLavouras } = require('./server/rotas/lavouras');
 const { rotasContratos } = require('./server/rotas/contratos');
 const { rotasCompras } = require('./server/rotas/compras');
 const { rotasFinanceiro } = require('./server/rotas/financeiro');
+const { rotasSuprimentos } = require('./server/rotas/suprimentos');
 
 function criarModuloSscrop(opcoes = {}) {
   const cfg = lerConfig(opcoes);
@@ -82,6 +83,8 @@ function criarModuloSscrop(opcoes = {}) {
     }
     return next();
   });
+  // Suprimentos recebe arquivos (cotação, anexos) em base64: limite maior só nessas rotas
+  router.use('/sup', express.json({ limit: '15mb' }));
   router.use(express.json({ limit: '10kb' }));
 
   const rota = (fn) => async (req, res) => {
@@ -98,6 +101,7 @@ function criarModuloSscrop(opcoes = {}) {
   rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos });
   rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
   rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });
+  rotasSuprimentos(router, { query: opcoes.query, dialeto: opcoes.dialeto || 'postgres', rota, logger });
 
   router.get('/status', rota(async (req, res) => {
     res.json({

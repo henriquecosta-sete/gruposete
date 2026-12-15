@@ -1,0 +1,657 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { COR, s, fmtData, fmtHora, fmtNum, fmtMoeda } from '../comum';
+import { Painel } from '../ui';
+import { DadosMaquina } from './Formulario';
+import { TabelaSaldos, Recebimentos, AcoesEnvio, ItensEnvio, EtiquetaSituacao, STATUS_ENVIO } from './Logistica';
+import {
+  sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, TIPO_NOME,
+  entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM } from './base';
+
+const R = (v) => fmtMoeda(v, 'R$');
+const tamanho = (b) => (b > 1048576 ? `${fmtNum(b / 1048576, 1)} MB` : `${fmtNum(b / 1024, 0)} kB`);
+
+/** Trilha do fluxo: as etapas na ordem, a atual destacada, as passadas marcadas. */
+function Trilha({ etapas, atual, status }) {
+  const i = etapas.findIndex((e) => e.id === atual);
+  const fora = status === 'cancelada' || status === 'reprovada';
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 0, overflowX: 'auto', padding: '4px 0 2px' }}>
+      {etapas.map((e, j) => {
+        const feita = !fora && (j < i || atual === 'concluida');
+        const agora = !fora && j === i && atual !== 'concluida';
+        return (
+          <React.Fragment key={e.id}>
+            {j > 0 && <div style={{ flex: 1, minWidth: 18, height: 2, background: feita || agora ? COR.verde : COR.borda }} />}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, minWidth: 92 }}>
+              <span style={{ width: 28, height: 28, borderRadius: 999, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800,
+                background: feita ? COR.verde : agora ? '#fff' : COR.trilha, color: feita ? '#fff' : agora ? COR.verdeForte : COR.suave,
+                border: agora ? `2.5px solid ${COR.verde}` : '2.5px solid transparent', boxShadow: agora ? '0 0 0 4px #e4f4da' : 'none' }}>{feita ? '✓' : j + 1}</span>
+              <span style={{ fontSize: 11.5, fontWeight: agora ? 800 : 600, color: agora ? COR.texto : COR.suave, textAlign: 'center', lineHeight: 1.2 }}>{e.titulo}</span>
+            </div>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Etapa do detalhe: aparece quando começa. A etapa atual fica aberta e destacada; a concluída vira uma linha de resumo
+ * (clique para abrir de novo).
+ */
+function Secao({ n, titulo, estado = 'atual', resumo, acoes, children, aberta: abertaInicial }) {
+  const [aberta, setAberta] = useState(abertaInicial ?? estado === 'atual');
+  useEffect(() => { setAberta(abertaInicial ?? estado === 'atual'); }, [estado, abertaInicial]);
+  const feita = estado === 'feita';
+  const atual = estado === 'atual';
+  return (
+    <section style={{ ...s.painel, padding: 0, overflow: 'hidden', border: `1px solid ${atual ? COR.verde : COR.borda}`, boxShadow: atual ? '0 0 0 3px #e4f4da' : s.painel.boxShadow }}>
+      <div role="button" tabIndex={0} onClick={() => setAberta((a) => !a)} onKeyDown={(e) => { if (e.key === 'Enter') setAberta((a) => !a); }}
+        style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '16px 24px', cursor: 'pointer', background: atual ? '#f6fbf3' : '#fff' }}>
+        <span style={{ width: 30, height: 30, borderRadius: 999, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13,
+          background: feita ? COR.verde : atual ? '#fff' : COR.trilha, color: feita ? '#fff' : atual ? COR.verdeForte : COR.suave, border: atual ? `2.5px solid ${COR.verde}` : 'none' }}>{feita ? '✓' : n}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h2 style={{ ...s.secao, fontSize: 17 }}>{titulo}</h2>
+            {atual && <Etiqueta texto="Etapa atual" cor={COR.verdeForte} fundo={COR.verdeClaro} />}
+          </div>
+          {resumo && <div style={{ ...s.aviso, marginTop: 3 }}>{resumo}</div>}
+        </div>
+        {aberta && acoes && <div onClick={(e) => e.stopPropagation()} role="presentation">{acoes}</div>}
+        <span style={{ color: COR.suave, fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>{aberta ? 'Recolher ▴' : 'Ver ▾'}</span>
+      </div>
+      {aberta && <div style={{ padding: '4px 24px 22px', overflowX: 'auto' }}>{children}</div>}
+    </section>
+  );
+}
+
+/** O que falta para andar e quem faz. */
+function ProximoPasso({ d }) {
+  const sol = d.solicitacao;
+  const c = d.cotacao;
+  const resp = c ? c.fornecedores.filter((f) => Number(f.respondeu)).length : 0;
+  const emAprov = d.pedidos.filter((p) => p.status === 'em_aprovacao');
+  const semNf = d.pedidos.filter((p) => p.status === 'aprovado');
+  const textos = {
+    rascunho: ['Rascunho', 'Revise os itens e envie para aprovação.'],
+    aprovacao: ['Aguardando aprovação', 'Quem aprova solicitações precisa aprovar ou reprovar.'],
+    cotar: ['Aprovada', 'Comprador: abra a cotação para chamar os fornecedores.'],
+    cotacao: ['Em cotação', c && c.fornecedores.length ? `Envie a planilha ou o PDF aos fornecedores e registre as respostas (${resp} de ${c.fornecedores.length} responderam). O mapa abre quando todos responderem.` : 'Inclua os fornecedores que vão receber a cotação.'],
+    mapa: ['Mapa de cotações', `${resp} proposta(s) recebida(s). Compare no mapa, escolha o fornecedor de cada item e gere os pedidos.`],
+    aprovacao_pedido: ['Aprovação do pedido', `${emAprov.map((p) => `${p.codigo} (${p.fornecedor}, ${R(p.valor_brl)})`).join('; ')} aguardando quem tem alçada.`],
+    concluida: ['Concluída', `Pedido(s) aprovado(s).${semNf.length ? ` A nota fiscal é anexada à parte, em “Pedidos aprovados” (${semNf.length} sem NF).` : ' Nota fiscal anexada.'}`],
+  };
+  if (sol.status === 'cancelada') return <div style={{ ...s.erro, background: COR.trilha, color: COR.suave, margin: '14px 0 0' }}>Solicitação cancelada{sol.motivo ? `: ${sol.motivo}` : ''}.</div>;
+  if (sol.status === 'reprovada') return <div style={{ ...s.erro, margin: '14px 0 0' }}>Reprovada por {sol.aprovador}: {sol.motivo}. Edite e envie de novo.</div>;
+  const [t, txt] = textos[d.etapa] || [];
+  if (!t) return null;
+  const fim = d.etapa === 'concluida';
+  return (
+    <div style={{ marginTop: 16, display: 'flex', gap: 12, alignItems: 'center', background: fim ? COR.verdeClaro : '#fff8e6', border: `1px solid ${fim ? '#bfe3ab' : '#f3dfa8'}`, borderRadius: 12, padding: '12px 16px' }}>
+      <span style={{ fontSize: 20 }}>{fim ? '✅' : '👉'}</span>
+      <div>
+        <div style={{ fontWeight: 800, fontSize: 14 }}>{fim ? t : `Próximo passo · ${t}`}</div>
+        <div style={{ fontSize: 13.5, color: COR.texto, marginTop: 2 }}>{txt}{!fim ? ` Nesta etapa há ${diasDesde(d.historico[d.historico.length - 1]?.em)} dia(s).` : ''}</div>
+      </div>
+    </div>
+  );
+}
+
+const ORDEM_ETAPA = ['rascunho', 'aprovacao', 'cotar', 'cotacao', 'mapa', 'aprovacao_pedido', 'concluida'];
+
+function Anexos({ lista, entidade, entidadeId, aoMudar, podeEnviar = true }) {
+  const [erro, setErro] = useState('');
+  const enviar = async (e) => {
+    const arq = e.target.files[0]; e.target.value = '';
+    if (!arq) return;
+    try { await postar('/anexos', { entidade, entidade_id: entidadeId, arquivo: await lerArquivo(arq) }); aoMudar(); } catch (x) { setErro(x.message); }
+  };
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {lista.map((a) => <a key={a.id} href={urlSup(`/anexos/${a.id}`)} style={{ ...botaoPeq, textDecoration: 'none', display: 'inline-flex', gap: 6 }}>📎 {a.nome} <span style={{ color: COR.suave }}>{tamanho(a.tamanho)}</span></a>)}
+      {podeEnviar && <label style={{ ...botaoPeq, cursor: 'pointer' }}>+ Anexar arquivo<input type="file" hidden onChange={enviar} /></label>}
+      {erro && <span style={{ color: COR.vermelho, fontSize: 13 }}>{erro}</span>}
+    </div>
+  );
+}
+
+/** Janela para registrar a resposta de um fornecedor: a planilha devolvida (lida sozinha) ou PDF + preços digitados. */
+function Resposta({ d, f, aoFechar, aoSalvar }) {
+  const precosDe = Object.fromEntries(d.cotacao.precos.filter((p) => p.fornecedor_id === f.id).map((p) => [p.ordem, p]));
+  const [precos, setPrecos] = useState(() => Object.fromEntries(d.itens.map((i) => [i.ordem, { preco: precosDe[i.ordem] ? String(Number(precosDe[i.ordem].preco_unitario)).replace('.', ',') : '', marca: precosDe[i.ordem]?.marca || '' }])));
+  const [cond, setCond] = useState({ moeda: f.moeda || 'R$', prazo_entrega_dias: f.prazo_entrega_dias ?? '', condicao_pagamento: f.condicao_pagamento || '', frete: f.frete || 'CIF',
+    valor_frete: f.valor_frete != null ? String(Number(f.valor_frete)).replace('.', ',') : '', validade: (f.validade || '').slice(0, 10), observacao: f.observacao || '' });
+  const [arquivo, setArquivo] = useState(null);
+  const [erro, setErro] = useState('');
+  const [ok, setOk] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const mudarCond = (k, v) => setCond((c) => ({ ...c, [k]: v }));
+
+  const enviarPlanilha = async (e) => {
+    const arq = e.target.files[0]; e.target.value = '';
+    if (!arq) return;
+    setErro(''); setOk('');
+    try {
+      const a = await lerArquivo(arq);
+      if (/\.xlsx$/i.test(arq.name)) {
+        setSalvando(true);
+        preencher(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { arquivo: a }));
+      } else {
+        setArquivo(a);
+        setOk(`${arq.name} será anexado ao salvar. Digite os preços abaixo.`);
+      }
+    } catch (x) { setErro(x.message); } finally { setSalvando(false); }
+  };
+  /** Mostra nos campos o que a planilha trouxe (já gravado no mapa). */
+  const preencher = (r) => {
+    const por = Object.fromEntries((r.precos || []).map((p) => [p.ordem, p]));
+    setPrecos(Object.fromEntries(d.itens.map((i) => [i.ordem, por[i.ordem] ? { preco: String(por[i.ordem].preco_unitario).replace('.', ','), marca: por[i.ordem].marca || '' } : { preco: '', marca: '' }])));
+    const c = r.condicoes || {};
+    setCond({ moeda: c.moeda || 'R$', prazo_entrega_dias: c.prazo_entrega_dias ?? '', condicao_pagamento: c.condicao_pagamento || '', frete: c.frete || 'CIF',
+      valor_frete: c.valor_frete != null ? String(c.valor_frete).replace('.', ',') : '', validade: c.validade || '', observacao: c.observacao || '' });
+    setOk(`Planilha lida: ${r.lidos} de ${r.itens} itens com preço, já no mapa de cotações. Confira abaixo.`);
+    aoSalvar(false);
+  };
+  const lerDeNovo = async (anexoId) => {
+    setErro(''); setOk(''); setSalvando(true);
+    try { preencher(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { anexo_id: anexoId })); } catch (x) { setErro(x.message); } finally { setSalvando(false); }
+  };
+  const planilhas = d.cotacao.anexos.filter((x) => x.entidade_id === f.id && /\.xlsx$/i.test(x.nome));
+  const salvar = async () => {
+    setErro(''); setSalvando(true);
+    try {
+      await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, {
+        arquivo: arquivo || undefined, condicoes: cond,
+        precos: d.itens.map((i) => ({ ordem: i.ordem, preco_unitario: precos[i.ordem].preco, marca: precos[i.ordem].marca })).filter((p) => String(p.preco_unitario).trim()),
+      });
+      aoSalvar(true);
+    } catch (x) { setErro(x.message); } finally { setSalvando(false); }
+  };
+  return (
+    <Janela titulo={`Resposta de ${f.nome}`} subtitulo="Planilha do portal (.xlsx): os preços e as condições entram sozinhos. PDF ou outro arquivo: fica anexado e os preços são digitados aqui." largura={900} aoFechar={aoFechar}>
+      {erro && <div style={s.erro}>{erro}</div>}
+      {ok && <div style={{ ...s.erro, background: COR.verdeClaro, color: COR.verdeForte }}>{ok}</div>}
+      <label style={{ ...s.botao, display: 'inline-block', cursor: 'pointer', marginBottom: 14 }}>{salvando ? 'Lendo…' : 'Enviar arquivo da cotação (planilha ou PDF)'}
+        <input type="file" hidden accept=".xlsx,.pdf,.png,.jpg,.jpeg,.doc,.docx,.xls" onChange={enviarPlanilha} />
+      </label>
+      {planilhas.length > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '-4px 0 14px' }}>
+          <span style={s.aviso}>Planilhas já anexadas:</span>
+          {planilhas.map((x) => <button key={x.id} type="button" style={botaoPeq} disabled={salvando} onClick={() => lerDeNovo(x.id)}>Ler de novo: {x.nome}</button>)}
+        </div>
+      )}
+      <table style={s.tabela}>
+        <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={{ ...s.th, textAlign: 'right' }}>Preço unitário ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+        <tbody>
+          {d.itens.map((i) => {
+            const pu = Number(String(precos[i.ordem].preco).replace(/\./g, '').replace(',', '.')) || 0;
+            return (
+              <tr key={i.ordem}>
+                <td style={tdM}>{i.ordem}</td>
+                <td style={tdM}>{i.descricao}</td>
+                <td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
+                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block' }} inputMode="decimal" value={precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value } }))} /></td>
+                <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], marca: e.target.value } }))} /></td>
+                <td style={{ ...tdM, ...s.num }}>{pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginTop: 16 }}>
+        <label style={rotulo}>Moeda<select style={{ ...entrada }} value={cond.moeda} onChange={(e) => mudarCond('moeda', e.target.value)}><option>R$</option><option>US$</option></select></label>
+        <label style={rotulo}>Prazo de entrega (dias)<input style={entrada} inputMode="numeric" value={cond.prazo_entrega_dias} onChange={(e) => mudarCond('prazo_entrega_dias', e.target.value)} /></label>
+        <label style={rotulo}>Condição de pagamento<input style={entrada} value={cond.condicao_pagamento} onChange={(e) => mudarCond('condicao_pagamento', e.target.value)} /></label>
+        <label style={rotulo}>Frete<select style={entrada} value={cond.frete} onChange={(e) => mudarCond('frete', e.target.value)}><option>CIF</option><option>FOB</option></select></label>
+        <label style={rotulo}>Valor do frete<input style={entrada} inputMode="decimal" value={cond.valor_frete} onChange={(e) => mudarCond('valor_frete', e.target.value)} /></label>
+        <label style={rotulo}>Validade<input type="date" style={entrada} value={cond.validade} onChange={(e) => mudarCond('validade', e.target.value)} /></label>
+      </div>
+      <label style={{ ...rotulo, marginTop: 12 }}>Observações<input style={entrada} value={cond.observacao} onChange={(e) => mudarCond('observacao', e.target.value)} /></label>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
+        <button type="button" style={s.botaoSec} onClick={aoFechar}>Fechar</button>
+        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>Salvar preços</button>
+      </div>
+    </Janela>
+  );
+}
+
+/** Mapa de cotações: itens × fornecedores, menor preço destacado, escolha por item e a sugestão. */
+function Mapa({ d, podeMexer, aoMudar, setErro }) {
+  const { mapa } = d.cotacao;
+  const fs = mapa.fornecedores;
+  const inicial = useMemo(() => {
+    const e = {};
+    for (const l of mapa.linhas) { const o = l.ofertas.find((x) => x.escolhido); if (o) e[l.item.ordem] = o.fornecedor_id; }
+    // nada escolhido ainda: começa pela sugestão (menor preço por item)
+    return Object.keys(e).length ? e : { ...mapa.sugestao.por_item };
+  }, [mapa]);
+  const [esc, setEsc] = useState(inicial);
+  useEffect(() => setEsc(inicial), [inicial]);
+  const [ocupado, setOcupado] = useState(false);
+  const fechada = d.cotacao.status === 'fechada';
+  const nomeF = (id) => fs.find((f) => f.id === id)?.nome || '';
+  const totalEsc = mapa.linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === esc[l.item.ordem])?.total_brl || 0), 0);
+  const fretesEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? (Number(f.valor_frete) || 0) * (f.moeda === 'US$' ? Number(d.cotacao.dolar) || 0 : 1) : 0); }, 0);
+
+  if (!fs.length) return <div style={s.aviso}>O mapa aparece quando o primeiro fornecedor responder.</div>;
+
+  const usarSugestao = () => setEsc({ ...mapa.sugestao.por_item });
+  const usarUnico = () => { const id = mapa.sugestao.unico?.fornecedor_id; if (id) setEsc(Object.fromEntries(mapa.linhas.map((l) => [l.item.ordem, id]))); };
+  const salvar = async (gerar) => {
+    setErro(''); setOcupado(true);
+    try {
+      await postar(`/cotacoes/${d.cotacao.id}/escolhas`, { escolhas: Object.entries(esc).map(([ordem, fornecedor_id]) => ({ ordem: Number(ordem), fornecedor_id })) });
+      if (gerar) {
+        const faltam = mapa.linhas.filter((l) => !esc[l.item.ordem]).length;
+        if (!window.confirm(`Gerar ${new Set(Object.values(esc)).size} pedido(s) de compra${faltam ? ` (${faltam} item(ns) sem fornecedor ficam de fora)` : ''}? Eles vão para aprovação.`)) { aoMudar(); return; }
+        await postar(`/cotacoes/${d.cotacao.id}/gerar-pedidos`, {});
+      }
+      aoMudar();
+    } catch (x) { setErro(x.message); } finally { setOcupado(false); }
+  };
+
+  const celula = { ...s.td, ...s.num, padding: '9px 10px' };
+  return (
+    <>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12, marginBottom: 14 }}>
+        <div style={{ background: COR.verdeClaro, borderRadius: 12, padding: '12px 16px' }}>
+          <div style={{ ...s.cartaoRotulo, color: COR.verdeForte }}>Sugestão: menor preço por item</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>{R(mapa.sugestao.total_brl)}</div>
+          <div style={s.aviso}>{mapa.sugestao.fornecedores} fornecedor(es){mapa.sem_cotacao.length ? ` · ${mapa.sem_cotacao.length} item(ns) sem cotação` : ''}</div>
+        </div>
+        {mapa.sugestao.unico && (
+          <div style={{ background: COR.trilha, borderRadius: 12, padding: '12px 16px' }}>
+            <div style={s.cartaoRotulo}>Melhor fornecedor único</div>
+            <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>{R(mapa.sugestao.unico.total_brl)}</div>
+            <div style={s.aviso}>{nomeF(mapa.sugestao.unico.fornecedor_id)}{mapa.sugestao.economia_brl > 0 ? ` · ${R(mapa.sugestao.economia_brl)} a mais que a sugestão` : ''}</div>
+          </div>
+        )}
+        <div style={{ border: `1.5px solid ${COR.verde}`, borderRadius: 12, padding: '12px 16px' }}>
+          <div style={s.cartaoRotulo}>Escolhido</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>{R(totalEsc + fretesEsc)}</div>
+          <div style={s.aviso}>{Object.keys(esc).length} de {mapa.linhas.length} itens · {new Set(Object.values(esc)).size} pedido(s){fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</div>
+        </div>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ ...s.tabela, fontSize: 13.5 }}>
+          <thead>
+            <tr>
+              <th rowSpan={2} style={{ ...s.th, verticalAlign: 'bottom' }}>Item</th><th rowSpan={2} style={{ ...s.th, textAlign: 'right', verticalAlign: 'bottom', width: 110 }}>Qtd.</th>
+              {fs.map((f) => {
+                const melhor = f.cobre_todos && mapa.sugestao.unico?.fornecedor_id === f.id;
+                const chip = { display: 'inline-block', padding: '2px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#fff', border: `1px solid ${COR.borda}`, color: COR.suave };
+                return (
+                  <th key={f.id} colSpan={2} style={{ ...s.th, textTransform: 'none', letterSpacing: 0, whiteSpace: 'normal', minWidth: 240, verticalAlign: 'bottom', padding: '0 6px 6px', borderBottom: 'none' }}>
+                    <div style={{ background: melhor ? COR.verdeClaro : COR.fundo, border: `1px solid ${melhor ? '#bfe3ab' : COR.borda}`, borderRadius: 12, padding: '10px 12px', textAlign: 'left' }}>
+                      <div title={f.nome} style={{ fontSize: 13.5, fontWeight: 800, color: COR.texto, lineHeight: 1.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{f.nome}</div>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
+                        <span style={chip}>{f.moeda}</span>
+                        {f.prazo_entrega_dias != null && <span style={chip}>{f.prazo_entrega_dias} dias</span>}
+                        {f.documento && fs.filter((x) => x.nome === f.nome).length > 1 && <span style={chip}>{f.documento}</span>}
+                        {melhor && <span style={{ ...chip, background: COR.verde, borderColor: COR.verde, color: '#fff' }}>Menor total</span>}
+                      </div>
+                    </div>
+                  </th>
+                );
+              })}
+            </tr>
+            <tr>
+              {fs.map((f) => (
+                <React.Fragment key={f.id}>
+                  <th style={{ ...s.th, textAlign: 'right', borderLeft: `1px solid ${COR.linha}` }}>Unitário</th>
+                  <th style={{ ...s.th, textAlign: 'right' }}>Total</th>
+                </React.Fragment>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {mapa.linhas.map((l) => (
+              <tr key={l.item.ordem}>
+                <td style={s.td}><b>{l.item.ordem}.</b> {l.item.descricao}</td>
+                <td style={{ ...s.td, ...s.num }}>{fmtNum(l.item.quantidade, 2)} {l.item.unidade}</td>
+                {fs.map((f) => {
+                  const o = l.ofertas.find((x) => x.fornecedor_id === f.id);
+                  const marcado = esc[l.item.ordem] === f.id;
+                  const sep = { borderLeft: `1px solid ${COR.linha}` };
+                  if (!o) return <td key={f.id} colSpan={2} style={{ ...celula, ...sep, color: COR.suave, textAlign: 'center' }}>sem preço</td>;
+                  const clicar = () => podeMexer && !fechada && setEsc((e) => { const n = { ...e }; if (marcado) delete n[l.item.ordem]; else n[l.item.ordem] = f.id; return n; });
+                  // o destaque (escolhido e menor preço) fica só no valor total; o unitário é informativo
+                  const v = COR.verde;
+                  const cursor = podeMexer && !fechada ? 'pointer' : 'default';
+                  return (
+                    <React.Fragment key={f.id}>
+                      <td onClick={clicar} style={{ ...celula, ...sep, cursor }}>
+                        <div style={{ fontWeight: 600, color: COR.texto }}>{fmtMoeda(o.preco, f.moeda)}</div>
+                        {o.marca && <div style={{ fontSize: 12, color: COR.suave }}>{o.marca}</div>}
+                      </td>
+                      <td onClick={clicar} style={{ ...celula, cursor, background: marcado ? COR.verdeClaro : 'transparent', boxShadow: marcado ? `inset 0 0 0 2px ${v}` : 'none' }}>
+                        <div style={{ fontWeight: 800, color: o.menor ? COR.verdeForte : COR.texto }}>{o.menor ? '★ ' : ''}{fmtMoeda(o.preco * Number(l.item.quantidade), f.moeda)}</div>
+                        {f.moeda !== 'R$' && <div style={{ fontSize: 12, color: COR.suave }}>{R(o.total_brl)}</div>}
+                      </td>
+                    </React.Fragment>
+                  );
+                })}
+              </tr>
+            ))}
+            <tr>
+              <td style={{ ...s.td, fontWeight: 800 }} colSpan={2}>Total da proposta (com frete, em R$)</td>
+              {fs.map((f) => (
+                <React.Fragment key={f.id}>
+                  <td style={{ ...celula, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, fontWeight: 600, color: f.cobre_todos ? COR.verdeForte : '#9a5800' }}>{f.itens_cotados}/{mapa.linhas.length} itens · {f.menores} menor(es)</td>
+                  <td style={{ ...celula, fontWeight: 800, fontSize: 14.5 }}>{R(f.total_brl)}</td>
+                </React.Fragment>
+              ))}
+            </tr>
+            <tr>
+              <td style={{ ...s.td, color: COR.suave }} colSpan={2}>Condições</td>
+              {fs.map((f) => <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, color: COR.suave, textAlign: 'right' }}>{[f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${fmtMoeda(f.valor_frete, f.moeda)}` : ''}`, f.validade && `válida até ${fmtData(f.validade)}`].filter(Boolean).join(' · ') || '–'}</td>)}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div style={{ ...s.aviso, marginTop: 8 }}>★ menor preço do item (US$ convertido pela PTAX {d.cotacao.dolar ? fmtNum(d.cotacao.dolar, 4) : 'sem dólar'}; empate: menor prazo). {podeMexer && !fechada ? 'Clique no valor para escolher o fornecedor do item.' : ''}</div>
+      {podeMexer && !fechada && (
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
+          <button type="button" style={s.botaoSec} onClick={usarSugestao}>Usar menor preço por item</button>
+          {mapa.sugestao.unico && <button type="button" style={s.botaoSec} onClick={usarUnico}>Usar fornecedor único</button>}
+          <button type="button" style={s.botaoSec} disabled={ocupado} onClick={() => salvar(false)}>Salvar escolhas</button>
+          <button type="button" style={s.botao} disabled={ocupado || !Object.values(esc).some(Boolean)} onClick={() => salvar(true)}>Gerar pedido(s) de compra</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Cotacao({ d, eu, aoMudar, setErro, idx }) {
+  const c = d.cotacao;
+  const comprador = eu.papeis.includes('comprador') || eu.papeis.includes('admin');
+  const fechada = c.status === 'fechada';
+  const [novo, setNovo] = useState({ nome: '', documento: '', email: '' });
+  const [sugestoes, setSugestoes] = useState([]);
+  const [resp, setResp] = useState(null);
+  useEffect(() => {
+    if (novo.nome.trim().length < 3) { setSugestoes([]); return undefined; }
+    const h = setTimeout(() => sup(`/fornecedores?q=${encodeURIComponent(novo.nome.trim())}`).then((r) => setSugestoes(r.fornecedores)).catch(() => {}), 250);
+    return () => clearTimeout(h);
+  }, [novo.nome]);
+  const adicionar = async () => {
+    try { await postar(`/cotacoes/${c.id}/fornecedores`, novo); setNovo({ nome: '', documento: '', email: '' }); aoMudar(); } catch (x) { setErro(x.message); }
+  };
+  const escolherSug = (nome) => { const f = sugestoes.find((x) => x.nome === nome); if (f) setNovo((n) => ({ ...n, documento: f.documento || n.documento })); };
+  const remover = async (f) => {
+    if (!window.confirm(`Retirar ${f.nome} da cotação (e os preços dele)?`)) return;
+    try { await postar(`/cotacoes/${c.id}/fornecedores/${f.id}/remover`); aoMudar(); } catch (x) { setErro(x.message); }
+  };
+  const prazo = async (v) => { try { await postar(`/cotacoes/${c.id}`, { prazo_resposta: v }); aoMudar(); } catch (x) { setErro(x.message); } };
+  const anexosDe = (fid) => c.anexos.filter((a) => a.entidade_id === fid);
+  const nResp = c.fornecedores.filter((f) => Number(f.respondeu)).length;
+  const encerrar = async () => {
+    if (!window.confirm(`Ir para o mapa com ${nResp} proposta(s), sem esperar ${c.fornecedores.length - nResp} fornecedor(es)?`)) return;
+    try { await postar(`/cotacoes/${c.id}/encerrar-respostas`); aoMudar(); } catch (x) { setErro(x.message); }
+  };
+
+  return (
+    <>
+      <Secao n={2} titulo={`Cotação ${c.codigo} · fornecedores`} estado={c.status === 'aberta' ? 'atual' : 'feita'}
+        resumo={`${c.fornecedores.length} fornecedor(es) · ${nResp} respondeu(ram)${c.prazo_resposta ? ` · responder até ${fmtData(c.prazo_resposta)}` : ''}${!fechada && c.status !== 'aberta' ? ' · clique para registrar mais respostas' : ''}`}
+        acoes={comprador && !fechada && <label style={{ ...s.campo, flexDirection: 'row', alignItems: 'center', gap: 8 }}>Responder até<input type="date" style={entrada} defaultValue={(c.prazo_resposta || '').slice(0, 10)} onBlur={(e) => prazo(e.target.value)} /></label>}>
+        <table style={s.tabela}>
+          <thead><tr><th style={s.th}>Fornecedor</th><th style={s.th}>Enviar</th><th style={s.th}>Resposta</th><th style={s.th}>Arquivos</th><th style={s.th} /></tr></thead>
+          <tbody>
+            {c.fornecedores.map((f) => (
+              <tr key={f.id}>
+                <td style={tdM}><b>{f.nome}</b><div style={{ fontSize: 12, color: COR.suave }}>{[f.documento, f.email].filter(Boolean).join(' · ')}</div></td>
+                <td style={tdM}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <a style={{ ...botaoPeq, textDecoration: 'none' }} href={urlSup(`/cotacoes/${c.id}/planilha?fornecedor=${f.id}`)}>Planilha</a>
+                    <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/cotacoes/${c.id}/imprimir?fornecedor=${f.id}`)}>PDF</a>
+                    {f.email && <a style={{ ...botaoPeq, textDecoration: 'none' }} href={`mailto:${f.email}?subject=${encodeURIComponent(`Cotação ${c.codigo} - Grupo Sete`)}&body=${encodeURIComponent('Olá,\n\nSegue em anexo a planilha da cotação. Por favor, preencha os preços e as condições e devolva este arquivo.\n\nObrigado.')}`}>E-mail</a>}
+                  </div>
+                </td>
+                <td style={tdM}>{Number(f.respondeu) ? <Etiqueta texto={`Respondeu ${fmtData(f.respondido_em)}`} cor={COR.verdeForte} fundo={COR.verdeClaro} /> : <Etiqueta texto="Aguardando" cor="#9a5800" fundo="#fff1dc" />}</td>
+                <td style={tdM}><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{anexosDe(f.id).map((a) => <a key={a.id} href={urlSup(`/anexos/${a.id}`)} style={{ fontSize: 13, color: '#2853a8' }}>📎 {a.nome}</a>)}</div></td>
+                <td style={{ ...tdM, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  {comprador && !fechada && <><button type="button" style={botaoPeqVerde} onClick={() => setResp(f)}>Registrar resposta</button> <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => remover(f)}>Retirar</button></>}
+                </td>
+              </tr>
+            ))}
+            {!c.fornecedores.length && <tr><td colSpan={5} style={{ ...tdM, ...s.aviso }}>Inclua os fornecedores que vão receber a cotação.</td></tr>}
+          </tbody>
+        </table>
+        {comprador && !fechada && (
+          <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <label style={{ ...rotulo, flex: 2, minWidth: 220 }}>Fornecedor
+              <input list="sup-fornecedores" style={entrada} value={novo.nome} placeholder="Nome (busca nas notas de compra)" onChange={(e) => { setNovo((n) => ({ ...n, nome: e.target.value })); escolherSug(e.target.value); }} />
+              <datalist id="sup-fornecedores">{sugestoes.map((f) => <option key={`${f.nome}|${f.documento}`} value={f.nome}>{f.documento}</option>)}</datalist>
+            </label>
+            <label style={{ ...rotulo, flex: 1, minWidth: 160 }}>CNPJ<input style={entrada} value={novo.documento} onChange={(e) => setNovo((n) => ({ ...n, documento: e.target.value }))} /></label>
+            <label style={{ ...rotulo, flex: 1, minWidth: 180 }}>E-mail<input style={entrada} value={novo.email} onChange={(e) => setNovo((n) => ({ ...n, email: e.target.value }))} /></label>
+            <button type="button" style={{ ...s.botao, height: 40, padding: '0 16px' }} disabled={!novo.nome.trim()} onClick={adicionar}>Incluir fornecedor</button>
+          </div>
+        )}
+        {comprador && c.status === 'aberta' && nResp > 0 && nResp < c.fornecedores.length && (
+          <div style={{ marginTop: 16, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', borderTop: `1px solid ${COR.linha}`, paddingTop: 14 }}>
+            <span style={s.aviso}>Faltam {c.fornecedores.length - nResp} resposta(s). O mapa abre sozinho quando todos responderem.</span>
+            <button type="button" style={s.botaoSec} onClick={encerrar}>Ir para o mapa sem esperar</button>
+          </div>
+        )}
+      </Secao>
+      {/* o mapa aparece com a primeira proposta */}
+      {c.mapa.fornecedores.length > 0 && (
+        <Secao n={3} titulo={c.status === 'aberta' ? 'Mapa de cotações (prévia)' : 'Mapa de cotações'} estado={fechada ? 'feita' : c.status === 'aberta' ? 'info' : 'atual'}
+          resumo={fechada ? `Pedidos gerados · ${R(d.pedidos.filter((p) => !['reprovado', 'cancelado'].includes(p.status)).reduce((t, p) => t + (Number(p.valor_brl) || 0), 0))}`
+            : c.status === 'aberta' ? `${nResp} de ${c.fornecedores.length} proposta(s) até agora · menor preço por item ${R(c.mapa.sugestao.total_brl)} · completa quando todos responderem`
+              : `${c.mapa.fornecedores.length} proposta(s) · menor preço por item ${R(c.mapa.sugestao.total_brl)}`}>
+          <Mapa d={d} podeMexer={comprador} aoMudar={aoMudar} setErro={setErro} />
+        </Secao>
+      )}
+      {resp && <Resposta d={d} f={resp} aoFechar={() => setResp(null)} aoSalvar={(fechar) => { if (fechar) setResp(null); aoMudar(); }} />}
+    </>
+  );
+}
+
+/** Notas do receptor de notas da SSCrop para ligar ao pedido (mesmo CNPJ, valor e itens parecidos). */
+export function JanelaNotas({ p, notas, aoFechar, aoLigar }) {
+  return (
+    <Janela titulo={`Nota fiscal do pedido ${p.codigo}`} subtitulo={`Notas do receptor de notas da SSCrop de ${p.fornecedor}, desde 15 dias antes do pedido. Pontos: mesmo CNPJ, valor e itens parecidos.`} largura={900} aoFechar={aoFechar}>
+      {!notas.length && <div style={s.aviso}>Nenhuma nota desse fornecedor ainda. A nota aparece aqui depois de sincronizar as notas de compra.</div>}
+      <table style={s.tabela}>
+        <tbody>
+          {notas.map((n) => (
+            <tr key={n.chave}>
+              <td style={tdM}><Etiqueta texto={`${n.pontos} pts`} cor={n.pontos >= 70 ? COR.verdeForte : '#9a5800'} fundo={n.pontos >= 70 ? COR.verdeClaro : '#fff1dc'} /></td>
+              <td style={tdM}><b>NF {n.numero}</b> · {fmtData(n.emissao)}<div style={{ fontSize: 12, color: COR.suave }}>{n.fornecedor} {n.fornecedor_doc}</div></td>
+              <td style={{ ...tdM, fontSize: 12, color: COR.suave, maxWidth: 360 }}>{n.itens.slice(0, 4).map((i) => i.descricao).join('; ')}{n.itens.length > 4 ? '…' : ''}</td>
+              <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{R(n.valor_total)}</td>
+              <td style={tdM}><button type="button" style={botaoPeqVerde} onClick={() => aoLigar(n.chave)}>Anexar</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Janela>
+  );
+}
+
+function Pedido({ p, eu, aoMudar, setErro }) {
+  const comprador = eu.papeis.includes('comprador') || eu.papeis.includes('admin');
+  const [notas, setNotas] = useState(null);
+  const [aberto, setAberto] = useState(false);
+  const acao = async (a) => {
+    const comentario = a === 'aprovar' ? '' : perguntar(a === 'reprovar' ? 'Motivo da reprovação do pedido:' : 'Motivo do cancelamento:', true);
+    if (comentario === null) return;
+    try { await postar(`/pedidos/${p.id}/acao`, { acao: a, comentario }); aoMudar(); } catch (x) { setErro(x.message); }
+  };
+  const buscarNotas = async () => { try { setNotas((await sup(`/pedidos/${p.id}/notas`)).notas); } catch (x) { setErro(x.message); } };
+  const ligar = async (chave) => { try { await postar(`/pedidos/${p.id}/nota`, { nota_chave: chave }); setNotas(null); aoMudar(); } catch (x) { setErro(x.message); } };
+  const [st, cor, fundo] = STATUS_PEDIDO[p.status] || [p.status, COR.suave, COR.trilha];
+  return (
+    <div style={{ border: `1px solid ${COR.borda}`, borderRadius: 14, padding: '14px 18px', marginBottom: 12, opacity: ['reprovado', 'cancelado'].includes(p.status) ? 0.6 : 1 }}>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 16 }}>{p.codigo}</b>
+        <Etiqueta texto={st} cor={cor} fundo={fundo} />
+        <span style={{ fontWeight: 700 }}>{p.fornecedor}</span>
+        <span style={{ marginLeft: 'auto', fontSize: 18, fontWeight: 800 }}>{fmtMoeda(p.valor_total, p.moeda)}{p.moeda === 'US$' && p.valor_brl ? <span style={{ fontSize: 13, color: COR.suave, fontWeight: 600 }}> · {R(p.valor_brl)}</span> : null}</span>
+      </div>
+      <div style={{ ...s.aviso, marginTop: 6 }}>
+        {[p.prazo_entrega_dias != null && `entrega em ${p.prazo_entrega_dias} dias`, p.condicao_pagamento, p.frete && `frete ${p.frete}`, `gerado ${fmtData(p.criado_em)} por ${p.comprador || '–'}`,
+          p.aprovado_em && `${p.status === 'reprovado' ? 'reprovado' : 'aprovado'} por ${p.aprovador} em ${fmtData(p.aprovado_em)}`, p.motivo && `motivo: ${p.motivo}`].filter(Boolean).join(' · ')}
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+        <button type="button" style={botaoPeq} onClick={() => setAberto((a) => !a)}>{aberto ? 'Esconder itens' : `Ver ${p.itens.length} item(ns)`}</button>
+        {['aprovado', 'faturado'].includes(p.status)
+          ? <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/pedidos/${p.id}/imprimir`)}>Imprimir / PDF</a>
+          : <button type="button" style={{ ...botaoPeq, opacity: 0.45, cursor: 'not-allowed' }} disabled title="A impressão sai depois da aprovação do pedido">Imprimir / PDF</button>}
+        {p.pode_aprovar && <><button type="button" style={botaoPeqVerde} onClick={() => acao('aprovar')}>Aprovar pedido</button><button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('reprovar')}>Reprovar</button></>}
+        {p.status === 'em_aprovacao' && !p.pode_aprovar && <span style={{ ...s.aviso, alignSelf: 'center' }}>Aguardando quem tem alçada para {R(p.valor_brl)}.</span>}
+        {p.status === 'aprovado' && comprador && <button type="button" style={botaoPeqVerde} onClick={buscarNotas}>Buscar nota fiscal</button>}
+        {['em_aprovacao', 'aprovado'].includes(p.status) && comprador && <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('cancelar')}>Cancelar pedido</button>}
+      </div>
+      {aberto && (
+        <table style={{ ...s.tabela, marginTop: 10, fontSize: 13.5 }}>
+          <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Qtd.</th><th style={{ ...s.th, textAlign: 'right' }}>Preço</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+          <tbody>{p.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={s.td}>{i.descricao}{i.marca ? <span style={{ color: COR.suave }}> · {i.marca}</span> : null}</td><td style={{ ...s.td, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, ...s.num }}>{fmtMoeda(i.preco_unitario, p.moeda)}</td><td style={{ ...s.td, ...s.num }}>{fmtMoeda(Number(i.quantidade) * Number(i.preco_unitario), p.moeda)}</td></tr>)}</tbody>
+        </table>
+      )}
+      {p.nota && (
+        <div style={{ marginTop: 12, background: COR.verdeClaro, borderRadius: 10, padding: '10px 14px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <b style={{ color: COR.verdeForte }}>NF {p.nota.numero}{p.nota.serie ? `-${p.nota.serie}` : ''}</b>
+          <span>{p.nota.fornecedor} · emitida {fmtData(p.nota.emissao)} · {R(p.nota.valor_total)}</span>
+          {Math.abs(Number(p.nota.valor_total) - Number(p.valor_brl || p.valor_total)) > 1 && <Etiqueta texto={`diferença de ${R(Number(p.nota.valor_total) - Number(p.valor_brl || p.valor_total))}`} cor="#9a5800" fundo="#fff1dc" />}
+          {p.nota.chave_acesso && <span style={{ fontSize: 12, color: COR.suave }}>chave {p.nota.chave_acesso}</span>}
+          {comprador && <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => ligar(null)}>Retirar NF</button>}
+        </div>
+      )}
+      {notas && <JanelaNotas p={p} aoFechar={() => setNotas(null)} aoLigar={ligar} notas={notas} />}
+    </div>
+  );
+}
+
+/** Tudo de uma solicitação: trilha do fluxo, ações, itens, cotação, mapa, pedidos, NF, anexos e histórico. */
+export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState('');
+  const [recarga, setRecarga] = useState(0);
+  const recarregar = () => setRecarga((r) => r + 1);
+  useEffect(() => { sup(`/solicitacoes/${id}`).then(setD).catch((e) => setErro(e.message)); }, [id, recarga]);
+  if (!d) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : <div style={s.aviso}>Carregando…</div>}</Painel>;
+  const sol = d.solicitacao;
+  const nome = (lista, idx) => (cadastros?.[lista] || []).find((x) => String(x.id) === String(idx))?.nome;
+
+  const acao = async (a, pedirMotivo) => {
+    let comentario = '';
+    if (pedirMotivo) { comentario = perguntar(pedirMotivo, a !== 'aprovar'); if (comentario === null) return; }
+    setErro('');
+    try { await postar(`/solicitacoes/${id}/acao`, { acao: a, comentario }); recarregar(); } catch (x) { setErro(x.message); }
+  };
+  const excluir = async () => {
+    const r = window.prompt(`Excluir ${sol.codigo} e tudo dela (itens, cotação, fornecedores, preços, pedidos não aprovados, anexos e histórico)? Não dá para desfazer.\n\nDigite ${sol.codigo} para confirmar:`);
+    if (r === null) return;
+    setErro('');
+    try { await postar(`/solicitacoes/${id}/excluir`, { confirmacao: r }); aoVoltar(); } catch (x) { setErro(x.message); }
+  };
+  const abrirCotacao = async () => { setErro(''); try { await postar(`/solicitacoes/${id}/cotacao`, {}); recarregar(); } catch (x) { setErro(x.message); } };
+  const ativos = d.pedidos.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
+  const idx = Math.max(0, ORDEM_ETAPA.indexOf(d.etapa));
+
+  return (
+    <>
+      <div style={{ marginBottom: 12 }}><button type="button" style={s.botaoSec} onClick={aoVoltar}>← Voltar ao fluxo</button></div>
+      {erro && <div style={s.erro}>{erro}</div>}
+      <Painel semRolagem>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+          <h2 style={{ ...s.secao, fontSize: 22 }}>{sol.codigo}</h2>
+          <EtiquetaStatus st={sol.status} />
+          <EtiquetaPrioridade p={sol.prioridade} />
+          <Etiqueta texto={TIPO_NOME[sol.tipo]} cor="#2853a8" fundo="#e6efff" />
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {d.acoes.editar && <button type="button" style={s.botaoSec} onClick={() => aoEditar(d)}>Editar</button>}
+            {d.acoes.enviar && <button type="button" style={s.botao} onClick={() => acao('enviar')}>Enviar para aprovação</button>}
+            {d.acoes.aprovar && <button type="button" style={s.botao} onClick={() => acao('aprovar', 'Comentário (opcional):')}>Aprovar</button>}
+            {d.acoes.aprovar && <button type="button" style={botaoPerigo} onClick={() => acao('reprovar', 'Motivo da reprovação:')}>Reprovar</button>}
+            {d.acoes.cotar && <button type="button" style={s.botao} onClick={abrirCotacao}>Abrir cotação</button>}
+            {d.acoes.cancelar && <button type="button" style={botaoPerigo} onClick={() => window.confirm('Cancelar esta solicitação?') && acao('cancelar', 'Motivo do cancelamento:')}>Cancelar</button>}
+            {d.acoes.excluir && <button type="button" style={{ ...botaoPerigo, background: '#fdecea' }} onClick={excluir} title="Apaga a solicitação e tudo dela (cotação, pedidos não aprovados, anexos, histórico)">🗑 Excluir</button>}
+          </div>
+        </div>
+        <div style={{ ...s.aviso, marginBottom: 18 }}>
+          {[`por ${sol.solicitante} em ${fmtData(sol.criado_em)}`, sol.necessidade_em && `necessário até ${fmtData(sol.necessidade_em)}`, nome('fazendas', sol.fazenda_id), nome('safras', sol.safra_id),
+            sol.tipo === 'estoque' && nome('pontos_estoque', sol.ponto_estoque_id) && `estoque ${nome('pontos_estoque', sol.ponto_estoque_id)}`,
+            sol.aprovado_em && sol.status !== 'reprovada' && `aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}`].filter(Boolean).join(' · ')}
+        </div>
+        {d.imobilizado && (
+          <div style={{ background: COR.fundo, border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 16px', marginBottom: 18 }}>
+            <div style={{ fontSize: 12, fontWeight: 800, color: COR.verdeForte, marginBottom: 8 }}>IMOBILIZADO · APLICAÇÃO DIRETA</div>
+            <DadosMaquina m={d.imobilizado} />
+          </div>
+        )}
+        <Trilha etapas={cadastros?.etapas || []} atual={d.etapa} status={sol.status} />
+        <ProximoPasso d={d} />
+      </Painel>
+
+      <Secao n={1} titulo="Solicitação · itens" estado={idx <= 1 || ['reprovada', 'cancelada'].includes(sol.status) ? 'atual' : 'feita'}
+        resumo={`${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}${sol.aprovado_em && sol.status !== 'reprovada' ? ` · aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}` : ''}${sol.observacao ? ` · obs.: ${sol.observacao}` : ''}`}>
+        <table style={s.tabela}>
+          <thead><tr><th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
+          <tbody>{d.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}</td><td style={{ ...s.td, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, color: COR.suave }}>{i.observacao}</td></tr>)}</tbody>
+        </table>
+        <div style={{ marginTop: 12 }}><Anexos lista={d.anexos} entidade="solicitacao" entidadeId={sol.id} aoMudar={recarregar} /></div>
+      </Secao>
+
+      {d.cotacao && <Cotacao d={d} eu={eu} aoMudar={recarregar} setErro={setErro} idx={idx} />}
+
+      {d.pedidos.length > 0 && (
+        <Secao n={4} titulo="Pedidos de compra" estado={d.etapa === 'concluida' ? 'feita' : 'atual'}
+          resumo={`${ativos.length} pedido(s) ativo(s) · ${R(ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0))} · ${ativos.filter((p) => p.status === 'faturado').length} com NF`}>
+          {d.pedidos.map((p) => <Pedido key={p.id} p={p} eu={eu} aoMudar={recarregar} setErro={setErro} />)}
+        </Secao>
+      )}
+
+      {d.logistica && (() => {
+        const L = d.logistica;
+        const tudo = L.pedidos.every((p) => p.situacao === 'entregue');
+        const rec = L.pedidos.reduce((t, p) => t + p.saldos.reduce((a, x) => a + x.recebida, 0), 0);
+        return (
+          <Secao n={5} titulo="Recebimento e entrega" estado={tudo ? 'feita' : rec > 0 || L.envios.length ? 'atual' : 'info'}
+            resumo={tudo ? 'Tudo entregue no destino.' : `${L.pedidos.filter((p) => p.situacao === 'entregue').length} de ${L.pedidos.length} pedido(s) entregue(s) · ${L.envios.filter((e) => e.status === 'em_transito').length} romaneio(s) em trânsito · destino: ${L.pedidos[0].destino}`}>
+            {L.pedidos.map((p) => (
+              <div key={p.id} style={{ marginBottom: 16 }}>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
+                  <b>{p.codigo}</b><span style={{ color: COR.suave }}>{p.fornecedor}</span><EtiquetaSituacao st={p.situacao} />
+                </div>
+                <TabelaSaldos p={p} />
+                <Recebimentos p={p} />
+              </div>
+            ))}
+            {L.envios.length > 0 && (
+              <>
+                <h3 style={{ ...s.secao, fontSize: 15, margin: '6px 0 8px' }}>Romaneios</h3>
+                {L.envios.map((e) => (
+                  <div key={e.id} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '8px 0', borderTop: `1px solid ${COR.borda}` }}>
+                    <b>{e.codigo}</b><EtiquetaStatus st={e.status} mapa={STATUS_ENVIO} />
+                    <span style={{ fontSize: 13, color: COR.suave }}>saída {fmtHora(e.enviado_em)}{e.motorista ? ` · ${e.motorista}` : ''}{e.entregue_em ? ` · chegou ${fmtHora(e.entregue_em)} (${e.recebedor})` : ''}{e.status === 'cancelado' && e.obs_chegada ? ` · ${e.obs_chegada}` : ''}</span>
+                    <div style={{ marginLeft: 'auto' }}><AcoesEnvio e={e} eu={eu} solicitanteId={sol.solicitante_id} aoMudar={recarregar} setErro={setErro} /></div>
+                    <div style={{ flexBasis: '100%', paddingLeft: 4 }}><ItensEnvio e={e} /></div>
+                  </div>
+                ))}
+              </>
+            )}
+            <div style={{ ...s.aviso, marginTop: 8 }}>Conferência no CD e romaneios ficam na aba “Recebimento e envio”.</div>
+          </Secao>
+        );
+      })()}
+
+      <Secao n="≡" titulo="Histórico" estado="info" aberta={false}
+        resumo={`${d.historico.length} registro(s) · último: ${d.historico[d.historico.length - 1]?.acao || '–'} (${fmtHora(d.historico[d.historico.length - 1]?.em)})`}>
+        <div style={{ borderLeft: `2px solid ${COR.borda}`, marginLeft: 8, paddingLeft: 18 }}>
+          {[...d.historico].reverse().map((h) => (
+            <div key={h.id} style={{ position: 'relative', paddingBottom: 14 }}>
+              <span style={{ position: 'absolute', left: -25, top: 4, width: 12, height: 12, borderRadius: 999, background: COR.verde, border: '2px solid #fff' }} />
+              <div style={{ fontWeight: 700, fontSize: 14 }}>{h.acao}</div>
+              <div style={{ fontSize: 12.5, color: COR.suave }}>{fmtHora(h.em)} · {h.usuario_nome}{h.comentario ? ` · “${h.comentario}”` : ''}</div>
+            </div>
+          ))}
+        </div>
+      </Secao>
+    </>
+  );
+}

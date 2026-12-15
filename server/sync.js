@@ -80,10 +80,22 @@ const MAPAS = {
       .map((i) => ({ tipo_id: int(i.debt_credit_type_id), quantidade: Number(i.quantity) || 0, valor: Number(i.total_price) || 0 }))),
     atualizado_api: txt(r.updated_at, 40),
   }),
-  tipoDespesa: (r) => ({
-    id: int(r.id), nome: txt(r.debt_credit_type_name), categoria_id: int(r.parent_id), e_categoria: r.is_category ? 1 : 0,
-    tipo_dc: txt(r.type_dc, 2), ativo: r.active === false ? 0 : 1,
-  }),
+  tipoDespesa: (r) => {
+    // item de estoque (insumo, combustível ou outros): a unidade e o fabricante ficam no cadastro do item
+    const est = r.agro_input || r.fuel || r.other_stock || null;
+    // máquina / imobilizado: código (owner_id), chassi ou placa (document), ano e marca (notes)
+    const maq = r.machine || null;
+    return {
+      id: int(r.id), nome: txt(r.debt_credit_type_name), categoria_id: int(r.parent_id), e_categoria: r.is_category ? 1 : 0,
+      tipo_dc: txt(r.type_dc, 2), ativo: r.active === false ? 0 : 1,
+      tipo_sistema: txt(r.system_type, 4), unidade_id: est ? int(est.unit_id) : null, fabricante: est ? txt(est.manufactor) : null,
+      imobilizado: maq ? txt(maq.owner_id, 40) : null, chassi: maq ? txt(maq.document, 80) : null, ano_fabricacao: maq ? int(maq.year) : null,
+      marca: maq ? txt(maq.notes) : null, tipo_maquina: maq ? txt(maq.machine_type, 4) : null,
+    };
+  },
+  unidade: (r) => ({ id: int(r.id), nome: txt(r.unit_name, 120), sigla: txt(r.short_name, 20) }),
+  pontoEstoque: (r) => ({ id: int(r.id), nome: txt(r.stock_point_name), usado_em: txt(r.used_in, 4), proprio: r.own_stock_point === false ? 0 : 1,
+    ativo: r.active === false ? 0 : 1 }),
   // Financeiro (tela Financeiro): o lançamento (despesa D ou receita C) e cada parcela, com a baixa e a conciliação.
   lancamento: (r) => ({
     id: int(r.id), tipo_dc: txt(r.type_dc, 2), data: data(r.date), fazenda_id: int(r.farm_id), safra_id: int(r.crop_id),
@@ -412,7 +424,8 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
       await executar('cadastros do financeiro', async () => {
         let n = 0;
         for (const [ep, tabela, mapa] of [['/bank_counts', 'sscrop_contas_bancarias', MAPAS.contaBancaria], ['/people', 'sscrop_pessoas', MAPAS.pessoa],
-          ['/doc_types', 'sscrop_tipos_documento', MAPAS.tipoDocumento], ['/payment_forms', 'sscrop_formas_pagamento', MAPAS.formaPagamento]]) {
+          ['/doc_types', 'sscrop_tipos_documento', MAPAS.tipoDocumento], ['/payment_forms', 'sscrop_formas_pagamento', MAPAS.formaPagamento],
+          ['/units', 'sscrop_unidades', MAPAS.unidade], ['/stock_points', 'sscrop_pontos_estoque', MAPAS.pontoEstoque]]) {
           for await (const pagina of api.paginar(ep)) n += await repo.gravar(tabela, pagina.map(mapa), marca);
           await repo.marcarExcluidos(tabela, marca);
         }
