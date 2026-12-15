@@ -646,6 +646,8 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
 
       {d.pedidos.length > 0 && (
         <Secao n={4} titulo="Pedidos de compra" estado={d.etapa === 'concluida' ? 'feita' : 'atual'}
+          // com pedido aprovado, fica aberta para imprimir (Imprimir / PDF)
+          aberta={ativos.some((p) => ['aprovado', 'faturado'].includes(p.status)) || undefined}
           resumo={`${ativos.length} pedido(s) ativo(s) · ${R(ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0))} · ${ativos.filter((p) => p.status === 'faturado').length} com NF`}>
           {d.pedidos.map((p) => <Pedido key={p.id} p={p} eu={eu} aoMudar={recarregar} setErro={setErro} />)}
         </Secao>
