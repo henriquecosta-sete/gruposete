@@ -263,6 +263,18 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
 
   if (!fs.length) return <div style={s.aviso}>O mapa aparece quando o primeiro fornecedor responder.</div>;
 
+  // Mapa em PDF: quem pode mexer salva as escolhas antes, para o PDF sair como está na tela.
+  // A janela abre já no clique (senão o navegador bloqueia como pop-up) e recebe o endereço depois de salvar.
+  const abrirPdf = async () => {
+    const url = urlSup(`/cotacoes/${d.cotacao.id}/mapa`);
+    if (!podeMexer || fechada) { window.open(url, '_blank', 'noopener'); return; }
+    const janela = window.open('', '_blank');
+    setErro(''); setOcupado(true);
+    try {
+      await postar(`/cotacoes/${d.cotacao.id}/escolhas`, { escolhas: Object.entries(esc).map(([ordem, fornecedor_id]) => ({ ordem: Number(ordem), fornecedor_id })) });
+      if (janela) janela.location.href = url; else window.open(url, '_blank');
+    } catch (x) { if (janela) janela.close(); setErro(x.message); } finally { setOcupado(false); }
+  };
   const usarSugestao = () => setEsc({ ...mapa.sugestao.por_item });
   const usarUnico = () => { const id = mapa.sugestao.unico?.fornecedor_id; if (id) setEsc(Object.fromEntries(mapa.linhas.map((l) => [l.item.ordem, id]))); };
   const salvar = async (gerar) => {
@@ -378,14 +390,18 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
         </table>
       </div>
       <div style={{ ...s.aviso, marginTop: 8 }}>★ menor preço do item (US$ convertido pela PTAX {d.cotacao.dolar ? fmtNum(d.cotacao.dolar, 4) : 'sem dólar'}; empate: menor prazo). {podeMexer && !fechada ? 'Clique no valor para escolher o fornecedor do item.' : ''}</div>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
+        <button type="button" style={s.botaoSec} disabled={ocupado} onClick={abrirPdf}
+          title="Mapa para imprimir ou salvar em PDF, com o campo de aprovação e assinaturas">📄 Mapa em PDF (aprovação)</button>
       {podeMexer && !fechada && (
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
+        <>
           <button type="button" style={s.botaoSec} onClick={usarSugestao}>Usar menor preço por item</button>
           {mapa.sugestao.unico && <button type="button" style={s.botaoSec} onClick={usarUnico}>Usar fornecedor único</button>}
           <button type="button" style={s.botaoSec} disabled={ocupado} onClick={() => salvar(false)}>Salvar escolhas</button>
           <button type="button" style={s.botao} disabled={ocupado || !Object.values(esc).some(Boolean)} onClick={() => salvar(true)}>Gerar pedido(s) de compra</button>
-        </div>
+        </>
       )}
+      </div>
     </>
   );
 }

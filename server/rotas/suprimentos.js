@@ -427,6 +427,90 @@ ${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(tex
 <div><b>Frete (CIF/FOB)</b>________</div><div><b>Valor do frete</b>________</div><div><b>Validade da proposta</b>________</div></div>`));
   }));
 
+  /**
+   * Mapa de cotações para imprimir/PDF (paisagem): dados da solicitação, itens × fornecedores (★ menor preço, escolhido
+   * destacado), total e condições de cada proposta, os resumos (sugestão, fornecedor único, escolhido) e o bloco de
+   * aprovação (justificativa, aprovado/reprovado, assinaturas). A escolha é a salva; sem escolha salva, a sugestão.
+   */
+  router.get('/sup/cotacoes/:id/mapa', logado(async (req, res) => {
+    const c = await repo.cotacoes.obter(req.params.id);
+    if (!c) return res.status(404).send('Cotação não encontrada.');
+    const [s, itens, fs, precos, dolar, cad] = await Promise.all([repo.solicitacoes.obter(c.solicitacao_id), repo.solicitacoes.itens(c.solicitacao_id),
+      repo.cotacoes.fornecedores(c.id), repo.cotacoes.precos(c.id), repo.dolarPtax(), repo.cadastros()]);
+    const mapa = F.montarMapa(itens, fs, precos, { dolar });
+    const forn = mapa.fornecedores;
+    if (!forn.length) return res.status(409).type('html').send(pagina('Mapa de cotações', '<h1>Mapa de cotações</h1><div class="sub">Nenhuma proposta recebida ainda.</div>'));
+    const comprador = c.comprador_id ? await repo.usuarios.porId(c.comprador_id) : null;
+    const maq = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
+    const nomeDe = (lista, id) => (cad[lista] || []).find((x) => String(x.id) === String(id))?.nome || '';
+    const R = (v) => `R$ ${fmtBr(v)}`;
+    const fator = (f) => (f.moeda === 'US$' ? Number(dolar) || 0 : 1);
+
+    // escolha: a salva; sem nenhuma, a sugestão (como a tela)
+    const escolha = {};
+    for (const l of mapa.linhas) { const o = l.ofertas.find((x) => x.escolhido); if (o) escolha[l.item.ordem] = o.fornecedor_id; }
+    const salva = Object.keys(escolha).length > 0;
+    if (!salva) for (const [ordem, id] of mapa.sugestao.por_item) escolha[ordem] = id;
+    const totalEsc = mapa.linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === escolha[l.item.ordem])?.total_brl || 0), 0);
+    const idsEsc = [...new Set(Object.values(escolha))];
+    const fretesEsc = idsEsc.reduce((t, id) => { const f = forn.find((x) => x.id === id); return t + (f ? (Number(f.valor_frete) || 0) * fator(f) : 0); }, 0);
+    const nomeF = (id) => forn.find((f) => f.id === id)?.nome || '';
+
+    const cab = forn.map((f) => `<th colspan="2" class="f">${esc(f.nome)}<div class="fm">${esc(f.moeda || 'R$')}${f.prazo_entrega_dias != null ? ` · ${f.prazo_entrega_dias} dias` : ''}</div></th>`).join('');
+    const sub = forn.map(() => '<th class="n">Unitário</th><th class="n">Total</th>').join('');
+    const linhas = mapa.linhas.map((l) => `<tr><td>${l.item.ordem}. ${esc(l.item.descricao)}${l.item.codigo ? `<br><small>${esc(l.item.codigo)}</small>` : ''}</td>
+<td class="n">${fmtBr(l.item.quantidade, 2)} ${esc(l.item.unidade || '')}</td>${forn.map((f) => {
+      const o = l.ofertas.find((x) => x.fornecedor_id === f.id);
+      if (!o) return '<td class="n vazio" colspan="2">–</td>';
+      const cls = escolha[l.item.ordem] === f.id ? ' esc' : '';
+      return `<td class="n${cls}">${f.moeda || 'R$'} ${fmtBr(o.preco)}${o.marca ? `<br><small>${esc(o.marca)}</small>` : ''}</td><td class="n${cls}">${o.menor ? '★ ' : ''}${R(o.total_brl)}</td>`;
+    }).join('')}</tr>`).join('');
+    const totais = forn.map((f) => `<td class="n" colspan="2"><b>${R(f.total_brl)}</b><br><small>${f.itens_cotados}/${itens.length} itens · ${f.menores} menor(es)</small></td>`).join('');
+    const cond = forn.map((f) => `<td colspan="2" class="n"><small>${esc([f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${f.moeda || 'R$'} ${fmtBr(f.valor_frete)}` : ''}`,
+      f.validade && `válida até ${dataBr(f.validade)}`].filter(Boolean).join(' · ') || '–')}</small></td>`).join('');
+    const escolhidos = idsEsc.map((id) => {
+      const its = mapa.linhas.filter((l) => escolha[l.item.ordem] === id);
+      const f = forn.find((x) => x.id === id);
+      const v = its.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === id)?.total_brl || 0), 0) + (Number(f?.valor_frete) || 0) * (f ? fator(f) : 0);
+      return `<div class="escf">${esc(nomeF(id))} · ${its.length === 1 ? 'item' : 'itens'} ${its.map((l) => l.item.ordem).join(', ')} · <b>${R(v)}</b></div>`;
+    }).join('');
+    const dados = [
+      ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade], ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'],
+      s.safra_id && ['Safra', nomeDe('safras', s.safra_id)],
+      s.tipo === 'estoque' && ['Ponto de estoque', nomeDe('pontos_estoque', s.ponto_estoque_id) || '–'],
+      s.tipo === 'aplicacao' && ['Equipamento', maq ? [maq.codigo, maq.descricao].filter(Boolean).join(' · ') : '–'],
+      ['Necessário até', s.necessidade_em ? dataBr(s.necessidade_em) : '–'], ['Solicitante', s.solicitante || '–'],
+    ].filter(Boolean).map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('');
+    const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+    const assin = (titulo, nome) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div>
+<div class="assin-d">Data: ____/____/______</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
+
+    res.type('html').send(pagina(`Mapa de cotações ${F.numeroFmt('CT', c.numero)}`, `<style>@page{size:A4 landscape;margin:8mm}
+.mapa th.f{text-align:center}.mapa .fm{font-weight:600;text-transform:none;letter-spacing:0;color:#5f6b63;margin-top:2px}
+.mapa td.esc{background:#e6f2e0;font-weight:700}.mapa td.vazio{color:#9aa59d}.mapa small{color:#5f6b63}
+.resumo{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:10px 0}.resumo>div{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px}
+.escf{font-size:12px;margin-top:4px;border-top:1px solid #e1e7e2;padding-top:4px}.resumo>div>b{display:block;font-size:11px;color:#5f6b63;text-transform:uppercase}.resumo span{font-size:17px;font-weight:800}.resumo .esc{border:2px solid #6cc24a}
+@media print{body{margin:0}}h1{font-size:18px}.sub{margin-bottom:10px}.grade{margin:6px 0 4px}table{margin-top:6px}th,td{padding:4px 7px}
+.aprov{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 16px;margin-top:12px;page-break-inside:avoid}.aprov h2{font-size:14px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.05em}
+.linha{border-bottom:1px solid #9aa59d;height:18px}.caixas{display:flex;gap:32px;margin:12px 0;font-size:14px;font-weight:700}.caixas span{display:inline-block;width:14px;height:14px;border:1.5px solid #1d2a22;margin-right:8px;vertical-align:-2px}
+.aprov .assins{grid-template-columns:1fr 1fr 1fr;margin-top:12px;gap:32px}.aprov .assin-l{height:28px}.aprov .assin-n{min-height:17px;margin-top:2px;font-size:13px}.caixas{margin:6px 0 8px}</style>
+<h1>Mapa de cotações ${F.numeroFmt('CT', c.numero)}</h1>
+<div class="sub">Grupo Sete · solicitação ${F.numeroFmt('SC', s.numero)} · ${forn.length} proposta(s) · emitido em ${hoje}</div>
+<div class="grade" style="grid-template-columns:repeat(4,1fr)">${dados}</div>
+${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</div>` : ''}
+<table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
+<tr><th colspan="2">Total da proposta (com frete, em R$)</th>${totais}</tr><tr><td colspan="2">Condições</td>${cond}</tr></tbody></table>
+<div class="sub" style="margin-top:6px">★ menor preço do item (US$ convertido pela PTAX ${dolar ? fmtBr(dolar, 4) : '–'}; empate: menor prazo). Em verde: o fornecedor escolhido para o item${salva ? '' : ' (nenhuma escolha salva: a sugestão de menor preço por item)'}.</div>
+<div class="resumo"><div><b>Sugestão: menor preço por item</b><span>${R(mapa.sugestao.total_brl)}</span><br><small>${mapa.sugestao.fornecedores} fornecedor(es)</small></div>
+<div><b>Melhor fornecedor único</b><span>${mapa.sugestao.unico ? R(mapa.sugestao.unico.total_brl) : '–'}</span><br><small>${mapa.sugestao.unico ? esc(nomeF(mapa.sugestao.unico.fornecedor_id)) : 'nenhum cotou todos os itens'}</small></div>
+<div class="esc"><b>Escolhido</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
+<div class="aprov"><h2>Aprovação</h2>
+<div class="caixas"><div><span></span>Aprovado</div><div><span></span>Aprovado com ressalvas</div><div><span></span>Reprovado</div></div>
+<div style="font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase">Justificativa / observações</div>
+<div class="linha"></div><div class="linha"></div><div class="linha"></div>
+<div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}${assin('Diretoria', '')}</div></div>`));
+  }));
+
   /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */
   router.post('/sup/cotacoes/:id/fornecedores/:fid/resposta', logado(async (req, res) => {
     const c = await cotacaoDoComprador(req, res); if (!c) return null;
