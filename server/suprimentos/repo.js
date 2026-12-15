@@ -53,6 +53,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     obter: (tokenHash) => um('SELECT * FROM sup_aprovacao_email WHERE token_hash = ?', [tokenHash]),
     /** Quando foi o último envio do item (trava o reenvio repetido). */
     ultimoEnvio: async (tipo, alvoId) => (await um('SELECT MAX(criado_em) AS em FROM sup_aprovacao_email WHERE tipo = ? AND alvo_id = ?', [tipo, alvoId]))?.em || null,
+    apagar: (tokenHash) => q('DELETE FROM sup_aprovacao_email WHERE token_hash = ?', [tokenHash]),
     usar: (tokenHash) => q('UPDATE sup_aprovacao_email SET usado_em = ? WHERE token_hash = ? AND usado_em IS NULL', [agora(), tokenHash]),
   };
 

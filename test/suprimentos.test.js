@@ -116,7 +116,8 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
   router.use('/sup', express.json({ limit: '15mb' }));
   const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
   const emails = []; // aprovação por e-mail: captura em vez de enviar
-  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
+  let falharEmail = false;
+  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { if (falharEmail) return { ok: false, erro: 'SMTP fora.' }; emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
     validarOutlook: async (auth) => { const m = /^Bearer (\S+@\S+)$/.exec(auth || ''); if (!m) throw new Error('sem token'); return { email: m[1] }; } });
   process.env.OUTLOOK_ORIGINATOR = 'teste-originator';
   const linkDe = (para, texto) => { const m = emails.filter((e) => e.para === para && e.assunto.includes(texto)).pop(); return m && new URL(m.html.match(/href="([^"?]+)\?acao=aprovar"/)[1]).pathname.replace('/api/sup', ''); };
@@ -175,6 +176,15 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 429); // clique duplo
     assert.equal(emails.length, antes + 2);
     assert.equal((await chamar('apr', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 403);
+    // e-mail que não sai: a tela recebe o erro, o histórico não registra e a trava não conta (dá para tentar de novo)
+    await new Promise((r) => setTimeout(r, 350));
+    falharEmail = true;
+    const falha = await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {});
+    assert.equal(falha.status, 409);
+    assert.match(falha.corpo.error, /SMTP fora/);
+    falharEmail = false;
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 200);
+    await new Promise((r) => setTimeout(r, 350));
     const linkApr = linkDe('apr@x.com', 'SC-00002');
     const pag = await chamar('x', 'GET', linkApr);
     assert.equal(pag.status, 200);

@@ -857,14 +857,17 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
       const solId = tipo === 'solicitacao' ? alvoId : r.p.solicitacao_id;
       const envios = await Promise.all(quem.map(async (u) => {
         const token = crypto.randomBytes(32).toString('base64url');
-        await repo.aprovacaoEmail.criar(hashToken(token), tipo, alvoId, u.id);
+        const hash = hashToken(token);
+        await repo.aprovacaoEmail.criar(hash, tipo, alvoId, u.id);
         const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token,
           acaoUrl: `${origemPortal(req)}${req.baseUrl}/sup/email-outlook`, portalUrl: `${origemPortal(req)}/?tela=suprimentos&sol=${solId}` })) : '';
         const env = await enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token, cartao),
           texto: `${r.titulo}\nAbra para aprovar ou reprovar: ${base}${token}` }, logger);
-        return { nome: u.nome, ok: env.ok };
+        if (!env.ok) await repo.aprovacaoEmail.apagar(hash); // o e-mail não saiu: o link não vale nem conta para a trava de reenvio
+        return { nome: u.nome, ok: env.ok, erro: env.erro };
       }));
-      return { enviados: envios.filter((x) => x.ok).map((x) => x.nome), falhas: envios.filter((x) => !x.ok).map((x) => x.nome) };
+      return { enviados: envios.filter((x) => x.ok).map((x) => x.nome), falhas: envios.filter((x) => !x.ok).map((x) => x.nome),
+        motivo: envios.find((x) => !x.ok)?.erro };
     } catch (e) {
       logger.error(`[aprovação por e-mail] ${e.message}`);
       return { enviados: [], falhas: [], erro: e.message };
@@ -913,7 +916,7 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
   const respostaReenvio = (res, r) => {
     if (r.erro) return res.status(500).json({ error: `Não foi possível reenviar: ${r.erro}` });
     if (!r.enviados.length) {
-      return res.status(409).json({ error: r.falhas.length ? `O e-mail não saiu para: ${r.falhas.join(', ')}. Confira a configuração do e-mail (SMTP).`
+      return res.status(409).json({ error: r.falhas.length ? `O e-mail não saiu para: ${r.falhas.join(', ')}. ${r.motivo || 'Confira a configuração do e-mail (SMTP).'}`
         : 'Nenhum aprovador ativo com e-mail cadastrado para este item. Confira a tela Usuários.' });
     }
     return res.json({ ok: true, enviados: r.enviados, falhas: r.falhas });
