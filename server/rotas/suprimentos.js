@@ -464,6 +464,7 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
 .fat-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
 .maq{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px;margin:0 0 12px;background:#f7faf6}.maq-t{font-size:11px;font-weight:700;color:#3c8f25;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
 .maq-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12.5px}.maq-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
+.obs{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px;margin:12px 0 0;font-size:13px;page-break-inside:avoid}.obs-t{font-size:11px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}.obs-n{font-size:14px;white-space:nowrap}
 .logo{float:right;height:56px;margin:-6px 0 8px 16px}.logo-fat{height:64px;flex:none}
 .botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
 @media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${comLogo(corpo)}
@@ -923,6 +924,7 @@ ${quadroMaquina(maqPed)}
 ${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
 <tr><th colspan="6">Total</th><th class="n">${p.moeda} ${fmtBr(p.valor_total)}</th></tr></tbody></table>
 <div class="grade"><div><b>Prazo de entrega</b>${p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dias` : '–'}</div><div><b>Condição de pagamento</b>${esc(p.condicao_pagamento || '–')}</div><div><b>Frete</b>${esc(p.frete || '–')}</div></div>
+<div class="obs"><div class="obs-t">Observação</div>É obrigatório informar o número do pedido <b class="obs-n">${F.numeroFmt('PC', p.numero)}</b> na nota fiscal.</div>
 <div class="assins">
 ${bloco('Comprador', comp ? comp.nome : '', `Pedido gerado em ${quando(p.criado_em)}`)}
 ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sistema em ${quando(p.aprovado_em)}</span>`)}
