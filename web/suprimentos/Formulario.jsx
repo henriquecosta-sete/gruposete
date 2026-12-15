@@ -22,6 +22,70 @@ export function DadosMaquina({ m }) {
   );
 }
 
+const TIPO_COR = { I: ['#2f6f1f', '#e4f4da'], F: ['#8a5a00', '#fff1d6'], O: ['#2853a8', '#e6efff'] };
+
+/** Código do item (SSCrop) em destaque. */
+function Codigo({ children }) {
+  return (
+    <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12.5, fontWeight: 600, color: COR.texto, background: COR.trilha,
+      borderRadius: 6, padding: '3px 7px', whiteSpace: 'nowrap' }}>{children}</span>
+  );
+}
+
+function Pilula({ texto, cor, fundo }) {
+  return <span style={{ fontSize: 11.5, fontWeight: 700, color: cor, background: fundo, borderRadius: 999, padding: '3px 9px', whiteSpace: 'nowrap' }}>{texto}</span>;
+}
+
+/** Tipo (insumo, combustível, outros), categoria e unidade do item. */
+function Etiquetas({ it, semUnidade }) {
+  const [cor, fundo] = TIPO_COR[it.tipo_sistema] || [COR.suave, COR.trilha];
+  return (
+    <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+      {TIPO_SISTEMA[it.tipo_sistema] && <Pilula texto={TIPO_SISTEMA[it.tipo_sistema]} cor={cor} fundo={fundo} />}
+      {it.categoria && <Pilula texto={it.categoria} cor={COR.suave} fundo={COR.trilha} />}
+      {!semUnidade && it.unidade && <Pilula texto={it.unidade} cor={COR.suave} fundo="#fff" />}
+    </span>
+  );
+}
+
+/** Item escolhido: número, descrição, código e etiquetas, quantidade com a unidade, observação e remover. */
+function ItemEscolhido({ n, it, aoMudar, aoTirar }) {
+  const [foco, setFoco] = useState(false);
+  const vazio = !String(it.quantidade || '').trim();
+  const borda = foco ? COR.verde : vazio ? '#e0a63a' : COR.borda;
+  const semBorda = { border: 'none', outline: 'none', fontFamily: 'inherit', background: 'transparent', color: COR.texto };
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '30px minmax(0, 1fr) 190px minmax(150px, 260px) 34px', gap: 14, alignItems: 'center',
+      background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 14px', boxShadow: '0 1px 2px rgba(20,40,20,0.04)' }}>
+      <span style={{ width: 28, height: 28, borderRadius: 999, background: COR.verdeClaro, color: COR.verdeForte, fontWeight: 800, fontSize: 13,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{n}</span>
+      <div style={{ minWidth: 0 }}>
+        {it.item_id
+          ? <div style={{ fontWeight: 700, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={it.descricao}>{it.descricao}</div>
+          : <input style={{ ...entrada, width: '100%', height: 36, fontWeight: 600 }} value={it.descricao} placeholder="Descrição do item livre" onChange={(e) => aoMudar('descricao', e.target.value)} />}
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5 }}>
+          {it.item_id ? <Codigo>{it.codigo}</Codigo> : <Pilula texto="Item livre" cor="#8a5a00" fundo="#fff1d6" />}
+          <Etiquetas it={it} semUnidade />
+          {it.fabricante && <span style={{ fontSize: 12.5, color: COR.suave }}>{it.fabricante}</span>}
+        </div>
+      </div>
+      <div>
+        <div style={{ display: 'flex', alignItems: 'stretch', height: 42, border: `1.5px solid ${borda}`, borderRadius: 10, overflow: 'hidden',
+          boxShadow: foco ? '0 0 0 3px #e4f4da' : 'none', background: vazio && !foco ? '#fffaf0' : '#fff' }}>
+          <input data-qtd inputMode="decimal" placeholder="Qtd." value={it.quantidade} onFocus={() => setFoco(true)} onBlur={() => setFoco(false)}
+            onChange={(e) => aoMudar('quantidade', e.target.value)} style={{ ...semBorda, flex: 1, minWidth: 0, textAlign: 'right', padding: '0 10px', fontSize: 15, fontWeight: 700 }} />
+          <input value={it.unidade || ''} placeholder="un." title="Unidade" onChange={(e) => aoMudar('unidade', e.target.value)}
+            style={{ ...semBorda, width: 58, textAlign: 'center', fontSize: 13, color: COR.suave, background: COR.fundo, borderLeft: `1px solid ${COR.borda}` }} />
+        </div>
+        {vazio && <div style={{ fontSize: 11.5, color: '#9a6a00', marginTop: 3, textAlign: 'right' }}>informe a quantidade</div>}
+      </div>
+      <input style={{ ...entrada, width: '100%', height: 42, background: '#fafcf9' }} placeholder="Observação (opcional)" value={it.observacao || ''} onChange={(e) => aoMudar('observacao', e.target.value)} />
+      <button type="button" aria-label="Tirar item" title="Tirar item" onClick={aoTirar}
+        style={{ width: 34, height: 34, borderRadius: 8, border: `1px solid ${COR.borda}`, background: '#fff', color: COR.vermelho, fontSize: 18, lineHeight: 1, cursor: 'pointer' }}>×</button>
+    </div>
+  );
+}
+
 /** Campo do imobilizado (máquina) da SSCrop: busca por código, descrição, marca ou chassi. */
 function CampoImobilizado({ valor, aoMudar }) {
   const [busca, setBusca] = useState('');
@@ -101,11 +165,14 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
 
   const mudar = (k, v) => setCab((c) => ({ ...c, [k]: v }));
   const adicionar = (it) => {
-    setItens((l) => [...l, { item_id: it.id, codigo: String(it.id), descricao: it.nome, unidade: it.unidade || '', quantidade: '', observacao: '' }]);
+    setItens((l) => [...l, { item_id: it.id, codigo: String(it.id), descricao: it.nome, unidade: it.unidade || '', quantidade: '', observacao: '',
+      // só para exibir (o servidor não grava)
+      tipo_sistema: it.tipo_sistema, categoria: it.categoria, fabricante: it.fabricante }]);
     setBusca(''); setAchados([]);
     setTimeout(() => { const q = document.querySelectorAll('[data-qtd]'); if (q.length) q[q.length - 1].focus(); }, 30);
   };
-  const livre = () => setItens((l) => [...l, { item_id: null, codigo: '', descricao: busca.trim(), unidade: '', quantidade: '', observacao: '' }]);
+  const livre = () => { setItens((l) => [...l, { item_id: null, codigo: '', descricao: busca.trim(), unidade: '', quantidade: '', observacao: '' }]); setBusca(''); setAchados([]);
+    setTimeout(() => { const q = document.querySelectorAll('[data-qtd]'); if (q.length) q[q.length - 1].focus(); }, 30); };
   const mudarItem = (i, k, v) => setItens((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
 
   const salvar = async (enviar) => {
@@ -175,40 +242,35 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
           <div style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, top: 'calc(100% + 6px)', textTransform: 'none', letterSpacing: 0, fontWeight: 400, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 320, overflowY: 'auto' }}>
             {buscando && !achados.length && <div style={{ padding: 12, ...s.aviso }}>Procurando…</div>}
             {!buscando && !achados.length && <div style={{ padding: 12, ...s.aviso }}>Nada no cadastro da SSCrop. Use “Item livre” ou sincronize os cadastros.</div>}
-            {achados.map((it) => (
-              <button key={it.id} type="button" onClick={() => adicionar(it)}
-                style={{ display: 'flex', width: '100%', textAlign: 'left', gap: 12, padding: '9px 12px', border: 'none', borderBottom: `1px solid ${COR.linha}`, background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14 }}>
-                <span style={{ color: COR.suave, minWidth: 64, fontVariantNumeric: 'tabular-nums' }}>{it.id}</span>
-                <span style={{ flex: 1 }}><b>{it.nome}</b>{it.fabricante ? <span style={{ color: COR.suave }}> · {it.fabricante}</span> : null}</span>
-                <span style={{ color: COR.suave, fontSize: 12 }}>{[TIPO_SISTEMA[it.tipo_sistema], it.categoria, it.unidade].filter(Boolean).join(' · ')}</span>
-              </button>
-            ))}
+            {achados.map((it, k) => {
+              const ja = itens.some((x) => String(x.item_id) === String(it.id));
+              return (
+                <button key={it.id} type="button" onClick={() => adicionar(it)}
+                  style={{ display: 'flex', alignItems: 'center', width: '100%', textAlign: 'left', gap: 12, padding: '10px 14px', border: 'none', borderBottom: `1px solid ${COR.linha}`,
+                    background: k === 0 ? '#f6fbf3' : '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, color: COR.texto }}>
+                  <Codigo>{it.id}</Codigo>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <b style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.nome}</b>
+                    {it.fabricante && <span style={{ color: COR.suave, fontSize: 12.5 }}>{it.fabricante}</span>}
+                  </span>
+                  {ja && <Pilula texto="já incluído" cor={COR.verdeForte} fundo={COR.verdeClaro} />}
+                  <Etiquetas it={it} />
+                  {k === 0 && <span style={{ fontSize: 11, color: COR.suave, border: `1px solid ${COR.borda}`, borderRadius: 6, padding: '2px 6px', whiteSpace: 'nowrap' }}>Enter ↵</span>}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      <table style={s.tabela}>
-        <thead>
-          <tr>
-            <th style={{ ...s.th, width: 36 }}>#</th><th style={{ ...s.th, width: 90 }}>Código</th><th style={s.th}>Descrição</th>
-            <th style={{ ...s.th, width: 90 }}>Unidade</th><th style={{ ...s.th, width: 130, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th><th style={{ ...s.th, width: 40 }} />
-          </tr>
-        </thead>
-        <tbody>
-          {itens.map((it, i) => (
-            <tr key={i}>
-              <td style={tdM}>{i + 1}</td>
-              <td style={{ ...tdM, color: COR.suave }}>{it.codigo || 'livre'}</td>
-              <td style={tdM}>{it.item_id ? it.descricao : <input style={{ ...entrada, width: '100%' }} value={it.descricao} onChange={(e) => mudarItem(i, 'descricao', e.target.value)} />}</td>
-              <td style={tdM}><input style={{ ...entrada, width: 80 }} value={it.unidade || ''} onChange={(e) => mudarItem(i, 'unidade', e.target.value)} /></td>
-              <td style={tdM}><input data-qtd style={{ ...entrada, width: 120, textAlign: 'right' }} inputMode="decimal" value={it.quantidade} onChange={(e) => mudarItem(i, 'quantidade', e.target.value)} /></td>
-              <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={it.observacao || ''} onChange={(e) => mudarItem(i, 'observacao', e.target.value)} /></td>
-              <td style={tdM}><button type="button" style={{ ...botaoPeq, color: COR.vermelho }} aria-label="Tirar item" onClick={() => setItens((l) => l.filter((_, j) => j !== i))}>×</button></td>
-            </tr>
-          ))}
-          {!itens.length && <tr><td colSpan={7} style={{ ...tdM, ...s.aviso, textAlign: 'center', padding: 24 }}>Procure os itens acima para incluir.</td></tr>}
-        </tbody>
-      </table>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {itens.map((it, i) => <ItemEscolhido key={i} n={i + 1} it={it} aoMudar={(k, v) => mudarItem(i, k, v)} aoTirar={() => setItens((l) => l.filter((_, j) => j !== i))} />)}
+        {!itens.length && (
+          <div style={{ border: `1.5px dashed ${COR.borda}`, borderRadius: 12, padding: '26px 16px', textAlign: 'center', color: COR.suave, fontSize: 14 }}>
+            Nenhum item ainda. Procure acima pelo nome, código ou fabricante e clique para incluir (ou Enter para o primeiro).
+          </div>
+        )}
+      </div>
       <label style={{ ...rotulo, marginTop: 16 }}>Observação para o comprador
         <textarea style={{ ...entrada, height: 70, padding: 10, resize: 'vertical' }} value={cab.observacao} onChange={(e) => mudar('observacao', e.target.value)} />
       </label>
