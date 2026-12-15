@@ -6,6 +6,8 @@
  */
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const { criarRepoSuprimentos } = require('../suprimentos/repo');
 const { gerarXlsx, lerXlsx } = require('../suprimentos/xlsx');
 const F = require('../suprimentos/fluxo');
@@ -423,6 +425,13 @@ ${campo('Município / UF', [f.municipio, f.uf].filter(Boolean).join(' / '))}${ca
 ${campo('Telefone', f.telefone)}${campo('E-mail', f.email)}${campo('Localização', f.localizacao)}</div></div>`;
   };
 
+  /** Logo da Faz Sete no topo das páginas para imprimir (embutida, sem depender de outra requisição). */
+  let logoSrc;
+  try {
+    logoSrc = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(__dirname, '..', '..', 'dados', 'logo-faz-sete.jpg')).toString('base64');
+  } catch { logoSrc = ''; }
+  const logo = logoSrc ? `<img class="logo" src="${logoSrc}" alt="Faz Sete">` : '';
+
   /** Página para imprimir/salvar em PDF (cotação para o fornecedor ou pedido de compra). */
   const pagina = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title>
 <style>body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;margin:32px;font-size:13px}h1{font-size:20px;margin:0 0 4px}
@@ -432,13 +441,14 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
 .assins{display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:56px;page-break-inside:avoid}.assin-t{font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.05em}
 .assin-n{font-size:15px;font-weight:700;margin-top:6px;min-height:20px}.assin-d{font-size:12px;color:#5f6b63;margin-top:2px}.assin-d .ok{color:#3c8f25;font-weight:700}
 .assin-l{border-bottom:1px solid #1d2a22;height:56px}.assin-r{font-size:11px;color:#5f6b63;margin-top:4px;text-align:center}
-.fat{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}
+.fat{overflow:hidden;border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}
 .fat-n{font-size:16px;font-weight:800;margin:0 0 6px}.fat-n span{font-weight:600;color:#5f6b63}.fat-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12px}
 .fat-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
 .maq{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px;margin:0 0 12px;background:#f7faf6}.maq-t{font-size:11px;font-weight:700;color:#3c8f25;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
 .maq-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12.5px}.maq-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
-.botao{position:fixed;top:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
-@media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${corpo}
+.logo{float:right;height:56px;margin:-6px 0 8px 16px}
+.botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
+@media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${logo}${corpo}
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
 
   router.get('/sup/cotacoes/:id/imprimir', logado(async (req, res) => {
