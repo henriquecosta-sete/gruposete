@@ -504,27 +504,22 @@ ${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(tex
     res.type('html').send(pagina(`Mapa de cotações ${F.numeroFmt('CT', c.numero)}`, `<style>@page{size:A4 landscape;margin:8mm}
 .mapa th.f{text-align:center}.mapa .fm{font-weight:600;text-transform:none;letter-spacing:0;color:#5f6b63;margin-top:2px}
 .mapa td.esc{background:#e6f2e0;font-weight:700}.mapa td.vazio{color:#9aa59d}.mapa small{color:#5f6b63}
-.resumo{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:10px 0}.resumo>div{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px}
+.resumo{display:grid;grid-template-columns:minmax(0,520px);margin:10px 0}.resumo>div{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px}
 .escf{font-size:12px;margin-top:4px;border-top:1px solid #e1e7e2;padding-top:4px}.resumo>div>b{display:block;font-size:11px;color:#5f6b63;text-transform:uppercase}.resumo span{font-size:17px;font-weight:800}.resumo .esc{border:2px solid #6cc24a}
 @media print{body{margin:0}}h1{font-size:18px}.sub{margin-bottom:10px}.grade{margin:6px 0 4px}table{margin-top:6px}th,td{padding:4px 7px}
 .aprov{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 16px;margin-top:12px;page-break-inside:avoid}.aprov h2{font-size:14px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.05em}
 .linha{border-bottom:1px solid #9aa59d;height:18px}.caixas{display:flex;gap:32px;margin:12px 0;font-size:14px;font-weight:700}.caixas span{display:inline-block;width:14px;height:14px;border:1.5px solid #1d2a22;margin-right:8px;vertical-align:-2px}
-.aprov .assins{grid-template-columns:1fr 1fr 1fr;margin-top:12px;gap:32px}.aprov .assin-l{height:28px}.aprov .assin-n{min-height:17px;margin-top:2px;font-size:13px}.caixas{margin:6px 0 8px}</style>
+.aprov .assins{grid-template-columns:1fr 1fr;margin-top:4px;gap:48px}.aprov .assin-l{height:28px}.aprov .assin-n{min-height:17px;margin-top:2px;font-size:13px}.caixas{margin:6px 0 8px}</style>
 <h1>Mapa de cotações ${F.numeroFmt('CT', c.numero)}</h1>
 <div class="sub">Grupo Sete · solicitação ${F.numeroFmt('SC', s.numero)} · ${forn.length} proposta(s) · emitido em ${hoje}</div>
 <div class="grade" style="grid-template-columns:repeat(4,1fr)">${dados}</div>
 ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</div>` : ''}
 <table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
 <tr><th colspan="2">Total da proposta (com frete, em R$)</th>${totais}</tr><tr><td colspan="2">Condições</td>${cond}</tr></tbody></table>
-<div class="sub" style="margin-top:6px">★ menor preço do item (US$ convertido pela PTAX ${dolar ? fmtBr(dolar, 4) : '–'}; empate: menor prazo). Em verde: o fornecedor escolhido para o item${salva ? '' : ' (nenhuma escolha salva: a sugestão de menor preço por item)'}.</div>
-<div class="resumo"><div><b>Sugestão: menor preço por item</b><span>${R(mapa.sugestao.total_brl)}</span><br><small>${mapa.sugestao.fornecedores} fornecedor(es)</small></div>
-<div><b>Melhor fornecedor único</b><span>${mapa.sugestao.unico ? R(mapa.sugestao.unico.total_brl) : '–'}</span><br><small>${mapa.sugestao.unico ? esc(nomeF(mapa.sugestao.unico.fornecedor_id)) : 'nenhum cotou todos os itens'}</small></div>
-<div class="esc"><b>Escolhido</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
+<div class="sub" style="margin-top:6px">★ menor preço do item (US$ convertido pela PTAX ${dolar ? fmtBr(dolar, 4) : '–'}; empate: menor prazo). Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
+<div class="resumo"><div class="esc"><b>Sugestão de compra</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
 <div class="aprov"><h2>Aprovação</h2>
-<div class="caixas"><div><span></span>Aprovado</div><div><span></span>Aprovado com ressalvas</div><div><span></span>Reprovado</div></div>
-<div style="font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase">Justificativa / observações</div>
-<div class="linha"></div><div class="linha"></div><div class="linha"></div>
-<div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}${assin('Diretoria', '')}</div></div>`));
+<div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}</div></div>`));
   }));
 
   /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */
