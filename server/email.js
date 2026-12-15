@@ -46,8 +46,9 @@ async function enviarEmail({ para, assunto, html, texto }, logger = console) {
     await obterTransporte().sendMail({ from: process.env.SMTP_REMETENTE || process.env.SMTP_USUARIO, to: destino, subject: titulo, html, text: texto });
     return { ok: true, modo: 'smtp' };
   } catch (e) {
-    logger.error(`[e-mail] falhou para ${para}: ${e.message}`);
-    return { ok: false, erro: e.message };
+    const erro = String(e.message || e).split('[BeginDiagnosticData]')[0].trim().slice(0, 300);
+    logger.error(`[e-mail] falhou para ${para}: ${erro}`);
+    return { ok: false, erro };
   }
 }
 
