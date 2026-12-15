@@ -89,7 +89,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
   router.use('/sup', express.json({ limit: '15mb' }));
   const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
   const emails = []; // aprovação por e-mail: captura em vez de enviar
-  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { emails.push(m); return { ok: true }; } });
+  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300 });
   const linkDe = (para, texto) => { const m = emails.filter((e) => e.para === para && e.assunto.includes(texto)).pop(); return m && new URL(m.html.match(/href="([^"?]+)\?acao=aprovar"/)[1]).pathname.replace('/api/sup', ''); };
   app.use('/api', router);
   const srv = app.listen(0);
@@ -136,10 +136,14 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     // aprovação por e-mail: um link para cada aprovador (o administrador também aprova; quem pediu não recebe)
     assert.deepEqual(emails.filter((e) => e.assunto.includes('SC-00002')).map((e) => e.para).sort(), ['adm@x.com', 'apr@x.com']);
     // reenviar: quem pediu (ou o administrador), enquanto em aprovação; link novo para cada aprovador
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 429); // logo depois do envio
+    await new Promise((r) => setTimeout(r, 350));
     const antes = emails.length;
     const re = await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {});
     assert.equal(re.status, 200);
     assert.deepEqual(re.corpo.enviados.sort(), ['Adm', 'apr@x.com']);
+    assert.equal(emails.length, antes + 2);
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 429); // clique duplo
     assert.equal(emails.length, antes + 2);
     assert.equal((await chamar('apr', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 403);
     const linkApr = linkDe('apr@x.com', 'SC-00002');

@@ -96,7 +96,7 @@ function lerRespostaCotacao(buf) {
   return { marca, precos, condicoes: cond };
 }
 
-function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console, enviarEmail: enviar = enviarEmail }) {
+function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console, enviarEmail: enviar = enviarEmail, intervaloReenvioMs = 60000 }) {
   const logger = { log: (...a) => log.log?.(...a), info: (...a) => log.info?.(...a), error: (...a) => log.error?.(...a) };
   const repo = criarRepoSuprimentos({ query, dialeto });
 
@@ -897,6 +897,12 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
   const quadroResumo = (r) => `<h1>${esc(r.titulo)}</h1>${quadroHtml(r)}`;
 
   /** Reenvia o e-mail de aprovação (link novo para cada aprovador; os anteriores continuam valendo até a decisão). */
+  /** Trava o reenvio repetido (clique duplo, botão apertado de novo): 1 minuto entre envios do mesmo item. */
+  const reenvioRecente = async (tipo, alvoId) => {
+    const em = await repo.aprovacaoEmail.ultimoEnvio(tipo, alvoId);
+    return Boolean(em) && Date.now() - new Date(em).getTime() < intervaloReenvioMs;
+  };
+  const RECENTE = 'O e-mail de aprovação acabou de ser enviado. Aguarde um minuto antes de reenviar.';
   const respostaReenvio = (res, r) => {
     if (r.erro) return res.status(500).json({ error: `Não foi possível reenviar: ${r.erro}` });
     if (!r.enviados.length) {
@@ -910,6 +916,7 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     const s = await repo.solicitacoes.obter(req.params.id);
     if (!s) return res.status(404).json({ error: 'Solicitação não encontrada.' });
     if (s.status !== 'em_aprovacao' || (s.solicitante_id !== req.sup.id && !F.tem(req.sup, 'admin'))) return res.status(403).json({ error: 'Só dá para reenviar enquanto a solicitação está em aprovação (quem pediu ou o administrador).' });
+    if (await reenvioRecente('solicitacao', s.id)) return res.status(429).json({ error: RECENTE });
     const r = await notificarAprovacao(req, 'solicitacao', req.params.id);
     if (r.enviados.length) await repo.historico.add(req.params.id, 'aprovacao', `Aprovação reenviada por e-mail para ${r.enviados.join(', ')}`, req.sup);
     return respostaReenvio(res, r);
@@ -918,6 +925,7 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     const p = await repo.pedidos.obter(req.params.id);
     if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
     if (p.status !== 'em_aprovacao') return res.status(409).json({ error: 'Este pedido não está em aprovação.' });
+    if (await reenvioRecente('pedido', p.id)) return res.status(429).json({ error: RECENTE });
     const r = await notificarAprovacao(req, 'pedido', p.id);
     if (r.enviados.length) await repo.historico.add(p.solicitacao_id, 'aprovacao_pedido', `Aprovação do pedido ${F.numeroFmt('PC', p.numero)} reenviada por e-mail para ${r.enviados.join(', ')}`, req.sup);
     return respostaReenvio(res, r);
