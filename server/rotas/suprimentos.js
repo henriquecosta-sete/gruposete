@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { criarRepoSuprimentos } = require('../suprimentos/repo');
 const { enviarEmail } = require('../email');
+const outlook = require('../outlook');
 const { gerarXlsx, lerXlsx } = require('../suprimentos/xlsx');
 const F = require('../suprimentos/fluxo');
 
@@ -96,7 +97,8 @@ function lerRespostaCotacao(buf) {
   return { marca, precos, condicoes: cond };
 }
 
-function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console, enviarEmail: enviar = enviarEmail, intervaloReenvioMs = 60000 }) {
+function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console, enviarEmail: enviar = enviarEmail, intervaloReenvioMs = 60000,
+  validarOutlook = outlook.criarValidadorOutlook() }) {
   const logger = { log: (...a) => log.log?.(...a), info: (...a) => log.info?.(...a), error: (...a) => log.error?.(...a) };
   const repo = criarRepoSuprimentos({ query, dialeto });
 
@@ -820,10 +822,10 @@ ${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6
   }
 
   /** Corpo do e-mail: saudação, o quadro e os botões (documento completo: tela do celular e tema claro). */
-  function htmlEmail(r, u, url) {
+  function htmlEmail(r, u, url, cabecalhoExtra = '') {
     const botao = (texto, href, cor) => `<a class="gs-bt" href="${href}" style="display:inline-block;min-width:130px;text-align:center;padding:14px 26px;border-radius:10px;background:${cor};color:#ffffff;font-weight:700;font-size:16px;text-decoration:none;margin:0 10px 10px 0">${texto}</a>`;
     return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light">
+<meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light">${cabecalhoExtra}
 <style>:root{color-scheme:light only}
 @media (max-width:480px){.gs-corpo{padding:12px 8px !important}.gs-campo{max-width:50% !important}.gs-largo{max-width:100% !important}.gs-bt{display:block !important;margin:0 0 10px 0 !important}}</style></head>
 <body style="margin:0;padding:0;background:#f4f7f4">
@@ -850,10 +852,15 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
         ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
         : r.p.valor_brl != null && F.podeAprovarPedido(u, r.p.valor_brl)));
       const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
+      // Outlook: cartão com Aprovar/Reprovar dentro do e-mail (só com o portal registrado na Microsoft)
+      const originator = process.env.OUTLOOK_ORIGINATOR;
+      const solId = tipo === 'solicitacao' ? alvoId : r.p.solicitacao_id;
       const envios = await Promise.all(quem.map(async (u) => {
         const token = crypto.randomBytes(32).toString('base64url');
         await repo.aprovacaoEmail.criar(hashToken(token), tipo, alvoId, u.id);
-        const env = await enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token),
+        const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token,
+          acaoUrl: `${origemPortal(req)}${req.baseUrl}/sup/email-outlook`, portalUrl: `${origemPortal(req)}/?tela=suprimentos&sol=${solId}` })) : '';
+        const env = await enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token, cartao),
           texto: `${r.titulo}\nAbra para aprovar ou reprovar: ${base}${token}` }, logger);
         return { nome: u.nome, ok: env.ok };
       }));
@@ -930,6 +937,40 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     if (r.enviados.length) await repo.historico.add(p.solicitacao_id, 'aprovacao_pedido', `Aprovação do pedido ${F.numeroFmt('PC', p.numero)} reenviada por e-mail para ${r.enviados.join(', ')}`, req.sup);
     return respostaReenvio(res, r);
   }, 'comprador'));
+
+  /**
+   * Clique no cartão do Outlook (Aprovar/Reprovar): o Outlook manda o token da Microsoft no Authorization (conferido em
+   * server/outlook.js) e o nosso token do link no corpo. Quem clicou (e-mail do token) tem de ser o dono do link.
+   * Resposta: CARD-ACTION-STATUS (aviso no Outlook) e, com sucesso, o cartão novo (CARD-UPDATE-IN-BODY).
+   */
+  const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '');
+  const respostaOutlook = (res, status, msg, cartao) => {
+    res.setHeader('CARD-ACTION-STATUS', semAcento(msg).slice(0, 200));
+    if (!cartao) return res.status(status).end();
+    res.setHeader('CARD-UPDATE-IN-BODY', 'true');
+    return res.status(status).json(cartao);
+  };
+  router.post('/sup/email-outlook', rota(async (req, res) => {
+    let quem;
+    try { quem = await validarOutlook(req.get('authorization'), origemPortal(req)); } catch (e) {
+      logger.error(`[outlook] token recusado: ${e.message}`);
+      return respostaOutlook(res, 401, 'Nao foi possivel confirmar o seu usuario no Outlook. Use o link do e-mail.');
+    }
+    const { token, acao, comentario } = req.body || {};
+    const l = await lerLinkAprovacao(token);
+    if (l.erro) return respostaOutlook(res, 409, l.erro);
+    if (String(l.u.email || '').toLowerCase() !== quem.email) return respostaOutlook(res, 403, 'Este e-mail de aprovacao e de outra pessoa.');
+    const com = txt(comentario, 1000);
+    // reprovar exige motivo: sem comentário não vai a marca "(pelo Outlook)", para a regra do motivo valer
+    const nota = com ? `${com} (pelo Outlook)` : (acao === 'aprovar' ? '(pelo Outlook)' : null);
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, nota) : await decidirPedido(l.r.p, l.u, acao, nota);
+    if (r.error) return respostaOutlook(res, r.status, r.error);
+    await repo.aprovacaoEmail.usar(l.t.token_hash);
+    const feito = acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada');
+    const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+    return respostaOutlook(res, 200, `${l.r.codigo} ${feito}.`,
+      outlook.cartaoDecidido(process.env.OUTLOOK_ORIGINATOR, `${acao === 'aprovar' ? '✓' : '✗'} ${l.r.codigo} ${feito} por ${l.u.nome} em ${quando}.${com ? ` Comentário: ${com}` : ''}`));
+  }));
 
   router.get('/sup/email/:token', rota(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

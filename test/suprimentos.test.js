@@ -35,6 +35,33 @@ test('alçada: limite por valor, vazio = sem limite', () => {
   assert.ok(!F.podeAprovarPedido({ papeis: 'comprador', alcada: null }, 10));
 });
 
+test('Outlook: token da Microsoft conferido (assinatura, emissor, endereço, validade)', async () => {
+  const { criarValidadorOutlook, cartaoAprovacao, scriptDoCartao } = require('../server/outlook');
+  const crypto = require('node:crypto');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const outra = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const assinar = (corpo, chave = privateKey) => {
+    const dados = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64(corpo)}`;
+    return `Bearer ${dados}.${crypto.sign('RSA-SHA256', Buffer.from(dados), chave).toString('base64url')}`;
+  };
+  const validar = criarValidadorOutlook({ buscarChaves: async () => [jwk] });
+  const ok = { iss: 'https://substrate.office.com/sts/', aud: 'https://portal.exemplo', sub: 'Apr@X.com', exp: Math.floor(Date.now() / 1000) + 600 };
+  assert.deepEqual(await validar(assinar(ok), 'https://portal.exemplo/'), { email: 'apr@x.com' });
+  await assert.rejects(validar(assinar(ok, outra), 'https://portal.exemplo'), /assinatura/);
+  await assert.rejects(validar(assinar(ok), 'https://outro.exemplo'), /outro endereço/);
+  await assert.rejects(validar(assinar({ ...ok, iss: 'https://falso/' }), 'https://portal.exemplo'), /emissor/);
+  await assert.rejects(validar(assinar({ ...ok, exp: 1 }), 'https://portal.exemplo'), /vencido/);
+  await assert.rejects(validar('', 'https://portal.exemplo'), /sem token/);
+  // cartão: ações com o token do link; JSON não fecha o <script> do e-mail
+  const r = { titulo: 'Aprovação </script>', secao: 'S', sub: '1 item', dados: [{ rotulo: 'Tipo', valor: 'Estoque' }], linhas: [[1, { codigo: '9', texto: 'Óleo' }, '2 L']] };
+  const c = cartaoAprovacao(r, { originator: 'orig', acaoUrl: 'https://p/x', token: 'tok' });
+  assert.equal(c.actions[0].type, 'Action.Http');
+  assert.equal(JSON.parse(c.actions[1].body).acao, 'reprovar');
+  assert.ok(!scriptDoCartao(c).slice(0, -9).includes('</script>'));
+});
+
 test('notificação: a etapa chega para quem age nela', () => {
   const solic = { id: 'u1', papeis: 'solicitante' };
   const aprov = { id: 'u2', papeis: 'aprovador' };
@@ -89,7 +116,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
   router.use('/sup', express.json({ limit: '15mb' }));
   const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
   const emails = []; // aprovação por e-mail: captura em vez de enviar
-  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300 });
+  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
+    validarOutlook: async (auth) => { const m = /^Bearer (\S+@\S+)$/.exec(auth || ''); if (!m) throw new Error('sem token'); return { email: m[1] }; } });
+  process.env.OUTLOOK_ORIGINATOR = 'teste-originator';
   const linkDe = (para, texto) => { const m = emails.filter((e) => e.para === para && e.assunto.includes(texto)).pop(); return m && new URL(m.html.match(/href="([^"?]+)\?acao=aprovar"/)[1]).pathname.replace('/api/sup', ''); };
   app.use('/api', router);
   const srv = app.listen(0);
@@ -215,8 +244,22 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(p1.pode_aprovar, true);
     assert.equal((await chamar('adm', 'GET', `/pedidos/${p1.id}/imprimir`)).status, 403); // só imprime depois de aprovado
     assert.equal((await chamar('apr', 'POST', `/pedidos/${p1.id}/acao`, { acao: 'aprovar' })).status, 200);
-    // pedido pelo e-mail (alçada de R$ 1.000 cobre os R$ 500)
-    assert.equal((await chamar('x', 'POST', linkDe('apr@x.com', p2.codigo), { acao: 'aprovar' })).status, 200);
+    // pedido pelo cartão do Outlook (alçada de R$ 1.000 cobre os R$ 500)
+    const mail = emails.filter((e) => e.para === 'apr@x.com' && e.assunto.includes(p2.codigo)).pop();
+    assert.match(mail.html, /application\/adaptivecard\+json/);
+    const tokOutlook = JSON.parse(mail.html.match(/<script type="application\/adaptivecard\+json">(.*?)<\/script>/s)[1]).actions[0];
+    const corpoOk = JSON.parse(tokOutlook.body.replace('{{comentario.value}}', ''));
+    const outlookPost = (auth, corpo) => fetch(`${base}/email-outlook`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth }, body: JSON.stringify(corpo) });
+    assert.equal((await outlookPost('', corpoOk)).status, 401);
+    assert.equal((await outlookPost('Bearer adm@x.com', corpoOk)).status, 403); // o link é do apr
+    const semMotivo = await outlookPost('Bearer apr@x.com', { ...corpoOk, acao: 'reprovar', comentario: '' });
+    assert.equal(semMotivo.status, 400);
+    assert.match(semMotivo.headers.get('card-action-status'), /motivo/);
+    const okOutlook = await outlookPost('Bearer apr@x.com', corpoOk);
+    assert.equal(okOutlook.status, 200);
+    assert.equal(okOutlook.headers.get('card-update-in-body'), 'true');
+    assert.match((await okOutlook.json()).body[1].text, /aprovado por apr@x.com/);
+    delete process.env.OUTLOOK_ORIGINATOR;
 
     // NF: sugerida pelo CNPJ e anexada; com os dois pedidos faturados a solicitação conclui
     const notas = (await chamar('adm', 'GET', `/pedidos/${p1.id}/notas`)).corpo.notas;

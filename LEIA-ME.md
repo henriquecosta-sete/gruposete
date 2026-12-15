@@ -163,7 +163,20 @@ papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). A decis
 em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links. O e-mail e a página do link
 usam o layout do quadro "Solicitação · itens" do portal. **Reenviar para aprovação** (botão na solicitação em
 aprovação, para quem pediu ou o administrador; no pedido em aprovação, para o comprador) manda um link novo a cada
-aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovacao`, `/sup/pedidos/:id/reenviar-aprovacao`).
+aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovacao`, `/sup/pedidos/:id/reenviar-aprovacao`). Reenviar o
+mesmo item é travado por 1 minuto (clique duplo).
+
+**Aprovar dentro do Outlook** (`server/outlook.js`): com `OUTLOOK_ORIGINATOR` no ambiente, o e-mail leva também um
+cartão (Adaptive Card, "mensagem acionável") com o resumo, um campo de comentário e os botões Aprovar e Reprovar, que
+funcionam dentro do Outlook (computador, web e celular) sem abrir página. O clique chega em `POST /sup/email-outlook`
+com um token assinado pela Microsoft (conferido: assinatura pelas chaves públicas da Microsoft, emissor, endereço do
+portal e validade) e o token do link no corpo; quem clicou tem de ser o dono do link, e valem as mesmas regras do
+portal. O Outlook troca o cartão por "✓ SC-… aprovada por … em …". Outros leitores de e-mail continuam com os links
+para a página de confirmação. Para ligar: registrar o portal no Actionable Email Developer Dashboard
+(https://outlook.office.com/connectors/oam/publish) com o e-mail remetente e a URL https://gruposete.vercel.app. O
+escopo "Test users" funciona logo, só para a caixa de quem registrou; o escopo "Organization" precisa da aprovação
+do administrador do Microsoft 365. O "Provider Id" vai em `OUTLOOK_ORIGINATOR` na Vercel. Só funciona pelo site
+publicado: a Microsoft não chama `localhost`.
 
 Arquivos: `server/rotas/suprimentos.js` (rotas em `/sup`, JSON de até 15 MB só nelas, para os arquivos em base64),
 `server/suprimentos/fluxo.js` (regras puras: etapas, mapa, alçada, sugestão de NF), `server/suprimentos/repo.js`
