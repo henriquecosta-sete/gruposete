@@ -45,6 +45,7 @@ function montarProdutividade(lavouras, colheitas, opcoes = {}) {
     return {
       talhao_id: l.talhao_id,
       talhao: l.talhao,
+      talhao_completo: l.talhao_completo ?? l.talhao,
       fazenda: l.fazenda,
       safra: l.safra,
       cultura: l.cultura,

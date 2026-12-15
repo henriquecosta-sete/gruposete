@@ -1,4 +1,4 @@
-/** Portal Grupo Sete: estilos e utilitários compartilhados pelas telas de lavouras (dados da SSCrop). */
+/** Portal Grupo Sete: estilos e utilitários compartilhados por todas as telas (dados da SSCrop). */
 
 export const API = '/api/sscrop';
 export const fmtArea = (v) => (v == null ? '–' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -30,7 +30,18 @@ export const CORES_SITUACAO = {
   parcial: { fundo: '#fff1dc', texto: '#9a5800' },
   previsto: { fundo: '#e6efff', texto: '#2853a8' },
   'sem plantio': { fundo: COR.trilha, texto: COR.suave },
+  // contratos de venda (sempre com o texto escrito na etiqueta, nunca só a cor)
+  ativo: { fundo: COR.verdeClaro, texto: COR.verdeForte },
+  finalizado: { fundo: COR.trilha, texto: COR.suave },
+  quitado: { fundo: COR.verdeClaro, texto: COR.verdeForte },
+  'a receber': { fundo: '#e6efff', texto: '#2853a8' },
+  'em atraso': { fundo: '#fdecea', texto: COR.vermelho },
+  'à vista': { fundo: COR.trilha, texto: COR.suave },
 };
+
+const LARGURA_FILTRO = 240;
+// Seta das listas (a mesma em todos os navegadores), cinza do texto suave.
+const SETA = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8" viewBox="0 0 12 8"><path d="M1 1.5l5 5 5-5" fill="none" stroke="#5f6b63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>')}")`;
 
 const cartaoBase = {
   background: COR.cartao, border: `1px solid ${COR.borda}`, borderRadius: 16,
@@ -43,9 +54,20 @@ export const s = {
   titulo: { margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: '-0.01em' },
   filtros: { display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' },
   campo: { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: COR.suave },
+  // Caixas dos filtros: mesma altura, largura, borda e seta em todas (select, seletor de safras e busca).
   select: {
-    padding: '10px 12px', borderRadius: 10, border: `1px solid ${COR.borda}`, background: '#fff', minWidth: 200,
-    fontSize: 14, fontFamily: FONTE, color: COR.texto, textTransform: 'none', letterSpacing: 0, fontWeight: 400,
+    boxSizing: 'border-box', height: 44, width: LARGURA_FILTRO, padding: '0 12px', borderRadius: 10,
+    border: `1px solid ${COR.borda}`, background: '#fff', fontSize: 14, fontFamily: FONTE, color: COR.texto,
+    textTransform: 'none', letterSpacing: 0, fontWeight: 400, lineHeight: '42px', margin: 0,
+  },
+  // Lista (select nativo ou botão do seletor múltiplo): sem a seta do sistema, com a mesma seta desenhada.
+  lista: {
+    boxSizing: 'border-box', height: 44, width: LARGURA_FILTRO, padding: '0 36px 0 12px', borderRadius: 10,
+    border: `1px solid ${COR.borda}`, fontSize: 14, fontFamily: FONTE, color: COR.texto,
+    textTransform: 'none', letterSpacing: 0, fontWeight: 400, lineHeight: '42px', margin: 0, textAlign: 'left',
+    appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none', cursor: 'pointer',
+    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+    backgroundColor: '#fff', backgroundImage: SETA, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 12px center', backgroundSize: '12px 8px',
   },
   botao: {
     padding: '10px 18px', borderRadius: 10, border: 'none', background: COR.verde, color: '#fff',
@@ -95,3 +117,14 @@ export const estiloAba = (ativa) => ({
   border: `1px solid ${ativa ? COR.verde : COR.borda}`, background: ativa ? COR.verde : '#fff',
   color: ativa ? '#fff' : COR.texto, fontWeight: ativa ? 700 : 600,
 });
+
+/** Valor na moeda: "R$ 1.234,56", "US$ 1.234,56". `compacto`: "R$ 12,35 mi". */
+export const fmtMoeda = (v, moeda = 'R$', { compacto = false, casas = 2 } = {}) => {
+  if (v == null) return '–';
+  const n = Number(v);
+  // Venda paga em sacas (troca): o "valor" é a quantidade de sacas.
+  if (moeda === 'SCS') return `${n.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} sc`;
+  if (compacto && Math.abs(n) >= 1e6) return `${moeda} ${(n / 1e6).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} mi`;
+  if (compacto && Math.abs(n) >= 1e3) return `${moeda} ${(n / 1e3).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mil`;
+  return `${moeda} ${n.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas })}`;
+};

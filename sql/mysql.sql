@@ -131,3 +131,443 @@ CREATE TABLE IF NOT EXISTS sscrop_execucoes (
   erro             TEXT
 ) DEFAULT CHARSET = utf8mb4;
 CREATE INDEX sscrop_execucoes_inicio ON sscrop_execucoes (iniciado_em);
+
+-- Gestão à vista: talhões com a colheita encerrada, marcados pelo gestor no portal (não vem da SSCrop).
+CREATE TABLE IF NOT EXISTS sscrop_talhoes_fechados (
+  talhao_id        BIGINT       PRIMARY KEY,
+  fechado_em       VARCHAR(30)  NOT NULL,
+  fechado_por      VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão à vista: área colhida informada pelo gestor em cada talhão (substitui o simples "fechado").
+-- concluido = 1: colheita do talhão terminou (conta a área inteira). area_colhida: hectares já colhidos.
+CREATE TABLE IF NOT EXISTS sscrop_talhoes_colheita (
+  talhao_id        BIGINT        PRIMARY KEY,
+  area_colhida     DECIMAL(18,4),
+  concluido        SMALLINT      NOT NULL DEFAULT 0,
+  atualizado_em    VARCHAR(30)   NOT NULL,
+  atualizado_por   VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+-- Talhões fechados na versão anterior passam a "concluído".
+INSERT IGNORE INTO sscrop_talhoes_colheita (talhao_id, area_colhida, concluido, atualizado_em, atualizado_por)
+  SELECT talhao_id, NULL, 1, fechado_em, fechado_por FROM sscrop_talhoes_fechados;
+
+-- Contratos de venda (SSCrop /sale_contracts, ativos e finalizados). Quantidades em kg; valor na moeda da venda.
+-- vencimentos/recebidos: listas JSON das parcelas da venda, na mesma ordem (null: venda à vista).
+CREATE TABLE IF NOT EXISTS sscrop_contratos_venda (
+  id                  BIGINT        PRIMARY KEY,
+  venda_id            BIGINT,
+  produto             VARCHAR(255),
+  data_contrato       VARCHAR(10),
+  fazenda             VARCHAR(255),
+  safra               VARCHAR(255),
+  documento           VARCHAR(120),
+  cliente             VARCHAR(255),
+  valor               DECIMAL(18,4),
+  moeda               VARCHAR(10),
+  quantidade_vendida  DECIMAL(18,4),
+  quantidade_entregue DECIMAL(18,4),
+  finalizado          SMALLINT      NOT NULL DEFAULT 0,
+  vencimento          VARCHAR(10),
+  vencimentos         TEXT,
+  recebidos           TEXT,
+  sincronizado_em     VARCHAR(30),
+  excluido_em         VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Corretora dos contratos de venda: vem das observações da venda (SSCrop /debt_credits, módulo despesas e
+-- receitas), escrita como "CORRETORA: BTG PACTUAL". Uma linha por receita (type_dc C); id = venda_id do contrato.
+CREATE TABLE IF NOT EXISTS sscrop_vendas_corretora (
+  id               BIGINT        PRIMARY KEY,
+  corretora        VARCHAR(255),
+  observacoes      TEXT,
+  atualizado_api   VARCHAR(40),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Financeiro das vendas (SSCrop /debt_credits, parcelas da receita): id = venda_id do contrato. Baixado = parcelas pagas
+-- (na moeda da venda: face_value; em R$: price_paid, o que entrou de fato); a receber = parcelas em aberto (moeda da venda).
+CREATE TABLE IF NOT EXISTS sscrop_vendas_financeiro (
+  id                 BIGINT        PRIMARY KEY,
+  valor_lancado      NUMERIC(18,4),
+  baixado            NUMERIC(18,4),
+  baixado_brl        NUMERIC(18,4),
+  a_receber          NUMERIC(18,4),
+  parcelas           INTEGER,
+  parcelas_baixadas  INTEGER,
+  ultima_baixa       VARCHAR(10),
+  atualizado_api     VARCHAR(40),
+  sincronizado_em    VARCHAR(30),
+  excluido_em        VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Notas fiscais de compra (receptor de notas da SSCrop): NF-e (/nfe_receiveds) e NFS-e tomadas (/nfse_receiveds).
+-- chave: "nfe-<id>" ou "nfse-<id>". xml_status (só NF-e): null = XML ainda não baixado, ok, indisponivel (404 na SSCrop,
+-- tenta de novo depois de 7 dias) ou vazio (XML sem itens).
+CREATE TABLE IF NOT EXISTS sscrop_notas_compra (
+  chave            VARCHAR(40)   PRIMARY KEY,
+  tipo             VARCHAR(10)   NOT NULL,
+  id_sscrop        BIGINT,
+  numero           VARCHAR(20),
+  serie            VARCHAR(10),
+  chave_acesso     VARCHAR(60),
+  emissao          VARCHAR(10),
+  fornecedor       VARCHAR(255),
+  fornecedor_doc   VARCHAR(20),
+  destinatario     VARCHAR(255),
+  destinatario_doc VARCHAR(20),
+  valor_total      DECIMAL(18,4),
+  status           VARCHAR(30),
+  arquivada        SMALLINT      NOT NULL DEFAULT 0,
+  xml_status       VARCHAR(15),
+  xml_tentado_em   VARCHAR(30),
+  atualizado_api   VARCHAR(40),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX sscrop_notas_compra_emissao ON sscrop_notas_compra (emissao);
+
+-- Itens das notas de compra (do XML da NF-e, ou da lista enquanto o XML não chega; NFS-e: um item). chave: "<nota>-<nº do item>".
+CREATE TABLE IF NOT EXISTS sscrop_notas_itens (
+  chave            VARCHAR(60)   PRIMARY KEY,
+  nota_chave       VARCHAR(40)   NOT NULL,
+  n_item           INTEGER,
+  codigo           VARCHAR(60),
+  descricao        VARCHAR(255),
+  ncm              VARCHAR(12),
+  cfop             VARCHAR(8),
+  unidade          VARCHAR(12),
+  quantidade       DECIMAL(18,4),
+  valor_unitario   DECIMAL(18,6),
+  valor_bruto      DECIMAL(18,4),
+  desconto         DECIMAL(18,4),
+  valor_total      DECIMAL(18,4),
+  fonte            VARCHAR(10),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX sscrop_notas_itens_nota ON sscrop_notas_itens (nota_chave);
+
+-- Dólar para converter contratos em US$: ajuste do dólar futuro na B3 (um por vencimento) e a PTAX mais recente.
+-- valor em R$ por US$ 1. referencia: dia da consulta (futuro) ou da cotação (PTAX).
+CREATE TABLE IF NOT EXISTS sscrop_dolar (
+  codigo           VARCHAR(10)   PRIMARY KEY,         -- DOLH27, DOLJ27... ou PTAX
+  tipo             VARCHAR(10)   NOT NULL,            -- futuro | ptax
+  vencimento       VARCHAR(10),
+  valor            DECIMAL(18,6),
+  referencia       VARCHAR(10),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Despesas lançadas na SSCrop a partir das notas recebidas (/debt_credits type_dc D com nfe_received_id ou
+-- nfse_received_id): primeira fonte da classificação da tela Compras. nota_chave = "nfe-<id>" ou "nfse-<id>";
+-- itens = JSON [{"tipo_id", "quantidade", "valor"}] (tipo = subcategoria; a categoria é o pai em sscrop_tipos_despesa).
+CREATE TABLE IF NOT EXISTS sscrop_despesas_notas (
+  id               BIGINT        PRIMARY KEY,
+  nota_chave       VARCHAR(40)   NOT NULL,
+  observacao       TEXT,
+  itens            TEXT,
+  atualizado_api   VARCHAR(40),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX sscrop_despesas_notas_nota ON sscrop_despesas_notas (nota_chave);
+
+-- Tipos de despesa da SSCrop (/debt_credit_types): categoria (sem pai) > subcategoria (tipo do item lançado).
+CREATE TABLE IF NOT EXISTS sscrop_tipos_despesa (
+  id               BIGINT        PRIMARY KEY,
+  nome             VARCHAR(255),
+  categoria_id     BIGINT,
+  e_categoria      SMALLINT      NOT NULL DEFAULT 0,
+  tipo_dc          VARCHAR(2),
+  ativo            SMALLINT      NOT NULL DEFAULT 1,
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+
+-- De/para da tela Compras (agrupamentos feitos à mão): descrição do item → categoria e subcategoria. Vale para todos
+-- os itens com a mesma descrição (chave = sem acento, maiúscula, só letras e números) e passa na frente das outras fontes.
+CREATE TABLE IF NOT EXISTS sscrop_compras_de_para (
+  chave            VARCHAR(255)  PRIMARY KEY,
+  descricao        VARCHAR(255),
+  categoria        VARCHAR(255)  NOT NULL,
+  grupo            VARCHAR(255)  NOT NULL,
+  atualizado_em    VARCHAR(30)   NOT NULL,
+  atualizado_por   VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Financeiro (tela Financeiro): todos os lançamentos da SSCrop (/debt_credits, despesas D e receitas C) e as parcelas,
+-- com a baixa (data e valor pago, em R$), a conta bancária e a conciliação. itens = JSON [{"tipo_id","quantidade","valor"}].
+CREATE TABLE IF NOT EXISTS sscrop_lancamentos (
+  id               BIGINT        PRIMARY KEY,
+  tipo_dc          VARCHAR(2),
+  data             VARCHAR(10),
+  fazenda_id       BIGINT,
+  safra_id         BIGINT,
+  pessoa_id        BIGINT,
+  doc_tipo_id      BIGINT,
+  doc_numero       VARCHAR(120),
+  moeda_id         BIGINT,
+  cotacao          NUMERIC(18,6),
+  valor_itens      NUMERIC(18,4),
+  nfe_id           BIGINT,
+  nfse_id          BIGINT,
+  forma_pagamento_id BIGINT,
+  observacao       TEXT,
+  itens            TEXT,
+  atualizado_api   VARCHAR(40),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_lancamentos_parcelas (
+  id               BIGINT        PRIMARY KEY,
+  lancamento_id    BIGINT        NOT NULL,
+  numero           VARCHAR(20),
+  vencimento       VARCHAR(10),
+  valor            NUMERIC(18,4),
+  pago             SMALLINT      NOT NULL DEFAULT 0,
+  data_baixa       VARCHAR(10),
+  valor_pago       NUMERIC(18,4),
+  conta_id         BIGINT,
+  conciliado       SMALLINT      NOT NULL DEFAULT 0,
+  data_conciliacao VARCHAR(10),
+  forma_pagamento_id BIGINT,
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX sscrop_lancamentos_parcelas_lanc ON sscrop_lancamentos_parcelas (lancamento_id);
+CREATE INDEX sscrop_lancamentos_parcelas_baixa ON sscrop_lancamentos_parcelas (data_baixa);
+
+-- Reclassificação de safra feita no portal (tela Financeiro), para ajustar depois na SSCrop: uma linha por parcela, com a
+-- safra que está na SSCrop (original), a safra correta (nova), o motivo, quem e quando; a foto da parcela (documento,
+-- pessoa, baixa, valor) mantém o relatório estável. ajustado_em: marcado quando o ajuste foi feito na SSCrop (ou a
+-- sincronização encontrou o lançamento já na safra nova).
+CREATE TABLE sscrop_financeiro_reclassificacoes (
+  parcela_id         BIGINT        PRIMARY KEY,
+  lancamento_id      BIGINT        NOT NULL,
+  safra_original_id  BIGINT,
+  safra_nova_id      BIGINT        NOT NULL,
+  motivo             VARCHAR(500),
+  documento          VARCHAR(255),
+  pessoa             VARCHAR(255),
+  data_baixa         VARCHAR(10),
+  valor              NUMERIC(18,2),
+  criado_em          VARCHAR(30)   NOT NULL,
+  criado_por         VARCHAR(255),
+  ajustado_em        VARCHAR(30),
+  ajustado_por       VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX sscrop_fin_reclass_lanc ON sscrop_financeiro_reclassificacoes (lancamento_id);
+CREATE INDEX sscrop_fin_reclass_nova ON sscrop_financeiro_reclassificacoes (safra_nova_id);
+
+-- Safra confirmada no portal (tela Financeiro): a safra do lançamento na SSCrop está certa, mesmo com a baixa fora do
+-- período. Vale só enquanto o lançamento continuar nessa safra (safra_id); sai da lista de pendências e da contagem
+-- de "fora do período". Quem e quando, para auditoria.
+CREATE TABLE sscrop_financeiro_confirmacoes (
+  parcela_id         BIGINT        PRIMARY KEY,
+  lancamento_id      BIGINT        NOT NULL,
+  safra_id           BIGINT,
+  motivo             VARCHAR(500),
+  data_baixa         VARCHAR(10),
+  valor              NUMERIC(18,2),
+  criado_em          VARCHAR(30)   NOT NULL,
+  criado_por         VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX sscrop_fin_conf_lanc ON sscrop_financeiro_confirmacoes (lancamento_id);
+
+-- Cadastros do financeiro: contas bancárias (/bank_counts), pessoas (/people), tipos de documento (/doc_types) e formas
+-- de pagamento (/payment_forms).
+CREATE TABLE IF NOT EXISTS sscrop_contas_bancarias (
+  id               BIGINT        PRIMARY KEY,
+  nome             VARCHAR(255),
+  banco            VARCHAR(20),
+  agencia          VARCHAR(20),
+  conta            VARCHAR(40),
+  fazenda          VARCHAR(255),
+  titular          VARCHAR(255),
+  conciliada_ate   VARCHAR(10),
+  ativa            SMALLINT      NOT NULL DEFAULT 1,
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_pessoas (
+  id               BIGINT        PRIMARY KEY,
+  nome             VARCHAR(255),
+  documento        VARCHAR(40),
+  tipo             VARCHAR(4),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_tipos_documento (
+  id               BIGINT        PRIMARY KEY,
+  nome             VARCHAR(255),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_formas_pagamento (
+  id               BIGINT        PRIMARY KEY,
+  nome             VARCHAR(255),
+  sincronizado_em  VARCHAR(30),
+  excluido_em      VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão (tela Contratos): parâmetros da safra (produtividade padrão em @/ha de algodão em caroço e
+-- rendimentos de pluma e de caroço, em %), produtividade estimada por talhão, mês planejado de entrega/recebimento de
+-- cada contrato (simulação do casamento com as compras; não altera a SSCrop) e as compras fixadas (por mês).
+CREATE TABLE IF NOT EXISTS sscrop_algodao_parametros (
+  safra_id           BIGINT        PRIMARY KEY,
+  produtividade      NUMERIC(10,2),
+  rendimento_pluma   NUMERIC(6,2),
+  rendimento_caroco  NUMERIC(6,2),
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_algodao_produtividade (
+  talhao_id          BIGINT        PRIMARY KEY,
+  safra_id           BIGINT,
+  produtividade      NUMERIC(10,2) NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_contratos_mes (
+  contrato_id        BIGINT        PRIMARY KEY,
+  mes                VARCHAR(7)    NOT NULL,
+  mes_original       VARCHAR(7),
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_compras_fixadas (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  safra_id           BIGINT        NOT NULL,
+  fornecedor         VARCHAR(255)  NOT NULL,
+  cultura            VARCHAR(60),
+  mes                VARCHAR(7)    NOT NULL,
+  moeda              VARCHAR(10)   NOT NULL,
+  valor              NUMERIC(18,2) NOT NULL,
+  cambio             NUMERIC(10,4),
+  criado_em          VARCHAR(30),
+  criado_por         VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: talhões fora do cálculo de produção (desmarcados na tela; os demais entram)
+CREATE TABLE IF NOT EXISTS sscrop_algodao_talhoes_fora (
+  talhao_id          BIGINT        PRIMARY KEY,
+  safra_id           BIGINT,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: mês de recebimento da pluma de cada talhão (o que conta no casamento e no cruzamento; vazio: o
+-- mês de entrega de sscrop_algodao_talhao_mes)
+CREATE TABLE IF NOT EXISTS sscrop_algodao_talhao_recebimento (
+  talhao_id          BIGINT        PRIMARY KEY,
+  safra_id           BIGINT,
+  mes                VARCHAR(7)    NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: mês de entrega da pluma de cada talhão (controle de entrega; sem recebimento, vale também como recebimento)
+CREATE TABLE IF NOT EXISTS sscrop_algodao_talhao_mes (
+  talhao_id          BIGINT        PRIMARY KEY,
+  safra_id           BIGINT,
+  mes                VARCHAR(7)    NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: entrega do contrato dividida em vários meses (fração de 0 a 1 por mês; soma 1). Com linhas aqui,
+-- valem estas em vez do mês único de sscrop_contratos_mes. Só no portal (simulação); a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_contratos_distribuicao (
+  contrato_id        BIGINT        NOT NULL,
+  mes                VARCHAR(7)    NOT NULL,
+  fracao             NUMERIC(12,8) NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255),
+  PRIMARY KEY (contrato_id, mes)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: cruzamento pivôs × contratos × pagamentos. Contratos e compras desmarcados (fora do cálculo);
+-- tipo 'contrato' (chave = id do contrato) ou 'compra' (chave = id da compra fixada).
+CREATE TABLE IF NOT EXISTS sscrop_algodao_cenario_fora (
+  tipo               VARCHAR(10)   NOT NULL,
+  chave              VARCHAR(40)   NOT NULL,
+  safra_id           BIGINT,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255),
+  PRIMARY KEY (tipo, chave)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: valor líquido a receber do contrato informado no portal (o que entra no casamento no lugar de
+-- quantidade a entregar × preço). Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_contratos_valor (
+  contrato_id        BIGINT        PRIMARY KEY,
+  valor              NUMERIC(16,2) NOT NULL,
+  moeda              VARCHAR(5),
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão › formação de preço: curva da ICE (Cotton No. 2) em cents/lb por vencimento (ex.: Z27), informada
+-- no portal, e a formação de cada contrato: fixado (cents/lb; em R$, R$/@ em "cents") ou simulado (vencimento ICE +
+-- base em cents). Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_algodao_ice (
+  codigo             VARCHAR(5)    PRIMARY KEY,
+  cents              NUMERIC(10,4) NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sscrop_contratos_preco (
+  contrato_id        BIGINT        PRIMARY KEY,
+  tipo               VARCHAR(10)   NOT NULL,
+  cents              NUMERIC(12,4),
+  base               NUMERIC(10,4),
+  ice_ref            VARCHAR(5),
+  moeda              VARCHAR(5),
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: cessão de crédito do contrato (recebimento já comprometido com um credor, ex.: Syngenta, BOCOM).
+-- Só marca o contrato na tela, para não contar com ele em pagamentos. Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_contratos_cessao (
+  contrato_id        BIGINT        PRIMARY KEY,
+  cessionario        VARCHAR(255)  NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: prazo de entrega do contrato (datas, AAAA-MM-DD) e condição de pagamento (texto, ex.: "8 dias
+-- úteis após o faturamento"). A tela avisa quando o mês planejado cai fora do prazo. Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_contratos_prazo (
+  contrato_id        BIGINT        PRIMARY KEY,
+  entrega_de         VARCHAR(10),
+  entrega_ate        VARCHAR(10),
+  pagamento          VARCHAR(255),
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: cessão de crédito em linhas (cessionário e valor na moeda do contrato); a quantidade cedida é
+-- calculada na tela pelo preço líquido do contrato. Substitui sscrop_contratos_cessao (lida só se o contrato não tem linhas).
+CREATE TABLE IF NOT EXISTS sscrop_contratos_cessao_linhas (
+  contrato_id        BIGINT        NOT NULL,
+  ordem              INT           NOT NULL,
+  cessionario        VARCHAR(255)  NOT NULL,
+  valor              NUMERIC(16,2),
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255),
+  PRIMARY KEY (contrato_id, ordem)
+) DEFAULT CHARSET = utf8mb4;
+
+-- Gestão do algodão: fixação em R$ de parte do contrato em US$ (quantidade em @, na unidade do contrato, e o câmbio
+-- R$/US$ escolhido; sugestão: dólar futuro do mês). A parte fixada vira recebimento em R$; o resto fica em US$.
+CREATE TABLE IF NOT EXISTS sscrop_contratos_fixacao_brl (
+  contrato_id        BIGINT        PRIMARY KEY,
+  quantidade         NUMERIC(16,2) NOT NULL,
+  cambio             NUMERIC(10,4) NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;

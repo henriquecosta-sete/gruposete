@@ -1,0 +1,17 @@
+/**
+ * Telas do Portal Grupo Sete, na ordem do menu. Para criar uma tela nova:
+ * 1. a tela em web/<tela>/ (use TopoTela, Painel, Kpi e os estilos de web/comum.js e web/ui.jsx);
+ * 2. as rotas em server/rotas/<tela>.js, montadas no index.js;
+ * 3. uma linha aqui. `permissao`: campo de /api/sscrop/status que libera a tela (sem ele, todos veem).
+ */
+import Lavouras from './lavouras/Lavouras';
+import Contratos from './contratos/Contratos';
+import Compras from './compras/Compras';
+import Financeiro from './financeiro/Financeiro';
+
+export const TELAS = [
+  { id: 'lavouras', titulo: 'Lavouras', componente: Lavouras },
+  { id: 'contratos', titulo: 'Contratos', componente: Contratos, permissao: 'pode_ver_contratos' },
+  { id: 'compras', titulo: 'Compras', componente: Compras, permissao: 'pode_ver_compras' },
+  { id: 'financeiro', titulo: 'Financeiro', componente: Financeiro, permissao: 'pode_ver_financeiro' },
+];

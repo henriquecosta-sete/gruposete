@@ -51,16 +51,22 @@ async function main() {
   app.get('/app.js', (req, res) => res.type('application/javascript').send(appJs));
   app.get('/', (req, res) => res.type('html').send(`<!doctype html>
 <html lang="pt-BR">
-  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Portal Grupo Sete · Lavouras</title></head>
+  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Portal Grupo Sete</title></head>
   <body style="margin:0;background:#f4f7f4"><div id="raiz"></div><script src="/app.js"></script></body>
 </html>`));
 
   app.listen(PORTA, '127.0.0.1', () => {
-    console.log(`Lavouras: http://localhost:${PORTA}`);
+    console.log(`Portal Grupo Sete: http://localhost:${PORTA}`);
     console.log(`Banco local: ${pastaDados}`);
   });
 
-  // Sincroniza na subida.
+  // Sincroniza na subida, se a última sincronização tiver mais de 1 hora (reiniciar não espera de novo).
+  const [ultima] = await query("SELECT MAX(finalizado_em) AS fim FROM sscrop_execucoes WHERE status = 'ok'");
+  const idadeMin = ultima && ultima.fim ? (Date.now() - new Date(ultima.fim).getTime()) / 60000 : Infinity;
+  if (idadeMin < 60) {
+    console.log(`Última sincronização há ${Math.round(idadeMin)} min: não sincroniza agora (use o botão "Sincronizar agora").`);
+    return;
+  }
   console.log('Sincronizando com a SSCrop...');
   const inicio = Date.now();
   const resultados = await sscrop.sincronizar();

@@ -1,7 +1,10 @@
 'use strict';
 /**
- * Módulo SSCrop para o portal Gran7 (Express): sincroniza dados da SSCrop para o banco do portal e
- * expõe a visão de lavouras (safra, fazenda, cultura, talhão, área plantada e variedade).
+ * Portal Grupo Sete, módulo SSCrop (Express): sincroniza dados da SSCrop para o banco do portal e expõe as telas
+ * - Lavouras: plantio, produtividade, gestão à vista e apontamento da colheita (server/rotas/lavouras.js);
+ * - Contratos: contratos de venda, entrega e recebimento (server/rotas/contratos.js);
+ * - Compras: extrato por produto das notas fiscais de compra recebidas (server/rotas/compras.js).
+ * Tela nova: um arquivo em server/rotas/ montado abaixo e a tela em web/<tela>/, registrada em web/telas.js.
  *
  * Uso (no servidor do portal, depois da sessão/login):
  *
@@ -11,6 +14,11 @@
  *     query: async (sql, params) => (await pool.query(sql, params)).rows,   // pg
  *     dialeto: 'postgres',                                                 // 'postgres' | 'mysql'
  *     podeSincronizar: (usuario) => usuario.admin === true,                // opcional
+ *     podeFecharTalhao: (usuario) => usuario.perfil === 'colheita',        // opcional: quem aponta a área colhida
+ *     podeVerContratos: (usuario) => usuario.perfil === 'comercial',       // opcional: quem vê os contratos de venda
+ *     podeVerCompras: (usuario) => usuario.perfil === 'financeiro',        // opcional: quem vê as notas de compra
+ *     podeVerFinanceiro: (usuario) => usuario.perfil === 'financeiro',     // opcional: quem vê o financeiro (padrão: = compras)
+ *     podeReclassificarSafra: (usuario) => usuario.admin === true,         // opcional: quem reclassifica a safra (padrão: = financeiro)
  *   });
  *   app.use('/api/sscrop', sscrop.router);
  *   sscrop.iniciarAgendador();   // em UMA instância só, se o portal rodar com várias
@@ -20,15 +28,28 @@ const express = require('express');
 const { criarClienteSscrop } = require('./server/api');
 const { criarRepo } = require('./server/repo');
 const { criarSincronizador } = require('./server/sync');
-const { montarLavouras, criarClassificador } = require('./server/lavouras');
+const { criarClassificador } = require('./server/lavouras');
 const { lerConfig, lerFiltros } = require('./server/config');
-const { montarProdutividade } = require('./server/produtividade');
+const { rotasLavouras } = require('./server/rotas/lavouras');
+const { rotasContratos } = require('./server/rotas/contratos');
+const { rotasCompras } = require('./server/rotas/compras');
+const { rotasFinanceiro } = require('./server/rotas/financeiro');
 
 function criarModuloSscrop(opcoes = {}) {
   const cfg = lerConfig(opcoes);
   const logger = opcoes.logger || console;
   if (typeof opcoes.getUsuario !== 'function') throw new Error('[sscrop] informe opcoes.getUsuario(req).');
   const podeSincronizar = typeof opcoes.podeSincronizar === 'function' ? opcoes.podeSincronizar : () => true;
+  // Quem pode fechar/reabrir a colheita de um talhão (gestão à vista). Padrão: quem pode sincronizar.
+  const podeFecharTalhao = typeof opcoes.podeFecharTalhao === 'function' ? opcoes.podeFecharTalhao : podeSincronizar;
+  // Quem vê os contratos de venda (valores e clientes). Padrão: quem pode sincronizar.
+  const podeVerContratos = typeof opcoes.podeVerContratos === 'function' ? opcoes.podeVerContratos : podeSincronizar;
+  // Quem vê as notas de compra (fornecedores e valores). Padrão: quem pode sincronizar.
+  const podeVerCompras = typeof opcoes.podeVerCompras === 'function' ? opcoes.podeVerCompras : podeSincronizar;
+  // Quem vê o financeiro (pagamentos, recebimentos e contas bancárias). Padrão: quem vê as notas de compra.
+  const podeVerFinanceiro = typeof opcoes.podeVerFinanceiro === 'function' ? opcoes.podeVerFinanceiro : podeVerCompras;
+  // quem reclassifica a safra dos lançamentos no portal (padrão: quem vê o financeiro)
+  const podeReclassificarSafra = typeof opcoes.podeReclassificarSafra === 'function' ? opcoes.podeReclassificarSafra : podeVerFinanceiro;
 
   const repo = criarRepo({ query: opcoes.query, dialeto: opcoes.dialeto || 'postgres' });
   const api = opcoes.api || criarClienteSscrop({ url: cfg.url, email: cfg.email, senha: cfg.senha, logger });
@@ -61,6 +82,7 @@ function criarModuloSscrop(opcoes = {}) {
     }
     return next();
   });
+  router.use(express.json({ limit: '10kb' }));
 
   const rota = (fn) => async (req, res) => {
     try {
@@ -71,31 +93,21 @@ function criarModuloSscrop(opcoes = {}) {
     }
   };
 
-  router.get('/filtros', rota(async (req, res) => {
-    res.json(await repo.filtros({ culturasIgnorar: cfg.culturasIgnorar }));
-  }));
-
-  router.get('/lavouras', rota(async (req, res) => {
-    const { safra_id: safraId, fazenda_id: fazendaId, cultura_id: culturaId, inativos } = req.query;
-    const dados = await repo.dadosLavouras({
-      safraId, fazendaId, culturaId, incluirInativos: inativos === '1', culturasIgnorar: cfg.culturasIgnorar,
-    });
-    res.json(montarLavouras(dados.talhoes, dados.plantios, { classificar }));
-  }));
-
-  router.get('/produtividade', rota(async (req, res) => {
-    const { safra_id: safraId, fazenda_id: fazendaId, cultura_id: culturaId, inativos } = req.query;
-    const dados = await repo.dadosLavouras({
-      safraId, fazendaId, culturaId, incluirInativos: inativos === '1', culturasIgnorar: cfg.culturasIgnorar, incluirColheitas: true,
-    });
-    const { lavouras } = montarLavouras(dados.talhoes, dados.plantios, { classificar });
-    res.json(montarProdutividade(lavouras, dados.colheitas, { pesoSaca: cfg.pesoSaca, pesoArroba: cfg.pesoArroba }));
-  }));
+  // --- telas
+  rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao });
+  rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos });
+  rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
+  rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });
 
   router.get('/status', rota(async (req, res) => {
     res.json({
       em_andamento: sync.emAndamento(),
       pode_sincronizar: Boolean(await podeSincronizar(req.sscropUsuario)),
+      pode_apontar_colheita: Boolean(await podeFecharTalhao(req.sscropUsuario)),
+      pode_ver_contratos: Boolean(await podeVerContratos(req.sscropUsuario)),
+      pode_ver_compras: Boolean(await podeVerCompras(req.sscropUsuario)),
+      pode_reclassificar_safra: Boolean(await podeReclassificarSafra(req.sscropUsuario)),
+      pode_ver_financeiro: Boolean(await podeVerFinanceiro(req.sscropUsuario)),
       execucoes: await repo.ultimasExecucoes(),
     });
   }));

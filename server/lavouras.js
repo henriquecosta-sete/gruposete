@@ -17,6 +17,12 @@
 
 const num = (v) => (v == null || v === '' ? 0 : Number(v));
 const arred = (v) => Math.round(v * 10000) / 10000;
+/** "Pivô 12 TAURA" → "Pivô 12"; "Pivô 05 - FM 979" → "Pivô 5". Outros nomes ficam como estão. */
+function nomeCurto(nome) {
+  const m = String(nome || '').match(/^\s*piv[oô]\s*0*(\d+)/i);
+  return m ? `Pivô ${Number(m[1])}` : String(nome || '').trim();
+}
+
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 const TERMOS_COBERTURA_PADRAO = [
@@ -109,7 +115,8 @@ function montarLavouras(talhoes, plantios, { classificar = criarClassificador() 
     const areaPrevista = limitar(areaPorServico(daCultura.filter((p) => num(p.concluido) !== 1)), areaTalhao);
     return {
       talhao_id: Number(t.talhao_id),
-      talhao: t.talhao,
+      talhao: nomeCurto(t.talhao),
+      talhao_completo: t.talhao,
       area_talhao: arred(areaTalhao),
       cultivo_id: Number(t.cultivo_id),
       cultivo: t.cultivo,
@@ -176,4 +183,4 @@ function montarLavouras(talhoes, plantios, { classificar = criarClassificador() 
   return { lavouras, totais };
 }
 
-module.exports = { montarLavouras, areaPorServico, criarClassificador, TERMOS_COBERTURA_PADRAO };
+module.exports = { montarLavouras, nomeCurto, areaPorServico, criarClassificador, TERMOS_COBERTURA_PADRAO };

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { pedir, fmtArea, fmtData, fmtNum, s, COR } from './comum';
-import { Kpi, Painel } from './ui';
+import { pedir, fmtArea, fmtData, fmtNum, s, COR } from '../comum';
+import { Kpi, Painel } from '../ui';
 
 /**
  * Aba Produtividade: colheita (peso líquido) ÷ área plantada, por cultura, variedade, fazenda e talhão.
@@ -72,12 +72,14 @@ export default function PainelProdutividade({ qs }) {
   const [verNaoColhidos, setVerNaoColhidos] = useState(false);
 
   useEffect(() => {
+    let valida = true; // resposta de um filtro antigo é descartada
     setCarregando(true);
     setErro('');
     pedir(`/produtividade${qs ? `?${qs}` : ''}`)
-      .then(setDados)
-      .catch((e) => setErro(e.message))
-      .finally(() => setCarregando(false));
+      .then((d) => { if (valida) setDados(d); })
+      .catch((e) => { if (valida) setErro(e.message); })
+      .finally(() => { if (valida) setCarregando(false); });
+    return () => { valida = false; };
   }, [qs]);
 
   if (erro) return <div style={s.erro}>{erro}</div>;
@@ -144,7 +146,7 @@ export default function PainelProdutividade({ qs }) {
               <td style={s.td}>{t.fazenda}</td>
               <td style={s.td}>{t.safra}</td>
               <td style={s.td}>{t.cultura}</td>
-              <td style={s.td}>
+              <td style={s.td} title={t.talhao_completo}>
                 {t.talhao}
                 {t.plantio_parcial && <div style={alerta} title={AVISO_PARCIAL}>⚠ plantio parcial ({fmtArea(t.area_plantada)} de {fmtArea(t.area_talhao)} ha)</div>}
               </td>

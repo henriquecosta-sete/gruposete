@@ -2,8 +2,10 @@
 /**
  * Cliente da API SSCrop (https://app.sscrop.com/api/v1).
  *
- * - Uma requisição por vez (fila), com no mínimo `intervaloMs` entre elas: o limite da API é 3/s e 60/min.
- * - Rotas /reports têm um limite extra de 1 requisição a cada 5 s.
+ * - Limites da API: 3/s e 60/min no geral; nas rotas /reports, também 1 a cada 5 s.
+ * - Cada requisição reserva um horário: no mínimo `intervaloMs` (1,1 s) de qualquer outra e, nos relatórios,
+ *   `intervaloRelatorioMs` (5,2 s) do relatório anterior. Assim um cadastro pode passar enquanto um relatório espera
+ *   a vez (as cargas rodam em paralelo) sem passar de 55 requisições por minuto.
  * - 429: espera o Retry-After e tenta de novo. 5xx/rede: tenta de novo com espera crescente.
  * - Token JWT: login automático, renovado antes de vencer e refeito uma vez em caso de 401.
  * - O token e a senha nunca vão para os logs.
@@ -57,28 +59,47 @@ function criarClienteSscrop(opcoes = {}) {
   if (typeof fetchFn !== 'function') throw new Error('[sscrop] fetch indisponível: use Node 18 ou mais novo.');
   const base = String(url).replace(/\/+$/, '');
 
-  let fila = Promise.resolve();
-  let ultima = -Infinity;
+  const reservas = []; // horários já reservados (ms), em ordem
   let ultimaRelatorio = -Infinity;
   let token = null;
   let tokenExpira = 0;
+  let logando = null;
   const stats = { requisicoes: 0, esperas429: 0 };
 
-  // Executa uma chamada por vez, na ordem de chegada.
-  function emFila(fn) {
-    const p = fila.then(fn, fn);
-    fila = p.then(() => undefined, () => undefined);
-    return p;
+  /** Primeiro horário a partir de `base` que fica a `intervaloMs` de todas as reservas. */
+  function reservar(base) {
+    const t0 = agora();
+    while (reservas.length && reservas[0] < t0 - intervaloMs) reservas.shift();
+    let alvo = Math.max(base, t0);
+    for (const r of reservas) {
+      if (r <= alvo - intervaloMs) continue;
+      if (r >= alvo + intervaloMs) break;
+      alvo = r + intervaloMs;
+    }
+    reservas.push(alvo);
+    reservas.sort((x, y) => x - y);
+    return alvo;
   }
 
   async function respeitarLimite(relatorio) {
-    let alvo = ultima + intervaloMs;
-    if (relatorio) alvo = Math.max(alvo, ultimaRelatorio + intervaloRelatorioMs);
+    let alvo;
+    if (relatorio) {
+      alvo = reservar(ultimaRelatorio + intervaloRelatorioMs);
+      ultimaRelatorio = alvo;
+    } else {
+      alvo = reservar(-Infinity);
+    }
     const t = agora();
     if (alvo > t) await esperar(alvo - t);
-    const depois = agora();
-    ultima = depois;
-    if (relatorio) ultimaRelatorio = depois;
+    // Se a espera atrasou, a vez do próximo relatório conta a partir do envio real.
+    if (relatorio) ultimaRelatorio = Math.max(ultimaRelatorio, agora());
+  }
+
+  // Um login por vez, mesmo com requisições em paralelo.
+  function garantirToken() {
+    if (token && agora() < tokenExpira) return Promise.resolve();
+    if (!logando) logando = login().finally(() => { logando = null; });
+    return logando;
   }
 
   async function login() {
@@ -92,13 +113,13 @@ function criarClienteSscrop(opcoes = {}) {
     tokenExpira = agora() + Math.max(60, expiraEmS - 600) * 1000; // renova 10 min antes
   }
 
-  // Chamada HTTP crua. Só deve rodar dentro da fila (emFila).
+  // Chamada HTTP crua, com limite de frequência, novas tentativas e token.
   async function http(metodo, caminho, { corpo, relatorio = false, autenticado = true } = {}) {
     let tentativa = 0;
     let relogou = false;
     for (;;) {
       tentativa += 1;
-      if (autenticado && (!token || agora() >= tokenExpira)) await login();
+      if (autenticado) await garantirToken();
       await respeitarLimite(relatorio);
       stats.requisicoes += 1;
 
@@ -165,7 +186,7 @@ function criarClienteSscrop(opcoes = {}) {
   /** GET em /api/v1<caminho>. Rotas /reports seguem automaticamente o limite de 1 a cada 5 s. */
   function get(caminho, params = {}, { relatorio } = {}) {
     const ehRelatorio = relatorio ?? caminho.startsWith('/reports/');
-    return emFila(() => http('GET', `/api/v1${caminho}${montarQuery(params)}`, { relatorio: ehRelatorio }));
+    return http('GET', `/api/v1${caminho}${montarQuery(params)}`, { relatorio: ehRelatorio });
   }
 
   /**

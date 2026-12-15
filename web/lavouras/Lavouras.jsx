@@ -1,35 +1,51 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 /**
  * Lavouras (dados da SSCrop): safra, fazenda, cultura, talhão, área e variedade.
  * Chama só /api/sscrop/* com o cookie de sessão do portal. Sem dependências além do React.
  */
 
-import { pedir, fmtArea, fmtData, fmtHora, s, estiloAba, COR } from './comum';
-import { Icone, Kpi, Painel } from './ui';
+import { pedir, fmtArea, fmtData, s, estiloAba, COR } from '../comum';
+import { Kpi, Painel, TopoTela, SeletorMultiplo, useSincronizacao, naUrl } from '../ui';
 import PainelProdutividade from './Produtividade';
+import GestaoVista from './GestaoVista';
+
+const ABAS = ['plantio', 'produtividade', 'colheita', 'apontamento'];
+// Filtros e aba podem vir na URL (?tela=lavouras&aba=colheita&safra_id=1,2&cultura_id=3), para compartilhar um link pronto.
 
 export default function Lavouras() {
   const [filtros, setFiltros] = useState({ safras: [], fazendas: [], culturas: [] });
-  const [sel, setSel] = useState({ safras: [], fazenda_id: '', cultura_id: '' });
+  const [sel, setSel] = useState(() => {
+    const u = naUrl();
+    return { safras: [], fazenda_id: u.get('fazenda_id') || '', cultura_id: u.get('cultura_id') || '' };
+  });
   const [dados, setDados] = useState(null);
-  const [status, setStatus] = useState(null);
+  const sync = useSincronizacao();
+  const { status } = sync;
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
-  const [aba, setAba] = useState('plantio');
-
-  const carregarStatus = useCallback(() => pedir('/status').then(setStatus).catch(() => {}), []);
+  const [aba, setAba] = useState(() => (ABAS.includes(naUrl().get('aba')) ? naUrl().get('aba') : 'plantio'));
+  // Só consulta depois de aplicar os filtros padrão: senão a primeira consulta (sem filtro) pode chegar por último.
+  const [pronto, setPronto] = useState(false);
 
   useEffect(() => {
     pedir('/filtros')
       .then((f) => {
         setFiltros(f);
-        const padrao = f.safras.find((x) => Number(x.padrao) === 1) || f.safras[0];
-        if (padrao) setSel((atual) => ({ ...atual, safras: [String(padrao.id)] }));
+        // Sem filtros na URL: safra atual, fazenda padrão e a cultura plantada nela (definidos no servidor).
+        const u = naUrl();
+        const p = f.padrao || {};
+        const daUrl = (u.get('safra_id') || '').split(',').filter((id) => f.safras.some((x) => String(x.id) === id));
+        const texto = (v) => (v == null ? '' : String(v));
+        setSel((atual) => ({
+          safras: daUrl.length ? daUrl : (p.safra_id ? [texto(p.safra_id)] : []),
+          fazenda_id: u.has('fazenda_id') ? atual.fazenda_id : texto(p.fazenda_id),
+          cultura_id: u.has('cultura_id') ? atual.cultura_id : texto(p.cultura_id),
+        }));
+        setPronto(true);
       })
       .catch((e) => setErro(e.message));
-    carregarStatus();
-  }, [carregarStatus]);
+  }, []);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -40,90 +56,56 @@ export default function Lavouras() {
   }, [sel]);
 
   useEffect(() => {
-    if (aba !== 'plantio') return;
+    if (aba !== 'plantio' || !pronto) return undefined;
+    let valida = true; // resposta de um filtro antigo é descartada
     setCarregando(true);
     setErro('');
     pedir(`/lavouras${qs ? `?${qs}` : ''}`)
-      .then(setDados)
-      .catch((e) => setErro(e.message))
-      .finally(() => setCarregando(false));
-  }, [qs, aba]);
+      .then((d) => { if (valida) setDados(d); })
+      .catch((e) => { if (valida) setErro(e.message); })
+      .finally(() => { if (valida) setCarregando(false); });
+    return () => { valida = false; };
+  }, [qs, aba, pronto]);
 
-  // Enquanto sincroniza, atualiza o status a cada 5 s.
-  useEffect(() => {
-    if (!status?.em_andamento) return undefined;
-    const t = setInterval(carregarStatus, 5000);
-    return () => clearInterval(t);
-  }, [status?.em_andamento, carregarStatus]);
-
-  const sincronizar = async () => {
-    try {
-      await pedir('/sincronizar', { method: 'POST', body: '{}' });
-      carregarStatus();
-    } catch (e) {
-      setErro(e.message);
-    }
-  };
-
-  const ultimaSync = useMemo(() => {
-    const ok = (status?.execucoes || []).filter((e) => e.status === 'ok').map((e) => e.finalizado_em).sort();
-    return ok.length ? ok[ok.length - 1] : null;
-  }, [status]);
-  const falhas = (status?.execucoes || []).filter((e) => e.status === 'erro');
   const unidade = dados?.lavouras?.[0]?.unidade_area || 'ha';
   const t = dados?.totais;
 
   return (
     <div style={s.pagina}>
-      <div style={s.topo}>
-        <div>
-          <h1 style={s.titulo}>Lavouras</h1>
-          <div style={{ ...s.aviso, fontSize: 14, marginTop: 4 }}>
-            Plantio e produtividade com dados da SSCrop · última sincronização: {fmtHora(ultimaSync)}
-            {status?.em_andamento ? ' · sincronizando…' : ''}
-          </div>
-        </div>
-        {status?.pode_sincronizar && (
-          <button type="button" style={{ ...s.botao, display: 'inline-flex', alignItems: 'center', gap: 8, opacity: status?.em_andamento ? 0.7 : 1 }}
-            onClick={sincronizar} disabled={status?.em_andamento}>
-            <Icone nome="sincronizar" tamanho={16} />
-            {status?.em_andamento ? 'Sincronizando…' : 'Sincronizar agora'}
-          </button>
-        )}
-      </div>
-
-      {falhas.length > 0 && (
-        <div style={s.erro}>
-          Falha na última sincronização de: {falhas.map((f) => f.recurso).join(', ')}. {falhas[0].erro}
-        </div>
-      )}
+      <TopoTela titulo="Lavouras" descricao="Plantio e produtividade com dados da SSCrop" sync={sync} />
       {erro && <div style={s.erro}>{erro}</div>}
 
       <Painel titulo="Filtros" subtitulo="Escolha uma ou mais safras, a fazenda e a cultura." semRolagem>
         <div style={s.filtros}>
-          <SeletorSafras safras={filtros.safras} marcadas={sel.safras} aoMudar={(safras) => setSel({ ...sel, safras })} />
+          <SeletorMultiplo rotulo="Safras" plural="safras" opcoes={filtros.safras} marcadas={sel.safras} aoMudar={(safras) => setSel({ ...sel, safras })} />
           {[
             ['fazenda_id', 'Fazenda', filtros.fazendas],
             ['cultura_id', 'Cultura', filtros.culturas],
           ].map(([campo, rotulo, opcoes]) => (
             <label key={campo} style={s.campo}>
               {rotulo}
-              <select style={s.select} value={sel[campo]} onChange={(e) => setSel({ ...sel, [campo]: e.target.value })}>
+              <select style={s.lista} value={sel[campo]} onChange={(e) => setSel({ ...sel, [campo]: e.target.value })}>
                 <option value="">Todas</option>
                 {opcoes.map((o) => <option key={o.id} value={String(o.id)}>{o.nome}</option>)}
               </select>
             </label>
           ))}
-          {carregando && <span style={{ ...s.aviso, paddingBottom: 10 }}>Carregando…</span>}
+          {carregando && <span style={{ ...s.aviso, lineHeight: '44px' }}>Carregando…</span>}
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 20, paddingTop: 16, borderTop: `1px solid ${COR.linha}` }}>
           <span style={{ ...s.campo, marginRight: 6 }}>Visão</span>
           <button type="button" style={estiloAba(aba === 'plantio')} onClick={() => setAba('plantio')}>Plantio</button>
           <button type="button" style={estiloAba(aba === 'produtividade')} onClick={() => setAba('produtividade')}>Produtividade</button>
+          <button type="button" style={estiloAba(aba === 'colheita')} onClick={() => setAba('colheita')}>Gestão à vista</button>
+          {status?.pode_apontar_colheita && (
+            <button type="button" style={estiloAba(aba === 'apontamento')} onClick={() => setAba('apontamento')}>Apontar colheita</button>
+          )}
         </div>
       </Painel>
 
-      {aba === 'produtividade' && <PainelProdutividade qs={qs} />}
+      {pronto && aba === 'produtividade' && <PainelProdutividade qs={qs} />}
+      {pronto && aba === 'colheita' && <GestaoVista qs={qs} />}
+      {pronto && aba === 'apontamento' && <GestaoVista qs={qs} editar />}
       {aba === 'plantio' && (<>
 
       {t && (
@@ -156,7 +138,7 @@ export default function Lavouras() {
               <td style={s.td}>{l.fazenda}</td>
               <td style={s.td}>{l.safra}</td>
               <td style={s.td}>{l.cultura}</td>
-              <td style={s.td}>{l.talhao}</td>
+              <td style={s.td} title={l.talhao_completo}>{l.talhao}</td>
               <td style={{ ...s.td, ...s.num }}>{fmtArea(l.area_talhao)}</td>
               <td style={{ ...s.td, ...s.num }}>
                 {fmtArea(l.area_plantada)}
@@ -211,46 +193,5 @@ function TabelaSementes({ titulo, linhas, unidade, rotulo = 'Variedade' }) {
         </tbody>
       </table>
     </Painel>
-  );
-}
-
-/** Seleção de uma ou mais safras (ex.: algodão dividido em 25/26 e 26/26). Nenhuma marcada = todas. */
-function SeletorSafras({ safras, marcadas, aoMudar }) {
-  const [aberto, setAberto] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!aberto) return undefined;
-    const fora = (e) => { if (ref.current && !ref.current.contains(e.target)) setAberto(false); };
-    document.addEventListener('mousedown', fora);
-    return () => document.removeEventListener('mousedown', fora);
-  }, [aberto]);
-
-  const nomes = safras.filter((x) => marcadas.includes(String(x.id))).map((x) => x.nome);
-  const rotulo = nomes.length === 0 ? 'Todas' : nomes.length <= 2 ? nomes.join(' + ') : `${nomes.length} safras`;
-  const alternar = (id) => aoMudar(marcadas.includes(id) ? marcadas.filter((x) => x !== id) : [...marcadas, id]);
-
-  return (
-    <div style={{ ...s.campo, position: 'relative' }} ref={ref}>
-      Safras
-      <button type="button" style={{ ...s.select, textAlign: 'left', background: '#fff', cursor: 'pointer', minWidth: 220 }}
-        onClick={() => setAberto(!aberto)} aria-expanded={aberto}>
-        {rotulo} <span style={{ float: 'right', color: COR.suave }}>▾</span>
-      </button>
-      {aberto && (
-        <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 10, background: '#fff', border: `1px solid ${COR.borda}`,
-          borderRadius: 12, boxShadow: '0 8px 24px rgba(20,40,20,.12)', padding: 8, marginTop: 4, minWidth: 220, maxHeight: 320, overflowY: 'auto' }}>
-          {safras.map((x) => (
-            <label key={x.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 6px', fontSize: 14, color: COR.texto, cursor: 'pointer', textTransform: 'none', letterSpacing: 0, fontWeight: 400, accentColor: COR.verde }}>
-              <input type="checkbox" checked={marcadas.includes(String(x.id))} onChange={() => alternar(String(x.id))} />
-              {x.nome}
-            </label>
-          ))}
-          <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: `1px solid ${COR.linha}`, marginTop: 6, paddingTop: 6 }}>
-            <button type="button" style={{ ...s.botaoSec, padding: '4px 10px', fontSize: 12 }} onClick={() => aoMudar([])}>Todas</button>
-            <button type="button" style={{ ...s.botao, padding: '4px 10px', fontSize: 12 }} onClick={() => setAberto(false)}>OK</button>
-          </div>
-        </div>
-      )}
-    </div>
   );
 }

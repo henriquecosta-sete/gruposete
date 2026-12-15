@@ -27,6 +27,13 @@ const CHAVES = {
   sscrop_talhoes: 'id',
   sscrop_plantios: 'chave',
   sscrop_colheitas: 'id',
+  sscrop_contratos_venda: 'id',
+  sscrop_vendas_corretora: 'id', sscrop_vendas_financeiro: 'id', sscrop_despesas_notas: 'id', sscrop_tipos_despesa: 'id',
+  sscrop_notas_compra: 'chave',
+  sscrop_notas_itens: 'chave',
+  sscrop_dolar: 'codigo',
+  sscrop_lancamentos: 'id', sscrop_lancamentos_parcelas: 'id', sscrop_contas_bancarias: 'id', sscrop_pessoas: 'id',
+  sscrop_tipos_documento: 'id', sscrop_formas_pagamento: 'id',
 };
 
 function criarRepo({ query, dialeto = 'postgres' }) {
@@ -103,6 +110,20 @@ function criarRepo({ query, dialeto = 'postgres' }) {
       'UPDATE sscrop_execucoes SET finalizado_em = ?, status = ?, registros = ?, erro = ? WHERE id = ?',
       [agoraISO(), status, registros || 0, erro ? String(erro).slice(0, 2000) : null, id],
     );
+  }
+
+  /** Fim da última execução com sucesso do recurso (ISO) ou null. */
+  async function ultimaExecucaoOk(recurso) {
+    const r = await q("SELECT MAX(finalizado_em) AS fim FROM sscrop_execucoes WHERE recurso = ? AND status = 'ok'", [recurso]);
+    return r.length && r[0].fim ? r[0].fim : null;
+  }
+
+  /** Datas dos lançamentos de colheita já gravados, para os ids informados. */
+  async function datasColheitas(ids) {
+    const validos = ids.map(Number).filter(Number.isInteger);
+    if (!validos.length) return [];
+    const r = await q(`SELECT data FROM sscrop_colheitas WHERE excluido_em IS NULL AND id IN (${validos.join(', ')})`);
+    return r.map((x) => x.data).filter(Boolean);
   }
 
   /** Última execução de cada recurso. */
@@ -186,7 +207,601 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     return { talhoes, plantios, colheitas };
   }
 
-  return { gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, filtros, dadosLavouras };
+  // ------------------------------------------------------------ gestão à vista: área colhida por talhão
+  async function colheitaTalhoes() {
+    return q('SELECT talhao_id, area_colhida, concluido, atualizado_em, atualizado_por FROM sscrop_talhoes_colheita');
+  }
+
+  /**
+   * Grava o andamento da colheita do talhão: hectares colhidos e se terminou.
+   * Sem área e sem conclusão, apaga o registro (volta a "não informado").
+   */
+  async function gravarColheitaTalhao(talhaoId, { areaColhida = null, concluido = false } = {}, usuario) {
+    const id = Number(talhaoId);
+    if (!Number.isInteger(id) || id <= 0) throw new Error('talhão inválido');
+    if (!concluido && !(areaColhida > 0)) {
+      await q('DELETE FROM sscrop_talhoes_colheita WHERE talhao_id = ?', [id]);
+      return;
+    }
+    const quem = usuario ? String(usuario.nome || usuario.id || '').slice(0, 255) : null;
+    const upsert = dialeto === 'postgres'
+      ? 'ON CONFLICT (talhao_id) DO UPDATE SET area_colhida = EXCLUDED.area_colhida, concluido = EXCLUDED.concluido, atualizado_em = EXCLUDED.atualizado_em, atualizado_por = EXCLUDED.atualizado_por'
+      : 'ON DUPLICATE KEY UPDATE area_colhida = VALUES(area_colhida), concluido = VALUES(concluido), atualizado_em = VALUES(atualizado_em), atualizado_por = VALUES(atualizado_por)';
+    await q(
+      `INSERT INTO sscrop_talhoes_colheita (talhao_id, area_colhida, concluido, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?) ${upsert}`,
+      [id, areaColhida > 0 ? String(areaColhida) : null, concluido ? 1 : 0, agoraISO(), quem],
+    );
+  }
+
+  // ------------------------------------------------------------ contratos de venda
+  /** Ainda não há o financeiro das vendas (tabela nova): a leitura das receitas tem de ser completa. */
+  async function financeiroVendasVazio() {
+    const [a, b] = await Promise.all([q('SELECT COUNT(*) AS n FROM sscrop_vendas_financeiro'), q('SELECT COUNT(*) AS n FROM sscrop_despesas_notas')]);
+    const [c] = await Promise.all([q('SELECT COUNT(*) AS n FROM sscrop_lancamentos')]);
+    return Number(a[0] && a[0].n) === 0 || Number(b[0] && b[0].n) === 0 || Number(c[0] && c[0].n) === 0;
+  }
+
+  /**
+   * Parcelas do financeiro com o lançamento e os cadastros (tela Financeiro). `baixadas`: só as pagas/recebidas.
+   * Datas de baixa entre `de` e `ate` OU lançamentos da safra `safraId` (para a validação da safra pelo período).
+   */
+  async function parcelasFinanceiro({ de = null, ate = null, safraId = null } = {}) {
+    const cond = ['p.excluido_em IS NULL', 'l.excluido_em IS NULL', 'p.pago = 1'];
+    const params = [];
+    const periodo = [];
+    if (de && ate) { periodo.push('(p.data_baixa >= ? AND p.data_baixa <= ?)'); params.push(de, ate); }
+    if (safraId) { periodo.push('l.safra_id = ? OR rc.safra_nova_id = ?'); params.push(safraId, safraId); }
+    if (periodo.length) cond.push(`(${periodo.join(' OR ')})`);
+    return q(`SELECT p.id, p.lancamento_id, p.numero, p.vencimento, p.valor, p.data_baixa, p.valor_pago, p.conciliado, p.data_conciliacao,
+        p.conta_id, cb.nome AS conta, cb.banco, cb.agencia, cb.conta AS conta_numero, cb.conciliada_ate,
+        l.tipo_dc, l.data, l.fazenda_id, fz.nome AS fazenda, l.safra_id, sf.nome AS safra, l.pessoa_id, pe.nome AS pessoa, pe.documento AS pessoa_doc,
+        l.doc_tipo_id, td.nome AS doc_tipo, l.doc_numero, l.moeda_id, l.cotacao, l.valor_itens, l.nfe_id, l.nfse_id, l.observacao, l.itens,
+        COALESCE(fp.nome, fl.nome) AS forma_pagamento,
+        rc.safra_nova_id AS reclass_safra_id, sn.nome AS reclass_safra, rc.safra_original_id AS reclass_original_id, rc.motivo AS reclass_motivo,
+        rc.criado_em AS reclass_em, rc.criado_por AS reclass_por, rc.ajustado_em AS reclass_ajustado_em,
+        cf.criado_em AS conf_em, cf.criado_por AS conf_por, cf.motivo AS conf_motivo
+      FROM sscrop_lancamentos_parcelas p
+      JOIN sscrop_lancamentos l ON l.id = p.lancamento_id
+      LEFT JOIN sscrop_financeiro_reclassificacoes rc ON rc.parcela_id = p.id
+      LEFT JOIN sscrop_safras sn ON sn.id = rc.safra_nova_id
+      LEFT JOIN sscrop_financeiro_confirmacoes cf ON cf.parcela_id = p.id
+        AND (cf.safra_id = l.safra_id OR (cf.safra_id IS NULL AND l.safra_id IS NULL))
+      LEFT JOIN sscrop_contas_bancarias cb ON cb.id = p.conta_id
+      LEFT JOIN sscrop_fazendas fz ON fz.id = l.fazenda_id
+      LEFT JOIN sscrop_safras sf ON sf.id = l.safra_id
+      LEFT JOIN sscrop_pessoas pe ON pe.id = l.pessoa_id
+      LEFT JOIN sscrop_tipos_documento td ON td.id = l.doc_tipo_id
+      LEFT JOIN sscrop_formas_pagamento fp ON fp.id = p.forma_pagamento_id
+      LEFT JOIN sscrop_formas_pagamento fl ON fl.id = l.forma_pagamento_id
+      WHERE ${cond.join(' AND ')}`, params);
+  }
+
+  /**
+   * Reclassifica parcelas para outra safra (no portal; o ajuste na SSCrop é feito depois, pelo relatório).
+   * ids: parcelas; safraNovaId: a safra correta. A parcela que volta para a safra que já está na SSCrop perde a reclassificação.
+   * Devolve { gravadas, desfeitas }.
+   */
+  async function reclassificarSafra(ids, safraNovaId, { motivo = null, por = null } = {}, usuario) {
+    const lista = [...new Set((ids || []).map(Number).filter(Number.isFinite))];
+    if (!lista.length) return { gravadas: 0, desfeitas: 0 };
+    const linhas = await q(`SELECT p.id, p.lancamento_id, p.data_baixa, p.valor_pago, p.valor, l.cotacao, l.safra_id, l.doc_numero, td.nome AS doc_tipo,
+        pe.nome AS pessoa
+      FROM sscrop_lancamentos_parcelas p JOIN sscrop_lancamentos l ON l.id = p.lancamento_id
+      LEFT JOIN sscrop_pessoas pe ON pe.id = l.pessoa_id LEFT JOIN sscrop_tipos_documento td ON td.id = l.doc_tipo_id
+      WHERE p.id IN (${lista.map(() => '?').join(', ')})`, lista);
+    const quem = por ? String(por).slice(0, 255) : usuario ? String(usuario.nome || usuario.id || '').slice(0, 255) : null;
+    const upsert = dialeto === 'postgres'
+      ? `ON CONFLICT (parcela_id) DO UPDATE SET safra_nova_id = EXCLUDED.safra_nova_id, motivo = EXCLUDED.motivo, criado_em = EXCLUDED.criado_em,
+         criado_por = EXCLUDED.criado_por, ajustado_em = NULL, ajustado_por = NULL`
+      : `ON DUPLICATE KEY UPDATE safra_nova_id = VALUES(safra_nova_id), motivo = VALUES(motivo), criado_em = VALUES(criado_em),
+         criado_por = VALUES(criado_por), ajustado_em = NULL, ajustado_por = NULL`;
+    let gravadas = 0; let desfeitas = 0;
+    for (const p of linhas) {
+      if (Number(p.safra_id) === Number(safraNovaId)) {
+        await q('DELETE FROM sscrop_financeiro_reclassificacoes WHERE parcela_id = ?', [p.id]);
+        desfeitas += 1;
+        continue;
+      }
+      const valor = p.valor_pago != null ? Number(p.valor_pago) : Number(p.valor || 0) * (Number(p.cotacao) || 1);
+      await q(`INSERT INTO sscrop_financeiro_reclassificacoes (parcela_id, lancamento_id, safra_original_id, safra_nova_id, motivo, documento, pessoa,
+          data_baixa, valor, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${upsert}`,
+      [p.id, p.lancamento_id, p.safra_id == null ? null : Number(p.safra_id), Number(safraNovaId), motivo ? String(motivo).slice(0, 500) : null,
+        [p.doc_tipo, p.doc_numero].filter(Boolean).join(' nº ').slice(0, 255) || null, p.pessoa ? String(p.pessoa).slice(0, 255) : null,
+        p.data_baixa || null, Math.round(valor * 100) / 100, agoraISO(), quem]);
+      gravadas += 1;
+    }
+    // reclassificar tira a confirmação de safra da parcela (as duas não valem juntas)
+    await q(`DELETE FROM sscrop_financeiro_confirmacoes WHERE parcela_id IN (${lista.map(() => '?').join(', ')})`, lista);
+    return { gravadas, desfeitas };
+  }
+
+  /**
+   * Confirma que a safra do lançamento (a que está na SSCrop) está certa, mesmo com a baixa fora do período.
+   * Tira a reclassificação da parcela, se havia. Devolve quantas foram confirmadas.
+   */
+  async function confirmarSafra(ids, { motivo = null } = {}, usuario) {
+    const lista = [...new Set((ids || []).map(Number).filter(Number.isFinite))];
+    if (!lista.length) return 0;
+    const marcas = lista.map(() => '?').join(', ');
+    const linhas = await q(`SELECT p.id, p.lancamento_id, p.data_baixa, p.valor_pago, p.valor, l.cotacao, l.safra_id
+      FROM sscrop_lancamentos_parcelas p JOIN sscrop_lancamentos l ON l.id = p.lancamento_id WHERE p.id IN (${marcas})`, lista);
+    const quem = usuario ? String(usuario.nome || usuario.id || '').slice(0, 255) : null;
+    const upsert = dialeto === 'postgres'
+      ? 'ON CONFLICT (parcela_id) DO UPDATE SET safra_id = EXCLUDED.safra_id, motivo = EXCLUDED.motivo, criado_em = EXCLUDED.criado_em, criado_por = EXCLUDED.criado_por'
+      : 'ON DUPLICATE KEY UPDATE safra_id = VALUES(safra_id), motivo = VALUES(motivo), criado_em = VALUES(criado_em), criado_por = VALUES(criado_por)';
+    for (const p of linhas) {
+      const valor = p.valor_pago != null ? Number(p.valor_pago) : Number(p.valor || 0) * (Number(p.cotacao) || 1);
+      await q(`INSERT INTO sscrop_financeiro_confirmacoes (parcela_id, lancamento_id, safra_id, motivo, data_baixa, valor, criado_em, criado_por)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ${upsert}`,
+      [p.id, p.lancamento_id, p.safra_id == null ? null : Number(p.safra_id), motivo ? String(motivo).slice(0, 500) : null, p.data_baixa || null,
+        Math.round(valor * 100) / 100, agoraISO(), quem]);
+    }
+    await q(`DELETE FROM sscrop_financeiro_reclassificacoes WHERE parcela_id IN (${marcas})`, lista);
+    return linhas.length;
+  }
+
+  /** Desfaz a confirmação de safra das parcelas (voltam para a lista de pendências, se fora do período). */
+  async function desfazerConfirmacao(ids) {
+    const lista = [...new Set((ids || []).map(Number).filter(Number.isFinite))];
+    if (!lista.length) return 0;
+    await q(`DELETE FROM sscrop_financeiro_confirmacoes WHERE parcela_id IN (${lista.map(() => '?').join(', ')})`, lista);
+    return lista.length;
+  }
+
+  /** Parcelas (não excluídas) dos lançamentos: para reclassificar o lançamento inteiro. */
+  async function parcelasDosLancamentos(ids) {
+    const lista = [...new Set((ids || []).map(Number).filter(Number.isFinite))];
+    if (!lista.length) return [];
+    const r = await q(`SELECT id FROM sscrop_lancamentos_parcelas WHERE excluido_em IS NULL AND lancamento_id IN (${lista.map(() => '?').join(', ')})`, lista);
+    return r.map((x) => Number(x.id));
+  }
+
+  /** Desfaz o que a regra gravou (criado_por começa com o prefixo) e ainda não foi ajustado na SSCrop. */
+  async function desfazerPorAutor(prefixo) {
+    const r = await q('SELECT parcela_id FROM sscrop_financeiro_reclassificacoes WHERE criado_por LIKE ? AND ajustado_em IS NULL', [`${prefixo}%`]);
+    if (!r.length) return 0;
+    await q('DELETE FROM sscrop_financeiro_reclassificacoes WHERE criado_por LIKE ? AND ajustado_em IS NULL', [`${prefixo}%`]);
+    return r.length;
+  }
+
+  /** Desfaz a reclassificação das parcelas (volta a valer a safra da SSCrop). */
+  async function desfazerReclassificacao(ids) {
+    const lista = [...new Set((ids || []).map(Number).filter(Number.isFinite))];
+    if (!lista.length) return 0;
+    await q(`DELETE FROM sscrop_financeiro_reclassificacoes WHERE parcela_id IN (${lista.map(() => '?').join(', ')})`, lista);
+    return lista.length;
+  }
+
+  /** Marca (ou desmarca) as reclassificações como já ajustadas na SSCrop. */
+  async function marcarReclassAjustada(ids, ajustada, usuario) {
+    const lista = [...new Set((ids || []).map(Number).filter(Number.isFinite))];
+    if (!lista.length) return 0;
+    const quem = usuario ? String(usuario.nome || usuario.id || '').slice(0, 255) : null;
+    await q(`UPDATE sscrop_financeiro_reclassificacoes SET ajustado_em = ?, ajustado_por = ? WHERE parcela_id IN (${lista.map(() => '?').join(', ')})`,
+      [ajustada ? agoraISO() : null, ajustada ? quem : null, ...lista]);
+    return lista.length;
+  }
+
+  /** Todas as reclassificações, com a safra que o lançamento tem hoje na SSCrop (para ver se o ajuste já foi feito). */
+  async function reclassificacoes() {
+    return q(`SELECT rc.*, so.nome AS safra_original, sn.nome AS safra_nova, l.safra_id AS safra_atual_id, sa.nome AS safra_atual,
+        p.numero AS parcela, p.excluido_em AS parcela_excluida, l.excluido_em AS lancamento_excluido, l.tipo_dc, l.data AS data_lancamento,
+        fz.nome AS fazenda, (SELECT COUNT(*) FROM sscrop_lancamentos_parcelas x WHERE x.lancamento_id = rc.lancamento_id AND x.excluido_em IS NULL) AS parcelas_lancamento
+      FROM sscrop_financeiro_reclassificacoes rc
+      LEFT JOIN sscrop_lancamentos_parcelas p ON p.id = rc.parcela_id
+      LEFT JOIN sscrop_lancamentos l ON l.id = rc.lancamento_id
+      LEFT JOIN sscrop_fazendas fz ON fz.id = l.fazenda_id
+      LEFT JOIN sscrop_safras so ON so.id = rc.safra_original_id
+      LEFT JOIN sscrop_safras sn ON sn.id = rc.safra_nova_id
+      LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id
+      ORDER BY rc.lancamento_id, rc.data_baixa, rc.parcela_id`);
+  }
+
+  async function safras() {
+    return q('SELECT id, nome, data_inicial, data_final, padrao, encerrada FROM sscrop_safras WHERE excluido_em IS NULL ORDER BY data_inicial DESC');
+  }
+
+  async function contasBancarias() {
+    return q('SELECT id, nome, banco, agencia, conta, fazenda, conciliada_ate, ativa FROM sscrop_contas_bancarias WHERE excluido_em IS NULL ORDER BY nome');
+  }
+
+  async function contratosVenda() {
+    return q(`SELECT c.*, v.corretora, v.observacoes, f.baixado, f.baixado_brl, f.a_receber, f.parcelas AS fin_parcelas,
+        f.parcelas_baixadas AS fin_baixadas, f.ultima_baixa, f.valor_lancado AS fin_lancado
+      FROM sscrop_contratos_venda c
+      LEFT JOIN sscrop_vendas_corretora v ON v.id = c.venda_id AND v.excluido_em IS NULL
+      LEFT JOIN sscrop_vendas_financeiro f ON f.id = c.venda_id AND f.excluido_em IS NULL
+      WHERE c.excluido_em IS NULL`);
+  }
+
+  async function cotacoesDolar() {
+    return q('SELECT codigo, tipo, vencimento, valor, referencia FROM sscrop_dolar WHERE excluido_em IS NULL');
+  }
+
+  // ------------------------------------------------------------ notas de compra
+  /** Chaves das notas cujo XML já foi lido (os itens da lista não sobrescrevem os do XML). */
+  async function notasComXml() {
+    const r = await q("SELECT chave FROM sscrop_notas_compra WHERE xml_status = 'ok'");
+    return new Set(r.map((x) => x.chave));
+  }
+
+  /** NF-e sem XML (ou indisponível há mais de 7 dias), da mais nova para a mais antiga. */
+  async function notasSemXml(desde, limite = 50) {
+    const seteDias = new Date(Date.now() - 7 * 864e5).toISOString();
+    return q(`SELECT chave, id_sscrop FROM sscrop_notas_compra
+      WHERE tipo = 'nfe' AND excluido_em IS NULL AND emissao >= ?
+        AND (xml_status IS NULL OR (xml_status = 'indisponivel' AND (xml_tentado_em IS NULL OR xml_tentado_em < ?)))
+      ORDER BY emissao DESC LIMIT ${Math.max(1, Math.min(500, Number(limite) || 50))}`, [desde, seteDias]);
+  }
+
+  /** Resultado da leitura do XML (UPDATE direto: não mexe em sincronizado_em, que é da carga da lista). */
+  async function marcarXml(chave, status) {
+    await q('UPDATE sscrop_notas_compra SET xml_status = ?, xml_tentado_em = ? WHERE chave = ?', [status, agoraISO(), chave]);
+  }
+
+  /** Quantas NF-e (desde a data) já têm XML e quantas faltam. */
+  async function andamentoXml(desde) {
+    const r = await q(`SELECT xml_status, COUNT(*) AS n FROM sscrop_notas_compra
+      WHERE tipo = 'nfe' AND excluido_em IS NULL AND emissao >= ? GROUP BY xml_status`, [desde]);
+    const por = Object.fromEntries(r.map((x) => [x.xml_status ?? 'pendente', Number(x.n)]));
+    return { ok: por.ok || 0, pendentes: por.pendente || 0, indisponiveis: por.indisponivel || 0, vazios: por.vazio || 0 };
+  }
+
+  /** Itens das notas (com os dados da nota) entre as datas; os filtros finos ficam em server/notas.js. */
+  async function itensNotasCompra({ de, ate } = {}) {
+    const onde = ['n.excluido_em IS NULL', 'i.excluido_em IS NULL'];
+    const params = [];
+    if (de) { onde.push('n.emissao >= ?'); params.push(de); }
+    if (ate) { onde.push('n.emissao <= ?'); params.push(ate); }
+    return q(`SELECT i.nota_chave, i.n_item, i.codigo, i.descricao, i.ncm, i.cfop, i.unidade, i.quantidade, i.valor_unitario,
+        i.valor_total, i.fonte, n.tipo, n.numero, n.emissao, n.fornecedor, n.destinatario, n.valor_total AS valor_nota,
+        n.arquivada, n.xml_status
+      FROM sscrop_notas_itens i JOIN sscrop_notas_compra n ON n.chave = i.nota_chave
+      WHERE ${onde.join(' AND ')}`, params);
+  }
+
+  /** Destinatários e fornecedores das notas (para os filtros), desde a data. */
+  async function filtrosNotasCompra(desde) {
+    const r = await q(`SELECT DISTINCT destinatario, fornecedor FROM sscrop_notas_compra WHERE excluido_em IS NULL AND emissao >= ?`, [desde]);
+    const ordenar = (l) => [...new Set(l.filter(Boolean).map((x) => String(x).trim()))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return { destinatarios: ordenar(r.map((x) => x.destinatario)), fornecedores: ordenar(r.map((x) => x.fornecedor)) };
+  }
+
+  /** Fornecedores das notas desde a data: nome, documento (CPF/CNPJ) e nº de notas, para agrupar (server/fornecedores.js). */
+  async function fornecedoresNotasCompra(desde) {
+    return q(`SELECT fornecedor, fornecedor_doc, COUNT(*) AS notas FROM sscrop_notas_compra
+      WHERE excluido_em IS NULL AND emissao >= ? AND fornecedor IS NOT NULL GROUP BY fornecedor, fornecedor_doc`, [desde]);
+  }
+
+  /** De/para da tela Compras (agrupamentos feitos à mão): chave da descrição → { categoria, grupo, por, em }. */
+  async function deParaCompras() {
+    const r = await q('SELECT chave, categoria, grupo, atualizado_em, atualizado_por FROM sscrop_compras_de_para');
+    return new Map(r.map((x) => [x.chave, { categoria: x.categoria, grupo: x.grupo, em: x.atualizado_em, por: x.atualizado_por }]));
+  }
+
+  /** Grava (ou, sem grupo, apaga) o de/para de uma descrição. */
+  async function salvarDePara(chave, { descricao = null, categoria = null, grupo = null } = {}, usuario) {
+    if (!chave) throw new Error('descrição inválida');
+    if (!grupo || !categoria) {
+      await q('DELETE FROM sscrop_compras_de_para WHERE chave = ?', [chave]);
+      return;
+    }
+    const quem = usuario ? String(usuario.nome || usuario.id || '').slice(0, 255) : null;
+    const upsert = dialeto === 'postgres'
+      ? 'ON CONFLICT (chave) DO UPDATE SET descricao = EXCLUDED.descricao, categoria = EXCLUDED.categoria, grupo = EXCLUDED.grupo, atualizado_em = EXCLUDED.atualizado_em, atualizado_por = EXCLUDED.atualizado_por'
+      : 'ON DUPLICATE KEY UPDATE descricao = VALUES(descricao), categoria = VALUES(categoria), grupo = VALUES(grupo), atualizado_em = VALUES(atualizado_em), atualizado_por = VALUES(atualizado_por)';
+    await q(
+      `INSERT INTO sscrop_compras_de_para (chave, descricao, categoria, grupo, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?, ?) ${upsert}`,
+      [chave, descricao ? String(descricao).slice(0, 255) : null, String(categoria).slice(0, 255), String(grupo).slice(0, 255), agoraISO(), quem],
+    );
+  }
+
+  /** Despesas lançadas a partir das notas: nota_chave → [{ id, observacao, itens: [{ tipo_id, quantidade, valor }] }]. */
+  async function despesasDasNotas() {
+    const r = await q('SELECT id, nota_chave, observacao, itens FROM sscrop_despesas_notas WHERE excluido_em IS NULL');
+    const m = new Map();
+    for (const x of r) {
+      let itens = [];
+      try { itens = JSON.parse(x.itens || '[]'); } catch { itens = []; }
+      if (!m.has(x.nota_chave)) m.set(x.nota_chave, []);
+      m.get(x.nota_chave).push({ id: Number(x.id), observacao: x.observacao, itens });
+    }
+    return m;
+  }
+
+  /** Tipos de despesa da SSCrop: id → { nome, categoria_id, e_categoria, tipo_dc, ativo }. */
+  async function tiposDespesa() {
+    const r = await q('SELECT id, nome, categoria_id, e_categoria, tipo_dc, ativo FROM sscrop_tipos_despesa WHERE excluido_em IS NULL');
+    return new Map(r.map((x) => [Number(x.id), { nome: x.nome, categoria_id: x.categoria_id == null ? null : Number(x.categoria_id),
+      e_categoria: Number(x.e_categoria) === 1, tipo_dc: x.tipo_dc, ativo: Number(x.ativo) === 1 }]));
+  }
+
+  async function talhaoExiste(talhaoId) {
+    const r = await q('SELECT id FROM sscrop_talhoes WHERE id = ? AND excluido_em IS NULL', [Number(talhaoId)]);
+    return r.length > 0;
+  }
+
+  // ------------------------------------------------------------ gestão do algodão (tela Contratos)
+  const quemDe = (usuario) => (usuario ? String(usuario.nome || usuario.id || '').slice(0, 255) : null);
+  const upsertSql = (chave, colunas) => (dialeto === 'postgres'
+    ? `ON CONFLICT (${chave}) DO UPDATE SET ${colunas.map((c) => `${c} = EXCLUDED.${c}`).join(', ')}`
+    : `ON DUPLICATE KEY UPDATE ${colunas.map((c) => `${c} = VALUES(${c})`).join(', ')}`);
+
+  async function algodaoParametros(safraId) {
+    const r = await q('SELECT produtividade, rendimento_pluma, rendimento_caroco, atualizado_em, atualizado_por FROM sscrop_algodao_parametros WHERE safra_id = ?', [Number(safraId)]);
+    if (!r.length) return null;
+    const x = r[0];
+    const n = (v) => (v == null ? null : Number(v));
+    return { produtividade: n(x.produtividade), rendimento_pluma: n(x.rendimento_pluma), rendimento_caroco: n(x.rendimento_caroco), atualizado_em: x.atualizado_em, atualizado_por: x.atualizado_por };
+  }
+
+  async function salvarAlgodaoParametros(safraId, { produtividade, rendimento_pluma: rp, rendimento_caroco: rc }, usuario) {
+    const v = (x) => (x == null || x === '' ? null : String(x));
+    await q(`INSERT INTO sscrop_algodao_parametros (safra_id, produtividade, rendimento_pluma, rendimento_caroco, atualizado_em, atualizado_por)
+      VALUES (?, ?, ?, ?, ?, ?) ${upsertSql('safra_id', ['produtividade', 'rendimento_pluma', 'rendimento_caroco', 'atualizado_em', 'atualizado_por'])}`,
+    [Number(safraId), v(produtividade), v(rp), v(rc), agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Map(talhao_id → produtividade @/ha caroço) dos talhões informados. */
+  async function algodaoProdutividades(talhaoIds) {
+    const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
+    if (!ids.length) return new Map();
+    const r = await q(`SELECT talhao_id, produtividade FROM sscrop_algodao_produtividade WHERE talhao_id IN (${ids.map(() => '?').join(', ')})`, ids);
+    return new Map(r.map((x) => [Number(x.talhao_id), Number(x.produtividade)]));
+  }
+
+  /** Grava (ou, sem valor, apaga: volta a valer a padrão) a produtividade estimada do talhão. */
+  async function salvarAlgodaoProdutividade(talhaoId, safraId, produtividade, usuario) {
+    const id = Number(talhaoId);
+    if (produtividade == null || produtividade === '') { await q('DELETE FROM sscrop_algodao_produtividade WHERE talhao_id = ?', [id]); return; }
+    await q(`INSERT INTO sscrop_algodao_produtividade (talhao_id, safra_id, produtividade, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)
+      ${upsertSql('talhao_id', ['safra_id', 'produtividade', 'atualizado_em', 'atualizado_por'])}`, [id, Number(safraId), String(produtividade), agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Set dos talhões (entre os informados) que estão fora do cálculo de produção. */
+  async function algodaoTalhoesFora(talhaoIds) {
+    const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
+    if (!ids.length) return new Set();
+    const r = await q(`SELECT talhao_id FROM sscrop_algodao_talhoes_fora WHERE talhao_id IN (${ids.map(() => '?').join(', ')})`, ids);
+    return new Set(r.map((x) => Number(x.talhao_id)));
+  }
+
+  /** Marca (incluido=true: apaga) ou tira (grava) os talhões do cálculo de produção. */
+  async function salvarAlgodaoTalhoesIncluidos(talhaoIds, safraId, incluido, usuario) {
+    const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
+    if (!ids.length) return 0;
+    if (incluido) {
+      await q(`DELETE FROM sscrop_algodao_talhoes_fora WHERE talhao_id IN (${ids.map(() => '?').join(', ')})`, ids);
+      return ids.length;
+    }
+    for (const id of ids) {
+      // eslint-disable-next-line no-await-in-loop
+      await q(`INSERT INTO sscrop_algodao_talhoes_fora (talhao_id, safra_id, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
+        ${upsertSql('talhao_id', ['safra_id', 'atualizado_em', 'atualizado_por'])}`, [id, Number(safraId), agoraISO(), quemDe(usuario)]);
+    }
+    return ids.length;
+  }
+
+  const TABELA_MES_TALHAO = { entrega: 'sscrop_algodao_talhao_mes', recebimento: 'sscrop_algodao_talhao_recebimento' };
+
+  /** Map(talhao_id → mês) dos talhões informados: tipo 'entrega' (padrão) ou 'recebimento'. */
+  async function algodaoTalhoesMes(talhaoIds, tipo = 'entrega') {
+    const tabela = TABELA_MES_TALHAO[tipo];
+    const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
+    if (!ids.length || !tabela) return new Map();
+    const r = await q(`SELECT talhao_id, mes FROM ${tabela} WHERE talhao_id IN (${ids.map(() => '?').join(', ')})`, ids);
+    return new Map(r.map((x) => [Number(x.talhao_id), x.mes]));
+  }
+
+  /** Grava o mês de entrega (ou de recebimento) dos talhões ({ talhao_id: mês | null }; null apaga). */
+  async function salvarAlgodaoTalhoesMes(meses, safraId, usuario, tipo = 'entrega') {
+    const tabela = TABELA_MES_TALHAO[tipo];
+    if (!tabela) return 0;
+    let n = 0;
+    for (const [id, mes] of Object.entries(meses || {})) {
+      const talhao = Number(id);
+      if (!Number.isInteger(talhao)) continue;
+      n += 1;
+      // eslint-disable-next-line no-await-in-loop
+      if (!mes) { await q(`DELETE FROM ${tabela} WHERE talhao_id = ?`, [talhao]); continue; }
+      // eslint-disable-next-line no-await-in-loop
+      await q(`INSERT INTO ${tabela} (talhao_id, safra_id, mes, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)
+        ${upsertSql('talhao_id', ['safra_id', 'mes', 'atualizado_em', 'atualizado_por'])}`, [talhao, Number(safraId), mes, agoraISO(), quemDe(usuario)]);
+    }
+    return n;
+  }
+
+  /** Contratos e compras fora do cruzamento da safra: { contratos: Set, compras: Set } (chaves em texto). */
+  async function algodaoCenarioFora(safraId) {
+    const r = await q('SELECT tipo, chave FROM sscrop_algodao_cenario_fora WHERE safra_id = ?', [Number(safraId)]);
+    return { contratos: new Set(r.filter((x) => x.tipo === 'contrato').map((x) => String(x.chave))), compras: new Set(r.filter((x) => x.tipo === 'compra').map((x) => String(x.chave))) };
+  }
+
+  /** Marca (incluido=true: apaga) ou tira (grava) contratos/compras do cruzamento. */
+  async function salvarAlgodaoCenario(safraId, tipo, chaves, incluido, usuario) {
+    const lista = (chaves || []).map((c) => String(c).slice(0, 40)).filter(Boolean);
+    for (const chave of lista) {
+      // eslint-disable-next-line no-await-in-loop
+      if (incluido) await q('DELETE FROM sscrop_algodao_cenario_fora WHERE tipo = ? AND chave = ?', [tipo, chave]);
+      // eslint-disable-next-line no-await-in-loop
+      else await q(`INSERT INTO sscrop_algodao_cenario_fora (tipo, chave, safra_id, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)
+        ${upsertSql('tipo, chave', ['safra_id', 'atualizado_em', 'atualizado_por'])}`, [tipo, chave, Number(safraId), agoraISO(), quemDe(usuario)]);
+    }
+    return lista.length;
+  }
+
+  /** Map(contrato_id → mês planejado "AAAA-MM"). */
+  async function contratosMes() {
+    const r = await q('SELECT contrato_id, mes FROM sscrop_contratos_mes');
+    return new Map(r.map((x) => [Number(x.contrato_id), x.mes]));
+  }
+
+  /** Move o contrato para o mês (ou, sem mês / igual ao original, volta ao original). */
+  async function salvarContratoMes(contratoId, mes, mesOriginal, usuario) {
+    const id = Number(contratoId);
+    await q('DELETE FROM sscrop_contratos_distribuicao WHERE contrato_id = ?', [id]);
+    if (!mes || mes === mesOriginal) { await q('DELETE FROM sscrop_contratos_mes WHERE contrato_id = ?', [id]); return; }
+    await q(`INSERT INTO sscrop_contratos_mes (contrato_id, mes, mes_original, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)
+      ${upsertSql('contrato_id', ['mes', 'mes_original', 'atualizado_em', 'atualizado_por'])}`, [id, mes, mesOriginal || null, agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Map(contrato_id → { valor, moeda }): valor líquido a receber (e moeda, se outra que a da SSCrop) informado no portal. */
+  async function contratosValor() {
+    const r = await q('SELECT contrato_id, valor, moeda FROM sscrop_contratos_valor');
+    return new Map(r.map((x) => [Number(x.contrato_id), { valor: Number(x.valor), moeda: x.moeda || null }]));
+  }
+
+  /** Valor líquido do contrato e moeda (valor null: volta ao valor da SSCrop). */
+  async function salvarContratoValor(contratoId, valor, moeda, usuario) {
+    const id = Number(contratoId);
+    if (valor == null) { await q('DELETE FROM sscrop_contratos_valor WHERE contrato_id = ?', [id]); return; }
+    await q(`INSERT INTO sscrop_contratos_valor (contrato_id, valor, moeda, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)
+      ${upsertSql('contrato_id', ['valor', 'moeda', 'atualizado_em', 'atualizado_por'])}`, [id, valor, moeda || null, agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Map(contrato_id → [{ cessionario, valor }]): cessões de crédito do contrato (recebimento comprometido), em linhas.
+   *  Contrato sem linhas e com a cessão antiga (um texto) vira uma linha sem valor. */
+  async function contratosCessao() {
+    const m = new Map();
+    for (const x of await q('SELECT contrato_id, ordem, cessionario, valor FROM sscrop_contratos_cessao_linhas ORDER BY contrato_id, ordem')) {
+      const id = Number(x.contrato_id);
+      if (!m.has(id)) m.set(id, []);
+      m.get(id).push({ cessionario: x.cessionario, valor: x.valor == null ? null : Number(x.valor) });
+    }
+    for (const x of await q('SELECT contrato_id, cessionario FROM sscrop_contratos_cessao')) {
+      if (!m.has(Number(x.contrato_id))) m.set(Number(x.contrato_id), [{ cessionario: x.cessionario, valor: null }]);
+    }
+    return m;
+  }
+
+  /** Cessões do contrato (substitui as anteriores; lista vazia/null: sem cessão). */
+  async function salvarContratoCessao(contratoId, linhas, usuario) {
+    const id = Number(contratoId);
+    await q('DELETE FROM sscrop_contratos_cessao_linhas WHERE contrato_id = ?', [id]);
+    await q('DELETE FROM sscrop_contratos_cessao WHERE contrato_id = ?', [id]);
+    let ordem = 0;
+    for (const l of linhas || []) {
+      await q(`INSERT INTO sscrop_contratos_cessao_linhas (contrato_id, ordem, cessionario, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, ordem++, l.cessionario, l.valor ?? null, agoraISO(), quemDe(usuario)]);
+    }
+  }
+
+  /** Map(contrato_id → { quantidade, cambio }): parte do contrato em US$ fixada em R$ (quantidade na unidade do contrato). */
+  async function contratosFixacaoBrl() {
+    const r = await q('SELECT contrato_id, quantidade, cambio FROM sscrop_contratos_fixacao_brl');
+    return new Map(r.map((x) => [Number(x.contrato_id), { quantidade: Number(x.quantidade), cambio: Number(x.cambio) }]));
+  }
+
+  /** Fixação em R$ do contrato (null: apaga, o contrato todo fica em US$). */
+  async function salvarContratoFixacaoBrl(contratoId, fx, usuario) {
+    const id = Number(contratoId);
+    if (!fx) { await q('DELETE FROM sscrop_contratos_fixacao_brl WHERE contrato_id = ?', [id]); return; }
+    await q(`INSERT INTO sscrop_contratos_fixacao_brl (contrato_id, quantidade, cambio, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)
+      ${upsertSql('contrato_id', ['quantidade', 'cambio', 'atualizado_em', 'atualizado_por'])}`, [id, fx.quantidade, fx.cambio, agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Map(contrato_id → { de, ate, pagamento }): prazo de entrega e condição de pagamento do contrato. */
+  async function contratosPrazo() {
+    const r = await q('SELECT contrato_id, entrega_de, entrega_ate, pagamento FROM sscrop_contratos_prazo');
+    return new Map(r.map((x) => [Number(x.contrato_id), { de: x.entrega_de || null, ate: x.entrega_ate || null, pagamento: x.pagamento || null }]));
+  }
+
+  /** Prazo do contrato (null ou tudo vazio: apaga). */
+  async function salvarContratoPrazo(contratoId, prazo, usuario) {
+    const id = Number(contratoId);
+    if (!prazo || (!prazo.de && !prazo.ate && !prazo.pagamento)) { await q('DELETE FROM sscrop_contratos_prazo WHERE contrato_id = ?', [id]); return; }
+    await q(`INSERT INTO sscrop_contratos_prazo (contrato_id, entrega_de, entrega_ate, pagamento, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?, ?)
+      ${upsertSql('contrato_id', ['entrega_de', 'entrega_ate', 'pagamento', 'atualizado_em', 'atualizado_por'])}`,
+    [id, prazo.de || null, prazo.ate || null, prazo.pagamento || null, agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Curva da ICE informada no portal: Map(código → cents/lb) e a data da última alteração. */
+  async function algodaoIce() {
+    const r = await q('SELECT codigo, cents, atualizado_em FROM sscrop_algodao_ice');
+    return { curva: new Map(r.map((x) => [x.codigo, Number(x.cents)])), atualizado_em: r.map((x) => x.atualizado_em).filter(Boolean).sort().pop() || null };
+  }
+
+  async function salvarAlgodaoIce(codigo, cents, usuario) {
+    if (cents == null) { await q('DELETE FROM sscrop_algodao_ice WHERE codigo = ?', [codigo]); return; }
+    await q(`INSERT INTO sscrop_algodao_ice (codigo, cents, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
+      ${upsertSql('codigo', ['cents', 'atualizado_em', 'atualizado_por'])}`, [codigo, cents, agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Map(contrato_id → { tipo, cents, base, ice_ref, moeda }): formação de preço informada no portal. */
+  async function contratosPreco() {
+    const r = await q('SELECT contrato_id, tipo, cents, base, ice_ref, moeda FROM sscrop_contratos_preco');
+    const n = (v) => (v == null ? null : Number(v));
+    return new Map(r.map((x) => [Number(x.contrato_id), { tipo: x.tipo, cents: n(x.cents), base: n(x.base), ice_ref: x.ice_ref || null, moeda: x.moeda || null }]));
+  }
+
+  /** Formação de preço do contrato (reg null: apaga, volta ao preço da SSCrop). */
+  async function salvarContratoPreco(contratoId, reg, usuario) {
+    const id = Number(contratoId);
+    if (!reg) { await q('DELETE FROM sscrop_contratos_preco WHERE contrato_id = ?', [id]); return; }
+    await q(`INSERT INTO sscrop_contratos_preco (contrato_id, tipo, cents, base, ice_ref, moeda, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ${upsertSql('contrato_id', ['tipo', 'cents', 'base', 'ice_ref', 'moeda', 'atualizado_em', 'atualizado_por'])}`,
+    [id, reg.tipo, reg.cents ?? null, reg.base ?? null, reg.ice_ref || null, reg.moeda || null, agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Map(contrato_id → [{ mes, fracao }]) dos contratos com a entrega dividida em meses. */
+  async function contratosDistribuicao() {
+    const r = await q('SELECT contrato_id, mes, fracao FROM sscrop_contratos_distribuicao ORDER BY contrato_id, mes');
+    const m = new Map();
+    for (const x of r) {
+      const id = Number(x.contrato_id);
+      if (!m.has(id)) m.set(id, []);
+      m.get(id).push({ mes: x.mes, fracao: Number(x.fracao) });
+    }
+    return m;
+  }
+
+  /** Grava a divisão da entrega do contrato (substitui a anterior; vazia apaga). Apaga o mês único do contrato. */
+  async function salvarContratoDistribuicao(contratoId, partes, usuario) {
+    const id = Number(contratoId);
+    await q('DELETE FROM sscrop_contratos_distribuicao WHERE contrato_id = ?', [id]);
+    await q('DELETE FROM sscrop_contratos_mes WHERE contrato_id = ?', [id]);
+    const quem = quemDe(usuario); const em = agoraISO();
+    for (const p of partes || []) {
+      // eslint-disable-next-line no-await-in-loop
+      await q('INSERT INTO sscrop_contratos_distribuicao (contrato_id, mes, fracao, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)',
+        [id, p.mes, String(p.fracao), em, quem]);
+    }
+  }
+
+  async function desfazerContratosMes(ids) {
+    const lista = (ids || []).map(Number).filter(Number.isInteger);
+    if (!lista.length) return 0;
+    await q(`DELETE FROM sscrop_contratos_mes WHERE contrato_id IN (${lista.map(() => '?').join(', ')})`, lista);
+    await q(`DELETE FROM sscrop_contratos_distribuicao WHERE contrato_id IN (${lista.map(() => '?').join(', ')})`, lista);
+    return lista.length;
+  }
+
+  async function comprasFixadas(safraId) {
+    const r = await q('SELECT id, fornecedor, cultura, mes, moeda, valor, cambio, criado_em, criado_por FROM sscrop_compras_fixadas WHERE safra_id = ? ORDER BY fornecedor, mes', [Number(safraId)]);
+    return r.map((x) => ({ ...x, cultura: x.cultura || 'Algodão', valor: Number(x.valor), cambio: x.cambio == null ? null : Number(x.cambio) }));
+  }
+
+  async function salvarCompraFixada({ id, safraId, fornecedor, cultura, mes, moeda, valor, cambio }, usuario) {
+    const chave = id || crypto.randomUUID();
+    await q(`INSERT INTO sscrop_compras_fixadas (id, safra_id, fornecedor, cultura, mes, moeda, valor, cambio, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ${upsertSql('id', ['fornecedor', 'cultura', 'mes', 'moeda', 'valor', 'cambio'])}`, [chave, Number(safraId), fornecedor, cultura || 'Algodão', mes, moeda, String(valor), cambio ?? null, agoraISO(), quemDe(usuario)]);
+    return chave;
+  }
+
+  async function excluirCompraFixada(id) {
+    await q('DELETE FROM sscrop_compras_fixadas WHERE id = ?', [String(id)]);
+  }
+
+  return {
+    gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
+    colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, contratosVenda, cotacoesDolar,
+    notasComXml, notasSemXml, marcarXml, andamentoXml, itensNotasCompra, filtrosNotasCompra,
+    deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
+    financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,
+    reclassificacoes, parcelasDosLancamentos, confirmarSafra, desfazerConfirmacao, desfazerPorAutor,
+    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
+    desfazerContratosMes, contratosDistribuicao, salvarContratoDistribuicao, comprasFixadas, salvarCompraFixada, excluirCompraFixada,
+  };
 }
 
 module.exports = { criarRepo, idsDe };
