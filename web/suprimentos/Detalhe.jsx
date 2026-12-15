@@ -5,7 +5,7 @@ import { DadosMaquina } from './Formulario';
 import { TabelaSaldos, Recebimentos, AcoesEnvio, ItensEnvio, EtiquetaSituacao, STATUS_ENVIO } from './Logistica';
 import {
   sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, TIPO_NOME,
-  entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM } from './base';
+  entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca } from './base';
 
 const R = (v) => fmtMoeda(v, 'R$');
 const tamanho = (b) => (b > 1048576 ? `${fmtNum(b / 1048576, 1)} MB` : `${fmtNum(b / 1024, 0)} kB`);
@@ -412,6 +412,7 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
   const fechada = c.status === 'fechada';
   const [novo, setNovo] = useState({ nome: '', documento: '', email: '' });
   const [sugestoes, setSugestoes] = useState([]);
+  const [listaForn, setListaForn] = useState(false);
   const [resp, setResp] = useState(null);
   useEffect(() => {
     if (novo.nome.trim().length < 3) { setSugestoes([]); return undefined; }
@@ -421,7 +422,6 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
   const adicionar = async () => {
     try { await postar(`/cotacoes/${c.id}/fornecedores`, novo); setNovo({ nome: '', documento: '', email: '' }); aoMudar(); } catch (x) { setErro(x.message); }
   };
-  const escolherSug = (nome) => { const f = sugestoes.find((x) => x.nome === nome); if (f) setNovo((n) => ({ ...n, documento: f.documento || n.documento })); };
   const remover = async (f) => {
     if (!window.confirm(`Retirar ${f.nome} da cotação (e os preços dele)?`)) return;
     try { await postar(`/cotacoes/${c.id}/fornecedores/${f.id}/remover`); aoMudar(); } catch (x) { setErro(x.message); }
@@ -464,13 +464,28 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
         </table>
         {comprador && !fechada && (
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <label style={{ ...rotulo, flex: 2, minWidth: 220 }}>Fornecedor
-              <input list="sup-fornecedores" style={entrada} value={novo.nome} placeholder="Nome (busca nas notas de compra)" onChange={(e) => { setNovo((n) => ({ ...n, nome: e.target.value })); escolherSug(e.target.value); }} />
-              <datalist id="sup-fornecedores">{sugestoes.map((f) => <option key={`${f.nome}|${f.documento}`} value={f.nome}>{f.documento}</option>)}</datalist>
-            </label>
-            <label style={{ ...rotulo, flex: 1, minWidth: 160 }}>CNPJ<input style={entrada} value={novo.documento} onChange={(e) => setNovo((n) => ({ ...n, documento: e.target.value }))} /></label>
-            <label style={{ ...rotulo, flex: 1, minWidth: 180 }}>E-mail<input style={entrada} value={novo.email} onChange={(e) => setNovo((n) => ({ ...n, email: e.target.value }))} /></label>
-            <button type="button" style={{ ...s.botao, height: 40, padding: '0 16px' }} disabled={!novo.nome.trim()} onClick={adicionar}>Incluir fornecedor</button>
+            <div style={{ ...rotulo, flex: 2, minWidth: 260, position: 'relative' }}>Fornecedor
+              <CampoBusca value={novo.nome} placeholder="Buscar fornecedor: nome ou CNPJ (das notas de compra)"
+                onFocus={() => setListaForn(true)} onBlur={() => setTimeout(() => setListaForn(false), 200)}
+                onChange={(e) => { setNovo((n) => ({ ...n, nome: e.target.value })); setListaForn(true); }} />
+              {listaForn && novo.nome.trim().length >= 3 && sugestoes.length > 0 && (
+                <div style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, top: 'calc(100% + 6px)', background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12,
+                  boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 300, overflowY: 'auto', textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
+                  {sugestoes.map((f, k) => (
+                    <button key={`${f.nome}|${f.documento}`} type="button" onMouseDown={() => { setNovo((n) => ({ ...n, nome: f.nome, documento: f.documento || n.documento })); setListaForn(false); }}
+                      style={{ display: 'flex', alignItems: 'center', width: '100%', textAlign: 'left', gap: 12, padding: '9px 14px', border: 'none', borderBottom: `1px solid ${COR.linha}`,
+                        background: k === 0 ? '#fafbfa' : '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, color: COR.texto }}>
+                      <span style={{ flex: 1, minWidth: 0 }}>{f.nome}</span>
+                      <span style={{ color: COR.suave, fontSize: 12.5, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{f.documento || ''}</span>
+                      {f.ultima && <span style={{ color: COR.suave, fontSize: 12, whiteSpace: 'nowrap' }}>última compra {fmtData(f.ultima)}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <label style={{ ...rotulo, flex: 1, minWidth: 160 }}>CNPJ<input style={{ ...entrada, height: 44 }} value={novo.documento} onChange={(e) => setNovo((n) => ({ ...n, documento: e.target.value }))} /></label>
+            <label style={{ ...rotulo, flex: 1, minWidth: 180 }}>E-mail<input style={{ ...entrada, height: 44 }} value={novo.email} onChange={(e) => setNovo((n) => ({ ...n, email: e.target.value }))} /></label>
+            <button type="button" style={{ ...s.botao, height: 44, padding: '0 16px' }} disabled={!novo.nome.trim()} onClick={adicionar}>Incluir fornecedor</button>
           </div>
         )}
         {comprador && c.status === 'aberta' && nResp > 0 && nResp < c.fornecedores.length && (
