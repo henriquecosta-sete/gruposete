@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Kpi, Painel, TopoTela, useSincronizacao, naUrl } from '../ui';
-import { sup, postar, entrada, rotulo, botaoPeq, EtiquetaPrioridade, Etiqueta, PRIORIDADE_COR, TIPO_NOME, diasDesde, tdM } from './base';
+import { sup, postar, entrada, rotulo, botaoPeq, EtiquetaPrioridade, Etiqueta, PRIORIDADE_COR, TIPO_NOME, diasDesde } from './base';
 import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import PedidosAprovados from './PedidosAprovados';
@@ -10,7 +10,7 @@ import Logistica from './Logistica';
 /**
  * Suprimentos: o fluxo de compras. Solicitação (itens da SSCrop) → aprovação → cotação (planilha/PDF para os
  * fornecedores e upload das respostas) → mapa de cotações → pedido → aprovação por alçada → nota fiscal.
- * Login próprio do fluxo: usuários, papéis e alçadas cadastrados aqui.
+ * Login próprio do fluxo: usuários, papéis e alçadas cadastrados na tela Usuários (web/usuarios/).
  */
 
 const ORDEM_PRIORIDADE = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
@@ -37,63 +37,6 @@ export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' 
         <button type="submit" style={s.botao}>{configurar ? 'Criar administrador' : 'Entrar'}</button>
       </form>
     </div>
-  );
-}
-
-function Usuarios({ eu }) {
-  const [dados, setDados] = useState(null);
-  const [edit, setEdit] = useState(null);
-  const [erro, setErro] = useState('');
-  const carregar = () => sup('/usuarios').then(setDados).catch((e) => setErro(e.message));
-  useEffect(() => { carregar(); }, []);
-  const salvar = async () => {
-    setErro('');
-    try { await postar('/usuarios', edit); setEdit(null); carregar(); } catch (x) { setErro(x.message); }
-  };
-  if (!dados) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel>;
-  const papeis = Object.entries(dados.papeis);
-  return (
-    <Painel titulo="Usuários do fluxo de compras" subtitulo="Papéis: quem solicita, aprova solicitações, compra e aprova pedidos. Alçada: valor máximo (R$) de pedido que a pessoa aprova; vazio = sem limite."
-      acoes={<button type="button" style={s.botao} onClick={() => setEdit({ nome: '', email: '', senha: '', papeis: ['solicitante'], alcada: '', ativo: true })}>Novo usuário</button>}>
-      {erro && <div style={s.erro}>{erro}</div>}
-      {edit && (
-        <div style={{ background: COR.fundo, borderRadius: 12, padding: 16, marginBottom: 16 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-            <label style={rotulo}>Nome<input style={entrada} value={edit.nome} onChange={(e) => setEdit({ ...edit, nome: e.target.value })} /></label>
-            <label style={rotulo}>E-mail<input style={entrada} value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></label>
-            <label style={rotulo}>{edit.id ? 'Nova senha (deixe vazio para manter)' : 'Senha inicial'}<input style={entrada} type="password" autoComplete="new-password" value={edit.senha || ''} onChange={(e) => setEdit({ ...edit, senha: e.target.value })} /></label>
-            <label style={rotulo}>Alçada de pedido (R$)<input style={entrada} inputMode="decimal" value={edit.alcada ?? ''} placeholder="sem limite" onChange={(e) => setEdit({ ...edit, alcada: e.target.value })} /></label>
-          </div>
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', margin: '14px 0' }}>
-            {papeis.map(([k, v]) => (
-              <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14 }}>
-                <input type="checkbox" checked={edit.papeis.includes(k)} onChange={(e) => setEdit({ ...edit, papeis: e.target.checked ? [...edit.papeis, k] : edit.papeis.filter((x) => x !== k) })} />{v}
-              </label>
-            ))}
-            {edit.id && <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14, marginLeft: 'auto' }}><input type="checkbox" checked={edit.ativo} onChange={(e) => setEdit({ ...edit, ativo: e.target.checked })} />Ativo</label>}
-          </div>
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button type="button" style={s.botaoSec} onClick={() => setEdit(null)}>Cancelar</button>
-            <button type="button" style={s.botao} onClick={salvar}>Salvar</button>
-          </div>
-        </div>
-      )}
-      <table style={s.tabela}>
-        <thead><tr><th style={s.th}>Nome</th><th style={s.th}>E-mail</th><th style={s.th}>Papéis</th><th style={{ ...s.th, textAlign: 'right' }}>Alçada</th><th style={s.th}>Situação</th><th style={s.th} /></tr></thead>
-        <tbody>
-          {dados.usuarios.map((u) => (
-            <tr key={u.id}>
-              <td style={tdM}><b>{u.nome}</b>{u.id === eu.id ? <span style={{ color: COR.suave }}> (você)</span> : null}</td>
-              <td style={tdM}>{u.email}</td>
-              <td style={tdM}>{String(u.papeis || '').split(',').filter(Boolean).map((p) => dados.papeis[p]).join(', ')}</td>
-              <td style={{ ...tdM, ...s.num }}>{u.alcada == null ? 'sem limite' : fmtMoeda(u.alcada)}</td>
-              <td style={tdM}>{Number(u.ativo) ? <Etiqueta texto="Ativo" cor={COR.verdeForte} fundo={COR.verdeClaro} /> : <Etiqueta texto="Inativo" cor={COR.suave} fundo={COR.trilha} />}</td>
-              <td style={{ ...tdM, textAlign: 'right' }}><button type="button" style={botaoPeq} onClick={() => setEdit({ ...u, senha: '', papeis: String(u.papeis || '').split(',').filter(Boolean), alcada: u.alcada == null ? '' : String(Number(u.alcada)).replace('.', ','), ativo: Boolean(Number(u.ativo)) })}>Editar</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Painel>
   );
 }
 
@@ -125,7 +68,8 @@ export default function Suprimentos() {
   const [sessao, setSessao] = useState(null);
   const [cad, setCad] = useState(null);
   const [painel, setPainel] = useState(null);
-  const [aba, setAba] = useState(() => naUrl().get('aba') || 'fluxo');
+  // (a aba Usuários virou a tela Usuários do menu principal: web/usuarios/)
+  const [aba, setAba] = useState(() => { const a = naUrl().get('aba'); return a && a !== 'usuarios' ? a : 'fluxo'; });
   const [aberta, setAberta] = useState(() => naUrl().get('sol') || null);
   const [editando, setEditando] = useState(null);
   const [busca, setBusca] = useState('');
@@ -181,12 +125,10 @@ export default function Suprimentos() {
         {(pode('solicitante') || pode('comprador')) && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
         <button type="button" style={estiloAba(aba === 'aprovados')} onClick={() => { setAba('aprovados'); setAberta(null); setEditando(null); }}>Pedidos aprovados · NF{semNf ? ` (${semNf} sem NF)` : ''}</button>
         <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio{nLog ? ` (${nLog})` : ''}</button>
-        {pode('admin') && <button type="button" style={estiloAba(aba === 'usuarios')} onClick={() => { setAba('usuarios'); setAberta(null); }}>Usuários</button>}
         <span style={{ marginLeft: 'auto', fontSize: 13, color: COR.suave }}>{eu.nome} · {eu.papeis.map((p) => cad?.papeis?.[p] || p).join(', ')}{eu.alcada != null ? ` · alçada ${fmtMoeda(eu.alcada)}` : ''}</span>
         <button type="button" style={botaoPeq} onClick={sair}>Sair</button>
       </div>
 
-      {aba === 'usuarios' && <Usuarios eu={eu} />}
       {aba === 'logistica' && <Logistica eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {aba === 'aprovados' && <PedidosAprovados eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {(aba === 'nova' || editando) && (

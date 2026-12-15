@@ -21,6 +21,7 @@
  *     podeReclassificarSafra: (usuario) => usuario.admin === true,         // opcional: quem reclassifica a safra (padrão: = financeiro)
  *     podeVerLavouras: (usuario) => true,                                  // opcional: quem vê Lavouras (padrão: todos)
  *     podeVerSuprimentos: (usuario) => true,                               // opcional: quem vê o menu Suprimentos (padrão: todos)
+ *     podeAdministrar: (usuario) => true,                                  // opcional: quem vê o menu Usuários (padrão: todos)
  *     emSegundoPlano: (promessa) => waitUntil(promessa),                   // opcional: serverless (sincronização do botão)
  *     cargaCompletaNoBotao: false,                                         // opcional: botão só faz a carga do dia a dia
  *   });
@@ -58,6 +59,8 @@ function criarModuloSscrop(opcoes = {}) {
   // Quem vê as telas Lavouras e Suprimentos (padrão: todos; o site publicado restringe pelos papéis do usuário).
   const podeVerLavouras = typeof opcoes.podeVerLavouras === 'function' ? opcoes.podeVerLavouras : () => true;
   const podeVerSuprimentos = typeof opcoes.podeVerSuprimentos === 'function' ? opcoes.podeVerSuprimentos : () => true;
+  // Quem vê o menu Usuários (padrão: todos; as rotas de usuários exigem o papel de administrador do fluxo).
+  const podeAdministrar = typeof opcoes.podeAdministrar === 'function' ? opcoes.podeAdministrar : () => true;
   // Mantém viva a sincronização iniciada pelo botão depois da resposta (no serverless: waitUntil da Vercel).
   const emSegundoPlano = typeof opcoes.emSegundoPlano === 'function' ? opcoes.emSegundoPlano : () => {};
   // false: o botão "Sincronizar agora" faz só a carga do dia a dia (a completa não cabe no tempo de uma função).
@@ -121,6 +124,7 @@ function criarModuloSscrop(opcoes = {}) {
       pode_sincronizar: Boolean(await podeSincronizar(req.sscropUsuario)),
       pode_ver_lavouras: Boolean(await podeVerLavouras(req.sscropUsuario)),
       pode_ver_suprimentos: Boolean(await podeVerSuprimentos(req.sscropUsuario)),
+      pode_administrar: Boolean(await podeAdministrar(req.sscropUsuario)),
       pode_apontar_colheita: Boolean(await podeFecharTalhao(req.sscropUsuario)),
       pode_ver_contratos: Boolean(await podeVerContratos(req.sscropUsuario)),
       pode_ver_compras: Boolean(await podeVerCompras(req.sscropUsuario)),

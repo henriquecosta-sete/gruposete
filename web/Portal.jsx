@@ -85,8 +85,8 @@ export default function Portal() {
       {login ? <main><Entrar configurar={login.configurar} aoEntrar={carregar} titulo="Entrar no Portal Grupo Sete" /></main>
         : <main>{Tela ? <Tela key={atual.id} /> : status && !liberadas.length && (
           <div style={{ maxWidth: 520, margin: '60px auto', textAlign: 'center', color: COR.suave, fontSize: 15 }}>
-            Seu usuário ainda não tem acesso a nenhuma tela. Peça ao administrador para marcar os papéis em
-            Suprimentos › Usuários.
+            Seu usuário ainda não tem acesso a nenhuma tela. Peça ao administrador para marcar os seus papéis na
+            tela Usuários.
           </div>
         )}</main>}
     </div>

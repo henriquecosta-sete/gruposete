@@ -9,6 +9,7 @@ import Contratos from './contratos/Contratos';
 import Compras from './compras/Compras';
 import Financeiro from './financeiro/Financeiro';
 import Suprimentos from './suprimentos/Suprimentos';
+import Usuarios from './usuarios/Usuarios';
 
 export const TELAS = [
   { id: 'lavouras', titulo: 'Lavouras', componente: Lavouras, permissao: 'pode_ver_lavouras' },
@@ -17,4 +18,6 @@ export const TELAS = [
   { id: 'financeiro', titulo: 'Financeiro', componente: Financeiro, permissao: 'pode_ver_financeiro' },
   // login próprio do fluxo de compras (usuários e papéis cadastrados na tela; no site publicado vale para o portal todo)
   { id: 'suprimentos', titulo: 'Suprimentos', componente: Suprimentos, permissao: 'pode_ver_suprimentos' },
+  // cadastro de usuários e papéis (as rotas exigem o papel de administrador)
+  { id: 'usuarios', titulo: 'Usuários', componente: Usuarios, permissao: 'pode_administrar' },
 ];

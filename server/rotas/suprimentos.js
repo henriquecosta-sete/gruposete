@@ -149,7 +149,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
 
   // --- usuários (admin)
   const papeisValidos = (lista) => [].concat(lista || []).map(String).filter((p) => p in F.PAPEIS).join(',');
-  router.get('/sup/usuarios', logado(async (req, res) => res.json({ usuarios: await repo.usuarios.listar(), papeis: F.PAPEIS }), 'admin'));
+  router.get('/sup/usuarios', logado(async (req, res) => res.json({ usuarios: await repo.usuarios.listar(), papeis: F.PAPEIS, papeis_suprimentos: F.PAPEIS_SUPRIMENTOS }), 'admin'));
   router.post('/sup/usuarios', logado(async (req, res) => {
     const b = req.body || {};
     const email = String(b.email || '').trim().toLowerCase();

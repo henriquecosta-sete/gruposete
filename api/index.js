@@ -45,6 +45,7 @@ async function montar() {
     podeVerCompras: tem('financeiro'),
     podeVerFinanceiro: tem('financeiro'),
     podeReclassificarSafra: tem('financeiro'),
+    podeAdministrar: tem('admin'),
     podeVerSuprimentos: (u) => Boolean(u && F.PAPEIS_SUPRIMENTOS.some((p) => F.papeisDe(u).has(p))),
     emSegundoPlano: (promessa) => waitUntil(promessa),
     cargaCompletaNoBotao: false,

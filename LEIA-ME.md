@@ -103,7 +103,7 @@ Painel em Compras (e `GET /compras/excecoes`, com `&formato=csv` para baixar): p
 ## Suprimentos (fluxo de compras)
 
 Tela `?tela=suprimentos`, com **login próprio do fluxo** (cookie `gs_sup`, senha com scrypt, sessão de 7 dias). No
-primeiro acesso a tela pede o administrador; depois ele cadastra os usuários em **Usuários**, com os papéis
+primeiro acesso a tela pede o administrador; depois ele cadastra os usuários na tela **Usuários** do menu (só para o administrador), com os papéis
 (solicitante, aprova solicitações, comprador, aprova pedidos, almoxarife, administrador) e a **alçada** (valor máximo em R$ de
 pedido que a pessoa aprova; vazio = sem limite). Tabelas `sup_*` no banco do portal; nada é gravado na SSCrop.
 
@@ -348,9 +348,9 @@ portal conecta como `postgres` e tem acesso total.
 rodam na função `api/index.js`, com o banco do Supabase. O `index.js` é só o módulo; quem monta o servidor na Vercel é
 o `api/index.js`.
 
-- **Login obrigatório** com os usuários de Suprimentos (Suprimentos › Usuários; o cookie de sessão é o mesmo). Sem
+- **Login obrigatório** com os usuários do portal (tela Usuários; são os mesmos do fluxo de compras e o cookie de sessão é o mesmo). Sem
   sessão, a tela pede e-mail e senha; as rotas respondem 401.
-- **Papéis por tela** (no cadastro de usuários): **Lavouras** (ver e apontar a colheita), **Comercial** (Contratos),
+- **Papéis por tela** (tela **Usuários** do menu, só para o administrador): **Lavouras** (ver e apontar a colheita), **Comercial** (Contratos),
   **Financeiro** (Compras, Financeiro e reclassificar a safra); a tela Suprimentos aparece para quem tem algum papel
   do fluxo de compras. O **administrador** vê tudo e é o único que sincroniza.
 - **Sincronização**: o botão e o cron diário da Vercel (`/api/cron/sincronizar`, 9h UTC = 6h em Brasília) fazem só a
