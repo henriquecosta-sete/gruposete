@@ -240,7 +240,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     for (const p of peds) {
       // eslint-disable-next-line no-await-in-loop
       pedidos.push({ ...p, codigo: F.numeroFmt('PC', p.numero), itens: await repo.pedidos.itens(p.id), nota: p.nota_chave ? await repo.nota(p.nota_chave) : null,
-        pode_aprovar: p.status === 'em_aprovacao' && F.podeAprovarPedido(u, p.valor_brl) });
+        pode_aprovar: p.status === 'em_aprovacao' && F.podeAprovarPedido(u, p.valor_brl),
+        pode_reenviar: p.status === 'em_aprovacao' && F.tem(u, 'comprador') });
     }
     const etapa = F.etapaDe(s, cot, peds);
     const dono = s.solicitante_id === u.id;
@@ -252,6 +253,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       // excluir: o administrador enquanto não há pedido aprovado; quem pediu, enquanto não foi aprovada
       excluir: !peds.some((p) => ['aprovado', 'faturado'].includes(p.status))
         && (F.tem(u, 'admin') || (dono && ['rascunho', 'em_aprovacao', 'reprovada'].includes(s.status))),
+      reenviar: s.status === 'em_aprovacao' && (dono || F.tem(u, 'admin')),
       cotar: s.status === 'aprovada' && !cot && F.tem(u, 'comprador'),
       comprar: Boolean(cot) && F.tem(u, 'comprador'),
     };
@@ -729,20 +731,30 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
   /** Endereço do portal para os links: PORTAL_URL ou o da requisição que disparou o e-mail. */
   const origemPortal = (req) => (process.env.PORTAL_URL || `${String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0]}://${req.get('host')}`).replace(/\/+$/, '');
 
-  /** O que vai para aprovação: dados para o e-mail e para a página do link. */
+  /**
+   * O que vai para aprovação, no layout do quadro "Solicitação · itens" do portal: campos (rótulo, valor; `pill` =
+   * prioridade em etiqueta; `largo` = ocupa duas colunas) e a tabela de itens. Serve ao e-mail e à página do link.
+   */
+  const PRIO_COR = { baixa: ['#eef1ee', '#5f6b63'], normal: ['#e6efff', '#2853a8'], alta: ['#fff1dc', '#9a5800'], urgente: ['#fdecea', '#b3261e'] };
   async function resumoAprovacao(tipo, alvoId) {
+    const cad = await repo.cadastros();
+    const nomeDe = (lista, id) => (cad[lista] || []).find((x) => String(x.id) === String(id))?.nome || '';
+    const equipamento = (s) => s.imobilizado_codigo && { rotulo: 'Equipamento', valor: [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · '), largo: true };
     if (tipo === 'solicitacao') {
       const s = await repo.solicitacoes.obter(alvoId);
       if (!s) return null;
-      const [itens, cad] = await Promise.all([repo.solicitacoes.itens(s.id), repo.cadastros()]);
-      const nomeDe = (lista, id) => (cad[lista] || []).find((x) => String(x.id) === String(id))?.nome || '';
+      const itens = await repo.solicitacoes.itens(s.id);
       return { tipo, s, emAprovacao: s.status === 'em_aprovacao', codigo: F.numeroFmt('SC', s.numero), titulo: `Aprovação da solicitação ${F.numeroFmt('SC', s.numero)}`,
+        secao: 'Solicitação · itens', sub: `${itens.length} ${itens.length === 1 ? 'item' : 'itens'}`,
         decisao: s.aprovado_por ? { status: s.status, quem: s.aprovador, em: s.aprovado_em } : null,
-        dados: [['Solicitante', s.solicitante], ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'], ['Safra', s.safra_id ? nomeDe('safras', s.safra_id) || '–' : '–'],
-          ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade], ['Necessário até', s.necessidade_em ? dataBr(s.necessidade_em) : '–'],
-          s.imobilizado_codigo && ['Equipamento', [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · ')], s.observacao && ['Observação', s.observacao]].filter(Boolean),
-        colunas: ['#', 'Código', 'Descrição', 'Quantidade'],
-        linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao + (it.observacao ? ` (${it.observacao})` : ''), `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`]),
+        dados: [{ rotulo: 'Prioridade', valor: F.PRIORIDADES[s.prioridade] || s.prioridade, pill: s.prioridade }, { rotulo: 'Tipo', valor: F.TIPOS[s.tipo] || s.tipo },
+          { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, s.safra_id && { rotulo: 'Safra', valor: nomeDe('safras', s.safra_id) || '–' },
+          s.tipo === 'estoque' && { rotulo: 'Ponto de estoque', valor: nomeDe('pontos_estoque', s.ponto_estoque_id) || '–' },
+          s.tipo === 'aplicacao' && (equipamento(s) || { rotulo: 'Equipamento', valor: '–', largo: true }),
+          { rotulo: 'Necessário até', valor: s.necessidade_em ? dataBr(s.necessidade_em) : '–' }, { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
+        observacao: s.observacao,
+        colunas: [{ t: '#' }, { t: 'Código', cinza: true }, { t: 'Descrição' }, { t: 'Quantidade', dir: true }, { t: 'Observação' }],
+        linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`.trim(), it.observacao || '']),
         total: null };
     }
     const p = await repo.pedidos.obter(alvoId);
@@ -751,31 +763,61 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     const quem = p.aprovado_por ? await repo.usuarios.porId(p.aprovado_por) : null;
     const m = p.moeda || 'R$';
     return { tipo, p, s, emAprovacao: p.status === 'em_aprovacao', codigo: F.numeroFmt('PC', p.numero), titulo: `Aprovação do pedido ${F.numeroFmt('PC', p.numero)}`,
+      secao: `Pedido ${F.numeroFmt('PC', p.numero)} · itens`, sub: `${itens.length} ${itens.length === 1 ? 'item' : 'itens'} · solicitação ${F.numeroFmt('SC', s.numero)}`,
       decisao: p.aprovado_por ? { status: p.status, quem: quem?.nome, em: p.aprovado_em } : null,
-      dados: [['Fornecedor', `${p.fornecedor}${p.documento ? ` (${p.documento})` : ''}`], ['Valor', `${m} ${fmtBr(p.valor_total)}${m !== 'R$' && p.valor_brl != null ? ` (R$ ${fmtBr(p.valor_brl)})` : ''}`],
-        ['Condição de pagamento', p.condicao_pagamento || '–'], ['Prazo de entrega', p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dia(s)` : '–'],
-        ['Frete', [p.frete, Number(p.valor_frete) ? `${m} ${fmtBr(p.valor_frete)}` : null].filter(Boolean).join(' · ') || '–'],
-        ['Solicitação', `${F.numeroFmt('SC', s.numero)} · ${s.solicitante || ''}`], s.imobilizado_codigo && ['Equipamento', [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · ')]].filter(Boolean),
-      colunas: ['#', 'Código', 'Descrição', 'Quantidade', 'Unitário', 'Total'],
-      linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao + (it.marca ? ` (${it.marca})` : ''), `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`,
+      dados: [{ rotulo: 'Fornecedor', valor: `${p.fornecedor}${p.documento ? ` · ${p.documento}` : ''}`, largo: true },
+        { rotulo: 'Valor do pedido', valor: `${m} ${fmtBr(p.valor_total)}${m !== 'R$' && p.valor_brl != null ? ` (R$ ${fmtBr(p.valor_brl)})` : ''}` },
+        { rotulo: 'Prioridade', valor: F.PRIORIDADES[s.prioridade] || s.prioridade, pill: s.prioridade },
+        { rotulo: 'Condição de pagamento', valor: p.condicao_pagamento || '–' }, { rotulo: 'Prazo de entrega', valor: p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dia(s)` : '–' },
+        { rotulo: 'Frete', valor: [p.frete, Number(p.valor_frete) ? `${m} ${fmtBr(p.valor_frete)}` : null].filter(Boolean).join(' · ') || '–' },
+        { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, equipamento(s), { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
+      observacao: null,
+      colunas: [{ t: '#' }, { t: 'Código', cinza: true }, { t: 'Descrição' }, { t: 'Quantidade', dir: true }, { t: 'Unitário', dir: true }, { t: 'Total', dir: true }],
+      linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao + (it.marca ? ` · ${it.marca}` : ''), `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`.trim(),
         `${m} ${fmtBr(it.preco_unitario)}`, `${m} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}`]),
       total: `${m} ${fmtBr(p.valor_total)}` };
   }
 
-  /** Corpo do e-mail (HTML simples, estilos na linha: os leitores de e-mail ignoram <style>). */
+  /** Campos em linhas de 4 colunas (o largo ocupa 2), como o quadro do portal. */
+  const linhasDeCampos = (dados) => {
+    const linhas = []; let atual = []; let ocup = 0;
+    for (const d of dados) {
+      const n = d.largo ? 2 : 1;
+      if (ocup + n > 4) { linhas.push(atual); atual = []; ocup = 0; }
+      atual.push(d); ocup += n;
+    }
+    if (atual.length) linhas.push(atual);
+    return linhas;
+  };
+  const valorCampo = (d) => (d.pill ? `<span style="display:inline-block;padding:2px 10px;border-radius:999px;background:${(PRIO_COR[d.pill] || PRIO_COR.normal)[0]};color:${(PRIO_COR[d.pill] || PRIO_COR.normal)[1]};font-weight:700;font-size:13px">${esc(d.valor)}</span>` : esc(d.valor));
+
+  /** Quadro (campos + itens) com estilos na linha: serve ao e-mail (os leitores ignoram <style>) e à página do link. */
+  function quadroHtml(r, { max = Infinity } = {}) {
+    const rot = 'font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.06em;padding-bottom:3px';
+    const campos = linhasDeCampos(r.dados).map((l) => `<tr>${l.map((d) => `<td colspan="${d.largo ? 2 : 1}" style="width:${d.largo ? 50 : 25}%;padding:8px 10px;vertical-align:top">
+<div style="${rot}">${esc(d.rotulo)}</div><div style="font-size:15px;font-weight:600;color:#1c211d">${valorCampo(d)}</div></td>`).join('')}</tr>`).join('');
+    const th = (c) => `<th style="padding:10px 8px;border-bottom:1px solid #e4e9e4;font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.06em;text-align:${c.dir ? 'right' : 'left'}">${c.t}</th>`;
+    const td = (c, v) => `<td style="padding:11px 8px;border-bottom:1px solid #e4e9e4;font-size:14px;vertical-align:top;color:${c.cinza ? '#5f6b63' : '#1c211d'};text-align:${c.dir ? 'right' : 'left'}${c.dir ? ';white-space:nowrap' : ''}">${esc(v)}</td>`;
+    const linhas = r.linhas.slice(0, max).map((l) => `<tr>${l.map((v, i) => td(r.colunas[i], v)).join('')}</tr>`).join('');
+    return `<div style="border:1.5px solid #8fd16f;border-radius:14px;overflow:hidden;background:#fff">
+<div style="background:#f7faf5;padding:16px 20px"><div style="font-size:19px;font-weight:800;color:#1c211d">${esc(r.secao)}</div><div style="font-size:14px;color:#5f6b63;margin-top:2px">${esc(r.sub)}</div></div>
+<div style="padding:4px 18px 16px">
+<table role="presentation" style="width:100%;border-collapse:separate;background:#f4f7f4;border:1px solid #e4e9e4;border-radius:12px;padding:6px 8px;margin:10px 0 6px">${campos}</table>
+${r.observacao ? `<div style="font-size:13px;color:#5f6b63;margin:6px 2px 0"><b>Observação:</b> ${esc(r.observacao)}</div>` : ''}
+<table style="width:100%;border-collapse:collapse;margin-top:12px"><tr>${r.colunas.map(th).join('')}</tr>${linhas}
+${r.total ? `<tr><td colspan="${r.colunas.length - 1}" style="padding:11px 8px;text-align:right;font-size:14px"><b>Total</b></td><td style="padding:11px 8px;text-align:right;font-size:15px;white-space:nowrap"><b>${esc(r.total)}</b></td></tr>` : ''}</table>
+${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6px">… e mais ${r.linhas.length - max} item(ns): veja todos na página de aprovação.</div>` : ''}
+</div></div>`;
+  }
+
+  /** Corpo do e-mail: saudação, o quadro e os botões. */
   function htmlEmail(r, u, url) {
-    const td = 'padding:6px 8px;border-bottom:1px solid #e3e8e4;font-size:13px;vertical-align:top';
-    const max = 25;
-    const linhas = r.linhas.slice(0, max).map((l) => `<tr>${l.map((v, i) => `<td style="${td}${i >= 3 ? ';text-align:right;white-space:nowrap' : ''}">${esc(v)}</td>`).join('')}</tr>`).join('');
-    const botao = (texto, href, cor) => `<a href="${href}" style="display:inline-block;padding:12px 26px;border-radius:8px;background:${cor};color:#fff;font-weight:700;font-size:15px;text-decoration:none;margin-right:10px">${texto}</a>`;
-    return `<div style="font-family:Arial,Helvetica,sans-serif;color:#1d2a22;max-width:640px;margin:0 auto">
+    const botao = (texto, href, cor) => `<a href="${href}" style="display:inline-block;padding:12px 28px;border-radius:10px;background:${cor};color:#fff;font-weight:700;font-size:15px;text-decoration:none;margin-right:10px">${texto}</a>`;
+    return `<div style="font-family:Arial,Helvetica,sans-serif;color:#1c211d;max-width:760px;margin:0 auto;background:#f4f7f4;padding:20px">
 <div style="font-size:13px;color:#5f6b63;margin-bottom:4px">Portal Grupo Sete · fluxo de compras</div>
-<h2 style="margin:0 0 12px;font-size:20px">${esc(r.titulo)}</h2>
-<p style="margin:0 0 14px;font-size:14px">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
-<table style="border-collapse:collapse;width:100%;margin-bottom:14px">${r.dados.map(([k, v]) => `<tr><td style="${td};color:#5f6b63;width:170px">${esc(k)}</td><td style="${td}"><b>${esc(v)}</b></td></tr>`).join('')}</table>
-<table style="border-collapse:collapse;width:100%;margin-bottom:6px"><tr>${r.colunas.map((c, i) => `<th style="${td};background:#eef5ea;text-align:${i >= 3 ? 'right' : 'left'};font-size:11px;text-transform:uppercase">${c}</th>`).join('')}</tr>${linhas}
-${r.total ? `<tr><td colspan="${r.colunas.length - 1}" style="${td};text-align:right"><b>Total</b></td><td style="${td};text-align:right;white-space:nowrap"><b>${esc(r.total)}</b></td></tr>` : ''}</table>
-${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63">… e mais ${r.linhas.length - max} item(ns): veja todos na página de aprovação.</div>` : ''}
+<h2 style="margin:0 0 6px;font-size:21px">${esc(r.titulo)}</h2>
+<p style="margin:0 0 16px;font-size:14px">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
+${quadroHtml(r, { max: 25 })}
 <div style="margin:22px 0 10px">${botao('Aprovar', `${url}?acao=aprovar`, '#3c8f25')}${botao('Reprovar', `${url}?acao=reprovar`, '#b3261e')}</div>
 <p style="font-size:12px;color:#5f6b63;margin:14px 0 0">Os botões abrem uma página para você confirmar a decisão. O link é só seu, vale por 7 dias e pode ser usado uma vez.
 Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este e-mail.</p></div>`;
@@ -788,7 +830,7 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
   async function notificarAprovacao(req, tipo, alvoId) {
     try {
       const r = await resumoAprovacao(tipo, alvoId);
-      if (!r || !r.emAprovacao) return 0;
+      if (!r || !r.emAprovacao) return { enviados: [], falhas: [] };
       const todos = (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && /^\S+@\S+\.\S+$/.test(String(u.email || '')));
       const quem = todos.filter((u) => (tipo === 'solicitacao'
         ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
@@ -797,13 +839,14 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
       const envios = await Promise.all(quem.map(async (u) => {
         const token = crypto.randomBytes(32).toString('base64url');
         await repo.aprovacaoEmail.criar(hashToken(token), tipo, alvoId, u.id);
-        return enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token),
+        const env = await enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token),
           texto: `${r.titulo}\nAbra para aprovar ou reprovar: ${base}${token}` }, logger);
+        return { nome: u.nome, ok: env.ok };
       }));
-      return envios.filter((x) => x.ok).length;
+      return { enviados: envios.filter((x) => x.ok).map((x) => x.nome), falhas: envios.filter((x) => !x.ok).map((x) => x.nome) };
     } catch (e) {
       logger.error(`[aprovação por e-mail] ${e.message}`);
-      return 0;
+      return { enviados: [], falhas: [], erro: e.message };
     }
   }
 
@@ -828,19 +871,41 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
   /** Página do link (sem login): resumo e os botões para confirmar. */
   const paginaLink = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${esc(titulo)}</title>
-<style>body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;background:#f4f6f3;margin:0;padding:24px 14px;font-size:14px}
-.cx{max-width:720px;margin:0 auto;background:#fff;border:1px solid #dfe5e0;border-radius:14px;padding:22px 24px}.topo{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px}
+<style>body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1c211d;background:#f4f7f4;margin:0;padding:24px 14px;font-size:14px}
+.cx{max-width:820px;margin:0 auto}.topo{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px}
 .topo img{height:46px}.marca{font-size:12px;color:#5f6b63}h1{font-size:20px;margin:4px 0 14px}
-.dados{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px 18px;margin-bottom:14px}.dados b{display:block;font-size:10.5px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
-table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;border-bottom:1px solid #e3e8e4;text-align:left;vertical-align:top;font-size:13px}th{font-size:11px;text-transform:uppercase;color:#5f6b63;background:#f7faf6}
-.n{text-align:right;white-space:nowrap}textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2cb;border-radius:10px;padding:8px 10px;font:inherit;margin:16px 0 10px}
+textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2cb;border-radius:10px;padding:8px 10px;font:inherit;margin:16px 0 10px}
 .bt{border:0;border-radius:10px;padding:12px 24px;font-weight:700;font-size:15px;color:#fff;cursor:pointer;margin-right:8px}.ap{background:#3c8f25}.rp{background:#b3261e}
 .msg{padding:12px 14px;border-radius:10px;background:#f7faf6;border:1px solid #dfe5e0;margin-top:14px}.erro{background:#fdecea;border-color:#f3c4bf;color:#8c1d18}.ok{background:#eaf6e4;border-color:#bfe0b0;color:#2b6a1a}
 .pe{font-size:12px;color:#5f6b63;margin-top:14px}</style></head><body><div class="cx"><div class="topo"><div class="marca">Portal Grupo Sete · fluxo de compras</div>${logoSrc ? `<img src="${logoSrc}" alt="Faz Sete">` : ''}</div>${corpo}</div></body></html>`;
 
-  const quadroResumo = (r) => `<h1>${esc(r.titulo)}</h1><div class="dados">${r.dados.map(([k, v]) => `<div><b>${esc(k)}</b>${esc(v)}</div>`).join('')}</div>
-<table><thead><tr>${r.colunas.map((c, i) => `<th${i >= 3 ? ' class="n"' : ''}>${c}</th>`).join('')}</tr></thead><tbody>${r.linhas.map((l) => `<tr>${l.map((v, i) => `<td${i >= 3 ? ' class="n"' : ''}>${esc(v)}</td>`).join('')}</tr>`).join('')}
-${r.total ? `<tr><td colspan="${r.colunas.length - 1}" class="n"><b>Total</b></td><td class="n"><b>${esc(r.total)}</b></td></tr>` : ''}</tbody></table>`;
+  const quadroResumo = (r) => `<h1>${esc(r.titulo)}</h1>${quadroHtml(r)}`;
+
+  /** Reenvia o e-mail de aprovação (link novo para cada aprovador; os anteriores continuam valendo até a decisão). */
+  const respostaReenvio = (res, r) => {
+    if (r.erro) return res.status(500).json({ error: `Não foi possível reenviar: ${r.erro}` });
+    if (!r.enviados.length) {
+      return res.status(409).json({ error: r.falhas.length ? `O e-mail não saiu para: ${r.falhas.join(', ')}. Confira a configuração do e-mail (SMTP).`
+        : 'Nenhum aprovador ativo com e-mail cadastrado para este item. Confira a tela Usuários.' });
+    }
+    return res.json({ ok: true, enviados: r.enviados, falhas: r.falhas });
+  };
+  router.post('/sup/solicitacoes/:id/reenviar-aprovacao', logado(async (req, res) => {
+    const d = await detalhe(req.params.id, req.sup);
+    if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    if (!d.acoes.reenviar) return res.status(403).json({ error: 'Só dá para reenviar enquanto a solicitação está em aprovação (quem pediu ou o administrador).' });
+    const r = await notificarAprovacao(req, 'solicitacao', req.params.id);
+    if (r.enviados.length) await repo.historico.add(req.params.id, 'aprovacao', `Aprovação reenviada por e-mail para ${r.enviados.join(', ')}`, req.sup);
+    return respostaReenvio(res, r);
+  }));
+  router.post('/sup/pedidos/:id/reenviar-aprovacao', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    if (p.status !== 'em_aprovacao') return res.status(409).json({ error: 'Este pedido não está em aprovação.' });
+    const r = await notificarAprovacao(req, 'pedido', p.id);
+    if (r.enviados.length) await repo.historico.add(p.solicitacao_id, 'aprovacao_pedido', `Aprovação do pedido ${F.numeroFmt('PC', p.numero)} reenviada por e-mail para ${r.enviados.join(', ')}`, req.sup);
+    return respostaReenvio(res, r);
+  }, 'comprador'));
 
   router.get('/sup/email/:token', rota(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

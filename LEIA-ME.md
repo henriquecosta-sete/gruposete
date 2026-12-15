@@ -160,7 +160,10 @@ uso único, vence em 7 dias e só o hash fica no banco (`sup_aprovacao_email`); 
 papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). A decisão entra no histórico com
 "(pelo e-mail)". As regras são as mesmas do portal (`decidirSolicitacao` e `decidirPedido`). Envio por SMTP
 (`server/email.js`, variáveis `SMTP_*` no `.env.example`); sem `SMTP_HOST` fica em modo teste e grava os e-mails
-em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links.
+em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links. O e-mail e a página do link
+usam o layout do quadro "Solicitação · itens" do portal. **Reenviar para aprovação** (botão na solicitação em
+aprovação, para quem pediu ou o administrador; no pedido em aprovação, para o comprador) manda um link novo a cada
+aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovacao`, `/sup/pedidos/:id/reenviar-aprovacao`).
 
 Arquivos: `server/rotas/suprimentos.js` (rotas em `/sup`, JSON de até 15 MB só nelas, para os arquivos em base64),
 `server/suprimentos/fluxo.js` (regras puras: etapas, mapa, alçada, sugestão de NF), `server/suprimentos/repo.js`

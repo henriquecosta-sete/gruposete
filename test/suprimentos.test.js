@@ -135,6 +135,13 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/acao`, { acao: 'aprovar' })).status, 403); // não aprova a própria
     // aprovação por e-mail: um link para cada aprovador (o administrador também aprova; quem pediu não recebe)
     assert.deepEqual(emails.filter((e) => e.assunto.includes('SC-00002')).map((e) => e.para).sort(), ['adm@x.com', 'apr@x.com']);
+    // reenviar: quem pediu (ou o administrador), enquanto em aprovação; link novo para cada aprovador
+    const antes = emails.length;
+    const re = await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {});
+    assert.equal(re.status, 200);
+    assert.deepEqual(re.corpo.enviados.sort(), ['Adm', 'apr@x.com']);
+    assert.equal(emails.length, antes + 2);
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 403);
     const linkApr = linkDe('apr@x.com', 'SC-00002');
     const pag = await chamar('x', 'GET', linkApr);
     assert.equal(pag.status, 200);
