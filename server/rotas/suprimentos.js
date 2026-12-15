@@ -739,7 +739,13 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
   async function resumoAprovacao(tipo, alvoId) {
     const cad = await repo.cadastros();
     const nomeDe = (lista, id) => (cad[lista] || []).find((x) => String(x.id) === String(id))?.nome || '';
-    const equipamento = (s) => s.imobilizado_codigo && { rotulo: 'Equipamento', valor: [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · '), largo: true };
+    // equipamento: o cadastro da máquina (descrição, código, tipo, marca, chassi, ano), como no PDF
+    const equipamento = async (s) => {
+      if (!s.imobilizado_id && !s.imobilizado_codigo && !s.imobilizado_descricao) return null;
+      const m = (s.imobilizado_id && (await repo.maquina(s.imobilizado_id))) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao };
+      return { rotulo: 'Equipamento', valor: m.descricao || m.codigo || '–', largo: true,
+        extra: [m.descricao && m.codigo, TIPO_MAQUINA[m.tipo_maquina] || m.tipo_maquina, m.marca, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') };
+    };
     if (tipo === 'solicitacao') {
       const s = await repo.solicitacoes.obter(alvoId);
       if (!s) return null;
@@ -750,11 +756,11 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
         dados: [{ rotulo: 'Prioridade', valor: F.PRIORIDADES[s.prioridade] || s.prioridade, pill: s.prioridade }, { rotulo: 'Tipo', valor: F.TIPOS[s.tipo] || s.tipo },
           { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, s.safra_id && { rotulo: 'Safra', valor: nomeDe('safras', s.safra_id) || '–' },
           s.tipo === 'estoque' && { rotulo: 'Ponto de estoque', valor: nomeDe('pontos_estoque', s.ponto_estoque_id) || '–' },
-          s.tipo === 'aplicacao' && (equipamento(s) || { rotulo: 'Equipamento', valor: '–', largo: true }),
+          s.tipo === 'aplicacao' && ((await equipamento(s)) || { rotulo: 'Equipamento', valor: '–', largo: true }),
           { rotulo: 'Necessário até', valor: s.necessidade_em ? dataBr(s.necessidade_em) : '–' }, { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
         observacao: s.observacao,
-        colunas: [{ t: '#' }, { t: 'Código', cinza: true }, { t: 'Descrição' }, { t: 'Quantidade', dir: true }, { t: 'Observação' }],
-        linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`.trim(), it.observacao || '']),
+        colunas: [{ t: '#' }, { t: 'Item' }, { t: 'Quantidade', dir: true }],
+        linhas: itens.map((it) => [it.ordem, { codigo: it.codigo || it.item_id || '', texto: it.descricao, obs: it.observacao }, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`.trim()]),
         total: null };
     }
     const p = await repo.pedidos.obter(alvoId);
@@ -770,57 +776,61 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
         { rotulo: 'Prioridade', valor: F.PRIORIDADES[s.prioridade] || s.prioridade, pill: s.prioridade },
         { rotulo: 'Condição de pagamento', valor: p.condicao_pagamento || '–' }, { rotulo: 'Prazo de entrega', valor: p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dia(s)` : '–' },
         { rotulo: 'Frete', valor: [p.frete, Number(p.valor_frete) ? `${m} ${fmtBr(p.valor_frete)}` : null].filter(Boolean).join(' · ') || '–' },
-        { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, equipamento(s), { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
+        { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, await equipamento(s), { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
       observacao: null,
-      colunas: [{ t: '#' }, { t: 'Código', cinza: true }, { t: 'Descrição' }, { t: 'Quantidade', dir: true }, { t: 'Unitário', dir: true }, { t: 'Total', dir: true }],
-      linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao + (it.marca ? ` · ${it.marca}` : ''), `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`.trim(),
-        `${m} ${fmtBr(it.preco_unitario)}`, `${m} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}`]),
+      colunas: [{ t: '#' }, { t: 'Item' }, { t: 'Total', dir: true }],
+      linhas: itens.map((it) => [it.ordem, { codigo: it.codigo || it.item_id || '', texto: it.descricao, obs: [it.marca, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''} × ${m} ${fmtBr(it.preco_unitario)}`].filter(Boolean).join(' · ') },
+        `${m} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}`]),
       total: `${m} ${fmtBr(p.valor_total)}` };
   }
 
-  /** Campos em linhas de 4 colunas (o largo ocupa 2), como o quadro do portal. */
-  const linhasDeCampos = (dados) => {
-    const linhas = []; let atual = []; let ocup = 0;
-    for (const d of dados) {
-      const n = d.largo ? 2 : 1;
-      if (ocup + n > 4) { linhas.push(atual); atual = []; ocup = 0; }
-      atual.push(d); ocup += n;
-    }
-    if (atual.length) linhas.push(atual);
-    return linhas;
-  };
   const valorCampo = (d) => (d.pill ? `<span style="display:inline-block;padding:2px 10px;border-radius:999px;background:${(PRIO_COR[d.pill] || PRIO_COR.normal)[0]};color:${(PRIO_COR[d.pill] || PRIO_COR.normal)[1]};font-weight:700;font-size:13px">${esc(d.valor)}</span>` : esc(d.valor));
 
-  /** Quadro (campos + itens) com estilos na linha: serve ao e-mail (os leitores ignoram <style>) e à página do link. */
+  /**
+   * Quadro (campos + itens) com estilos na linha: serve ao e-mail (muitos leitores ignoram <style>) e à página do link.
+   * Campos em blocos que quebram sozinhos (4 por linha no computador, 2 no celular, sem depender de media query);
+   * itens em 3 colunas (código e observação junto da descrição) para caber no celular.
+   */
   function quadroHtml(r, { max = Infinity } = {}) {
     const rot = 'font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.06em;padding-bottom:3px';
-    const campos = linhasDeCampos(r.dados).map((l) => `<tr>${l.map((d) => `<td colspan="${d.largo ? 2 : 1}" style="width:${d.largo ? 50 : 25}%;padding:8px 10px;vertical-align:top">
-<div style="${rot}">${esc(d.rotulo)}</div><div style="font-size:15px;font-weight:600;color:#1c211d">${valorCampo(d)}</div></td>`).join('')}</tr>`).join('');
+    const campos = r.dados.map((d) => `<div class="gs-campo${d.largo ? ' gs-largo' : ''}" style="display:inline-block;vertical-align:top;box-sizing:border-box;width:100%;max-width:${d.largo ? 340 : 170}px;padding:8px 10px">
+<div style="${rot}">${esc(d.rotulo)}</div><div style="font-size:15px;font-weight:600;color:#1c211d">${valorCampo(d)}</div>${d.extra ? `<div style="font-size:12.5px;color:#5f6b63;margin-top:2px">${esc(d.extra)}</div>` : ''}</div>`).join('');
     const th = (c) => `<th style="padding:10px 8px;border-bottom:1px solid #e4e9e4;font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.06em;text-align:${c.dir ? 'right' : 'left'}">${c.t}</th>`;
-    const td = (c, v) => `<td style="padding:11px 8px;border-bottom:1px solid #e4e9e4;font-size:14px;vertical-align:top;color:${c.cinza ? '#5f6b63' : '#1c211d'};text-align:${c.dir ? 'right' : 'left'}${c.dir ? ';white-space:nowrap' : ''}">${esc(v)}</td>`;
+    const td = (c, v) => {
+      const base = `padding:11px 8px;border-bottom:1px solid #e4e9e4;font-size:14px;vertical-align:top;color:#1c211d;text-align:${c.dir ? 'right' : 'left'}${c.dir ? ';white-space:nowrap' : ''}`;
+      if (v && typeof v === 'object') {
+        return `<td style="${base}">${v.codigo ? `<div style="font-size:12px;color:#5f6b63">${esc(v.codigo)}</div>` : ''}<div style="font-weight:600">${esc(v.texto)}</div>${v.obs ? `<div style="font-size:12.5px;color:#5f6b63;margin-top:2px">${esc(v.obs)}</div>` : ''}</td>`;
+      }
+      return `<td style="${base}${c.t === '#' ? ';width:22px;color:#5f6b63' : ''}">${esc(v)}</td>`;
+    };
     const linhas = r.linhas.slice(0, max).map((l) => `<tr>${l.map((v, i) => td(r.colunas[i], v)).join('')}</tr>`).join('');
-    return `<div style="border:1.5px solid #8fd16f;border-radius:14px;overflow:hidden;background:#fff">
-<div style="background:#f7faf5;padding:16px 20px"><div style="font-size:19px;font-weight:800;color:#1c211d">${esc(r.secao)}</div><div style="font-size:14px;color:#5f6b63;margin-top:2px">${esc(r.sub)}</div></div>
-<div style="padding:4px 18px 16px">
-<table role="presentation" style="width:100%;border-collapse:separate;background:#f4f7f4;border:1px solid #e4e9e4;border-radius:12px;padding:6px 8px;margin:10px 0 6px">${campos}</table>
-${r.observacao ? `<div style="font-size:13px;color:#5f6b63;margin:6px 2px 0"><b>Observação:</b> ${esc(r.observacao)}</div>` : ''}
-<table style="width:100%;border-collapse:collapse;margin-top:12px"><tr>${r.colunas.map(th).join('')}</tr>${linhas}
-${r.total ? `<tr><td colspan="${r.colunas.length - 1}" style="padding:11px 8px;text-align:right;font-size:14px"><b>Total</b></td><td style="padding:11px 8px;text-align:right;font-size:15px;white-space:nowrap"><b>${esc(r.total)}</b></td></tr>` : ''}</table>
+    return `<div style="border:1.5px solid #8fd16f;border-radius:14px;overflow:hidden;background:#ffffff">
+<div style="background:#f7faf5;padding:14px 18px"><div style="font-size:19px;font-weight:800;color:#1c211d">${esc(r.secao)}</div><div style="font-size:14px;color:#5f6b63;margin-top:2px">${esc(r.sub)}</div></div>
+<div style="padding:4px 12px 14px">
+<div style="background:#f4f7f4;border:1px solid #e4e9e4;border-radius:12px;padding:6px 4px;margin:10px 0 6px;font-size:0">${campos}</div>
+${r.observacao ? `<div style="font-size:13px;color:#5f6b63;margin:6px 4px 0"><b>Observação:</b> ${esc(r.observacao)}</div>` : ''}
+<table role="presentation" style="width:100%;border-collapse:collapse;margin-top:10px"><tr>${r.colunas.map(th).join('')}</tr>${linhas}
+${r.total ? `<tr><td colspan="${r.colunas.length - 1}" style="padding:11px 8px;text-align:right;font-size:14px;color:#1c211d"><b>Total</b></td><td style="padding:11px 8px;text-align:right;font-size:15px;white-space:nowrap;color:#1c211d"><b>${esc(r.total)}</b></td></tr>` : ''}</table>
 ${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6px">… e mais ${r.linhas.length - max} item(ns): veja todos na página de aprovação.</div>` : ''}
 </div></div>`;
   }
 
-  /** Corpo do e-mail: saudação, o quadro e os botões. */
+  /** Corpo do e-mail: saudação, o quadro e os botões (documento completo: tela do celular e tema claro). */
   function htmlEmail(r, u, url) {
-    const botao = (texto, href, cor) => `<a href="${href}" style="display:inline-block;padding:12px 28px;border-radius:10px;background:${cor};color:#fff;font-weight:700;font-size:15px;text-decoration:none;margin-right:10px">${texto}</a>`;
-    return `<div style="font-family:Arial,Helvetica,sans-serif;color:#1c211d;max-width:760px;margin:0 auto;background:#f4f7f4;padding:20px">
+    const botao = (texto, href, cor) => `<a class="gs-bt" href="${href}" style="display:inline-block;min-width:130px;text-align:center;padding:14px 26px;border-radius:10px;background:${cor};color:#ffffff;font-weight:700;font-size:16px;text-decoration:none;margin:0 10px 10px 0">${texto}</a>`;
+    return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light">
+<style>:root{color-scheme:light only}
+@media (max-width:480px){.gs-corpo{padding:12px 8px !important}.gs-campo{max-width:50% !important}.gs-largo{max-width:100% !important}.gs-bt{display:block !important;margin:0 0 10px 0 !important}}</style></head>
+<body style="margin:0;padding:0;background:#f4f7f4">
+<div class="gs-corpo" style="font-family:Arial,Helvetica,sans-serif;color:#1c211d;max-width:760px;margin:0 auto;background:#f4f7f4;padding:20px 14px">
 <div style="font-size:13px;color:#5f6b63;margin-bottom:4px">Portal Grupo Sete · fluxo de compras</div>
-<h2 style="margin:0 0 6px;font-size:21px">${esc(r.titulo)}</h2>
-<p style="margin:0 0 16px;font-size:14px">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
+<h2 style="margin:0 0 6px;font-size:21px;color:#1c211d">${esc(r.titulo)}</h2>
+<p style="margin:0 0 16px;font-size:14px;color:#1c211d">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
 ${quadroHtml(r, { max: 25 })}
-<div style="margin:22px 0 10px">${botao('Aprovar', `${url}?acao=aprovar`, '#3c8f25')}${botao('Reprovar', `${url}?acao=reprovar`, '#b3261e')}</div>
-<p style="font-size:12px;color:#5f6b63;margin:14px 0 0">Os botões abrem uma página para você confirmar a decisão. O link é só seu, vale por 7 dias e pode ser usado uma vez.
-Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este e-mail.</p></div>`;
+<div style="margin:22px 0 4px">${botao('Aprovar', `${url}?acao=aprovar`, '#3c8f25')}${botao('Reprovar', `${url}?acao=reprovar`, '#b3261e')}</div>
+<p style="font-size:12px;color:#5f6b63;margin:10px 0 0">Os botões abrem uma página para você confirmar a decisão. O link é só seu, vale por 7 dias e pode ser usado uma vez.
+Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este e-mail.</p></div></body></html>`;
   }
 
   /**
@@ -870,8 +880,9 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
 
   /** Página do link (sem login): resumo e os botões para confirmar. */
   const paginaLink = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${esc(titulo)}</title>
-<style>body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1c211d;background:#f4f7f4;margin:0;padding:24px 14px;font-size:14px}
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light only"><title>${esc(titulo)}</title>
+<style>:root{color-scheme:light only}@media (max-width:480px){body{padding:14px 8px !important}.gs-campo{max-width:50% !important}.gs-largo{max-width:100% !important}.bt{display:block;width:100%;margin:0 0 10px}h1{font-size:18px}}
+body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1c211d;background:#f4f7f4;margin:0;padding:24px 14px;font-size:14px}
 .cx{max-width:820px;margin:0 auto}.topo{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px}
 .topo img{height:46px}.marca{font-size:12px;color:#5f6b63}h1{font-size:20px;margin:4px 0 14px}
 textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2cb;border-radius:10px;padding:8px 10px;font:inherit;margin:16px 0 10px}
