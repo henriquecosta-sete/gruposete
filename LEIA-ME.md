@@ -153,12 +153,15 @@ permissão do navegador (pedida no primeiro clique no sino), uma etapa nova most
 
 **Aprovação por e-mail**: ao enviar uma solicitação para aprovação, cada aprovador (papel "Aprova solicitações";
 quem pediu não recebe, salvo o administrador) recebe um e-mail com o resumo e os botões **Aprovar** e **Reprovar**.
-Ao gerar os pedidos, recebem os aprovadores de pedido cuja alçada cobre o valor. Os botões abrem uma página do
-portal (`GET /sup/email/:token`, sem login) com o resumo; a decisão só acontece no clique (`POST`), então os
-leitores de e-mail que abrem links sozinhos não aprovam nada. Reprovar pede o motivo. O link é de cada pessoa, de
+Ao gerar os pedidos, recebem os aprovadores de pedido cuja alçada cobre o valor. **Aprovar** registra na hora: o
+link abre a página do portal (`GET /sup/email/:token`, sem login), que aprova sozinha pelo JavaScript (`POST`) quando
+aberta num navegador de verdade e visível. Quem só lê a página (verificadores de link) não aprova, e acesso que parece
+automático (`fluxo.pareceAutomatico`: robô, navegador sem tela) vê o botão de confirmar. **Reprovar** abre a página
+para escrever o motivo. O link é de cada pessoa, de
 uso único, vence em 7 dias e só o hash fica no banco (`sup_aprovacao_email`); ao usar, o portal confere de novo o
-papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). O histórico diz de onde veio a decisão:
-"Solicitação aprovada pelo portal", "pelo e-mail" ou "pelo Outlook" (o mesmo nos pedidos). As regras são as mesmas do portal (`decidirSolicitacao` e `decidirPedido`). Envio por SMTP
+papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). O histórico diz de onde veio a decisão e o
+dispositivo (`fluxo.descreverDispositivo`, pelo navegador): "Solicitação aprovada pelo e-mail no celular (iPhone ·
+Safari)", "pelo portal no computador (Windows · Edge)", "pelo Outlook" (o mesmo nos pedidos). As regras são as mesmas do portal (`decidirSolicitacao` e `decidirPedido`). Envio por SMTP
 (`server/email.js`, variáveis `SMTP_*` no `.env.example`); sem `SMTP_HOST` fica em modo teste e grava os e-mails
 em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links. O e-mail e a página do link
 usam o layout do quadro "Solicitação · itens" do portal. **Reenviar para aprovação** (botão na solicitação em

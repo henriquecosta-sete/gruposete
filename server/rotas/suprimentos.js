@@ -322,7 +322,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       await repo.historico.add(id, 'aprovacao', 'Enviada para aprovação', req.sup, comentario);
       await notificarAprovacao(req, 'solicitacao', id);
     } else if ((acao === 'aprovar' || acao === 'reprovar') && a.aprovar) {
-      const r = await decidirSolicitacao(id, req.sup, acao, comentario);
+      const r = await decidirSolicitacao(id, req.sup, acao, comentario, 'portal', F.descreverDispositivo(req.get('user-agent')));
       if (r.error) return res.status(r.status).json({ error: r.error });
     } else if (acao === 'cancelar' && a.cancelar) {
       await repo.solicitacoes.atualizar(id, { status: 'cancelada', motivo: txt(comentario, 1000) });
@@ -684,7 +684,8 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
 
   // --- decisões (as mesmas regras pelo portal e pelo link do e-mail)
   /** Aprova/reprova a solicitação como `u`. → { ok } ou { status, error }. */
-  async function decidirSolicitacao(id, u, acao, comentario, origem = 'portal') {
+  async function decidirSolicitacao(id, u, acao, comentario, origem = 'portal', dispositivo = '') {
+    const onde = `pelo ${origem}${dispositivo ? ` ${dispositivo}` : ''}`;
     if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
     const d = await detalhe(id, u);
     if (!d) return { status: 404, error: 'Solicitação não encontrada.' };
@@ -695,16 +696,17 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
     if (acao === 'aprovar') {
       await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });
-      await repo.historico.add(id, 'cotar', `Solicitação aprovada pelo ${origem}`, u, comentario);
+      await repo.historico.add(id, 'cotar', `Solicitação aprovada ${onde}`, u, comentario);
     } else {
       await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
-      await repo.historico.add(id, 'aprovacao', `Solicitação reprovada pelo ${origem} (volta ao solicitante)`, u, comentario);
+      await repo.historico.add(id, 'aprovacao', `Solicitação reprovada ${onde} (volta ao solicitante)`, u, comentario);
     }
     return { ok: true };
   }
 
   /** Aprova/reprova o pedido como `u` (alçada). → { ok } ou { status, error }. */
-  async function decidirPedido(p, u, acao, comentario, origem = 'portal') {
+  async function decidirPedido(p, u, acao, comentario, origem = 'portal', dispositivo = '') {
+    const onde = `pelo ${origem}${dispositivo ? ` ${dispositivo}` : ''}`;
     if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
     if (p.status !== 'em_aprovacao') return { status: 409, error: 'Este pedido não está mais em aprovação.' };
     if (p.valor_brl == null) return { status: 409, error: 'Pedido em US$ sem dólar (PTAX) para a alçada: sincronize o dólar.' };
@@ -717,7 +719,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
       const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
       if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
     }
-    await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'} pelo ${origem}`, u, comentario);
+    await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'} ${onde}`, u, comentario);
     if (acao === 'aprovar') {
       // todos os pedidos ativos aprovados: a solicitação termina (a NF é anexada à parte)
       const ativos = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => !['reprovado', 'cancelado'].includes(x.status));
@@ -835,7 +837,7 @@ ${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6
 <p style="margin:0 0 16px;font-size:14px;color:#1c211d">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
 ${quadroHtml(r, { max: 25 })}
 <div style="margin:22px 0 4px">${botao('Aprovar', `${url}?acao=aprovar`, '#3c8f25')}${botao('Reprovar', `${url}?acao=reprovar`, '#b3261e')}</div>
-<p style="font-size:12px;color:#5f6b63;margin:10px 0 0">Os botões abrem uma página para você confirmar a decisão. O link é só seu, vale por 7 dias e pode ser usado uma vez.
+<p style="font-size:12px;color:#5f6b63;margin:10px 0 0">Aprovar registra a aprovação na hora; Reprovar abre a página para você escrever o motivo. O link é só seu, vale por 7 dias e pode ser usado uma vez.
 Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este e-mail.</p></div></body></html>`;
   }
 
@@ -978,24 +980,36 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     const l = await lerLinkAprovacao(req.params.token);
     if (l.erro) return res.type('html').send(paginaLink('Aprovação', `${l.r ? quadroResumo(l.r) : ''}<div class="msg">${esc(l.erro)}</div>`));
     const reprovar = req.query.acao === 'reprovar';
-    // a decisão só acontece no clique (POST): leitores de e-mail que abrem os links não aprovam nada
-    return res.type('html').send(paginaLink(l.r.titulo, `${quadroResumo(l.r)}
-<div id="acoes"><textarea id="com" placeholder="Comentário (obrigatório para reprovar)"${reprovar ? ' autofocus' : ''}></textarea>
+    // Aprovar no e-mail = aprovação na hora: a página registra sozinha ao abrir num navegador de verdade (o POST sai
+    // pelo JavaScript; quem só lê a página, como verificadores de link, não aprova). Acesso que parece automático
+    // (robô, navegador sem tela) não aprova sozinho: vê o botão. Reprovar abre a página para o motivo.
+    const auto = req.query.acao === 'aprovar' && !F.pareceAutomatico(req.get('user-agent'));
+    return res.type('html').send(paginaLink(l.r.titulo, `${auto ? '<div id="res"><div class="msg">Registrando a sua aprovação…</div></div>' : ''}${quadroResumo(l.r)}
+<div id="acoes"${auto ? ' style="display:none"' : ''}><textarea id="com" placeholder="Comentário (obrigatório para reprovar)"${reprovar ? ' autofocus' : ''}></textarea>
 <button class="bt ap" data-acao="aprovar">Aprovar</button><button class="bt rp" data-acao="reprovar">Reprovar</button>
-<div class="pe">Decidindo como <b>${esc(l.u.nome)}</b>. A decisão fica registrada no histórico da solicitação.</div></div><div id="res"></div>
+<div class="pe">Decidindo como <b>${esc(l.u.nome)}</b>. A decisão fica registrada no histórico da solicitação.</div></div>${auto ? '' : '<div id="res"></div>'}
 <script>
-document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = function () {
-  var acao = b.getAttribute('data-acao'), com = document.getElementById('com').value.trim(), res = document.getElementById('res');
-  if (acao === 'reprovar' && !com) { res.innerHTML = '<div class="msg erro">Escreva o motivo da reprovação.</div>'; document.getElementById('com').focus(); return; }
-  document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = true; });
+var AUTO = ${auto ? 'true' : 'false'};
+function botoes(on) { document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = !on; }); }
+function decidir(acao, com) {
+  var res = document.getElementById('res');
+  botoes(false);
   fetch(location.pathname, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: acao, comentario: com }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
-      if (j.ok) { document.getElementById('acoes').remove(); res.innerHTML = '<div class="msg ok">' + j.mensagem + '</div>'; }
-      else { res.innerHTML = '<div class="msg erro">' + (j.error || 'Não foi possível registrar.') + '</div>'; document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = false; }); }
+      if (j.ok) { document.getElementById('acoes').remove(); res.innerHTML = '<div class="msg ok">✓ ' + j.mensagem + '</div>'; }
+      else { res.innerHTML = '<div class="msg erro">' + (j.error || 'Não foi possível registrar.') + '</div>'; document.getElementById('acoes').style.display = ''; botoes(true); }
     })
-    .catch(function () { res.innerHTML = '<div class="msg erro">Sem conexão. Tente de novo.</div>'; document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = false; }); });
+    .catch(function () { res.innerHTML = '<div class="msg erro">Sem conexão. Tente de novo.</div>'; document.getElementById('acoes').style.display = ''; botoes(true); });
+}
+document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = function () {
+  var acao = b.getAttribute('data-acao'), com = document.getElementById('com').value.trim();
+  if (acao === 'reprovar' && !com) { document.getElementById('res').innerHTML = '<div class="msg erro">Escreva o motivo da reprovação.</div>'; document.getElementById('com').focus(); return; }
+  decidir(acao, com);
 }; });
+// aprovação na hora: só com a página visível (aberta pela pessoa), depois de um instante
+function aprovarAoAbrir() { if (document.visibilityState === 'visible') setTimeout(function () { decidir('aprovar', ''); }, 400); else document.addEventListener('visibilitychange', aprovarAoAbrir, { once: true }); }
+if (AUTO) aprovarAoAbrir();
 </script>`));
   }));
 
@@ -1004,8 +1018,9 @@ document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = func
     if (l.erro) return res.status(409).json({ error: l.erro });
     const { acao, comentario } = req.body || {};
     const com = txt(comentario, 1000);
-    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'e-mail')
-      : await decidirPedido(l.r.p, l.u, acao, com, 'e-mail');
+    const disp = F.descreverDispositivo(req.get('user-agent'));
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'e-mail', disp)
+      : await decidirPedido(l.r.p, l.u, acao, com, 'e-mail', disp);
     if (r.error) return res.status(r.status).json({ error: r.error });
     await repo.aprovacaoEmail.usar(l.t.token_hash);
     return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} ${acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada')}. Obrigado, ${esc(l.u.nome)}.` });
@@ -1018,7 +1033,7 @@ document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = func
     const { acao, comentario } = req.body || {};
     const cod = F.numeroFmt('PC', p.numero);
     if ((acao === 'aprovar' || acao === 'reprovar') && p.status === 'em_aprovacao') {
-      const r = await decidirPedido(p, req.sup, acao, comentario);
+      const r = await decidirPedido(p, req.sup, acao, comentario, 'portal', F.descreverDispositivo(req.get('user-agent')));
       return r.error ? res.status(r.status).json({ error: r.error }) : res.json({ ok: true });
     }
     if (acao === 'cancelar' && ['em_aprovacao', 'aprovado'].includes(p.status) && F.tem(req.sup, 'comprador')) {

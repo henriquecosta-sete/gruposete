@@ -142,6 +142,26 @@ function acaoPara(u, card) {
   }
 }
 
+/**
+ * Dispositivo pelo User-Agent do navegador, para o histórico: "no celular (iPhone · Safari)", "no computador
+ * (Windows · Edge)". Só o tipo de aparelho, sistema e navegador (nada que identifique a pessoa). '' se não der.
+ */
+function descreverDispositivo(ua) {
+  const t = String(ua || '');
+  if (!t) return '';
+  let tipo = 'computador'; let sistema = '';
+  if (/iPhone/.test(t)) { tipo = 'celular'; sistema = 'iPhone'; } else if (/iPad/.test(t)) { tipo = 'tablet'; sistema = 'iPad'; } else if (/Android/.test(t)) {
+    tipo = /Mobile/.test(t) ? 'celular' : 'tablet'; sistema = 'Android';
+  } else if (/Windows/.test(t)) sistema = 'Windows'; else if (/Macintosh|Mac OS X/.test(t)) sistema = 'Mac'; else if (/CrOS/.test(t)) sistema = 'Chromebook'; else if (/Linux/.test(t)) sistema = 'Linux';
+  const nav = /Edg(A|iOS)?\//.test(t) ? 'Edge' : /OPR\//.test(t) ? 'Opera' : /SamsungBrowser/.test(t) ? 'Samsung Internet' : /CriOS|Chrome\//.test(t) ? 'Chrome'
+    : /FxiOS|Firefox\//.test(t) ? 'Firefox' : /Safari\//.test(t) ? 'Safari' : '';
+  if (!sistema && !nav) return ''; // não reconheceu: melhor não registrar do que chutar
+  const det = [sistema, nav].filter(Boolean).join(' · ');
+  return `no ${tipo}${det ? ` (${det})` : ''}`;
+}
+/** Acesso automático (robô, verificador de links, navegador sem tela): não aprova sozinho pelo link do e-mail. */
+const pareceAutomatico = (ua) => !ua || /HeadlessChrome|PhantomJS|bot\b|bot\/|crawl|spider|preview|scan|Microsoft Office|ms-office|python|curl|wget|node-fetch|axios|Go-http|Java\/|okhttp|libwww/i.test(String(ua));
+
 const raizDoc = (d) => String(d || '').replace(/\D/g, '').slice(0, 8);
 // palavras de razão social que não identificam o fornecedor (LTDA, COMERCIO, MAQUINAS...)
 const GENERICAS = new Set(['LTDA', 'LTD', 'SA', 'S/A', 'ME', 'EPP', 'EIRELI', 'CIA', 'COMERCIO', 'COMERCIAL', 'INDUSTRIA', 'SERVICOS', 'AGRICOLA', 'AGRICOLAS', 'MAQUINAS', 'EQUIPAMENTOS', 'DISTRIBUIDORA', 'PECAS', 'AGRO', 'AGROPECUARIA', 'BRASIL', 'IMPORTACAO', 'EXPORTACAO', 'TRANSPORTES', 'FILIAL', 'MATRIZ', 'DOS', 'DAS', 'POSTO']);
@@ -217,4 +237,4 @@ function situacaoLogistica(saldos) {
 
 const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
 
-module.exports = { acaoPara, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

@@ -62,6 +62,18 @@ test('Outlook: token da Microsoft conferido (assinatura, emissor, endereço, val
   assert.ok(!scriptDoCartao(c).slice(0, -9).includes('</script>'));
 });
 
+test('dispositivo da decisão e acesso automático', () => {
+  assert.equal(F.descreverDispositivo('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'), 'no celular (iPhone · Safari)');
+  assert.equal(F.descreverDispositivo('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'), 'no computador (Windows · Edge)');
+  assert.equal(F.descreverDispositivo('Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36'), 'no celular (Android · Chrome)');
+  assert.equal(F.descreverDispositivo('node'), '');
+  assert.equal(F.descreverDispositivo(''), '');
+  assert.ok(F.pareceAutomatico('Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/120.0 Safari/537.36'));
+  assert.ok(F.pareceAutomatico('Microsoft Office Existence Discovery'));
+  assert.ok(F.pareceAutomatico(''));
+  assert.ok(!F.pareceAutomatico('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1'));
+});
+
 test('notificação: a etapa chega para quem age nela', () => {
   const solic = { id: 'u1', papeis: 'solicitante' };
   const aprov = { id: 'u2', papeis: 'aprovador' };
@@ -186,13 +198,19 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 200);
     await new Promise((r) => setTimeout(r, 350));
     const linkApr = linkDe('apr@x.com', 'SC-00002');
+    // Aprovar no e-mail aprova na hora no navegador de verdade; acesso automático (ou ?acao=reprovar) só vê o botão
+    const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+    const html = async (url, ua) => (await fetch(base + url, { headers: ua ? { 'user-agent': ua } : {} })).text();
+    assert.match(await html(`${linkApr}?acao=aprovar`, IPHONE), /var AUTO = true/);
+    assert.match(await html(`${linkApr}?acao=aprovar`, 'Mozilla/5.0 HeadlessChrome/120.0'), /var AUTO = false/);
+    assert.match(await html(`${linkApr}?acao=reprovar`, IPHONE), /var AUTO = false/);
     const pag = await chamar('x', 'GET', linkApr);
     assert.equal(pag.status, 200);
     assert.match(pag.corpo.toString(), /Glifosato/);
     assert.equal((await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo.etapa, 'aprovacao'); // abrir o link não decide nada
     assert.equal((await chamar('x', 'POST', linkApr, { acao: 'reprovar' })).status, 400); // reprovar pede motivo
     assert.equal((await chamar('x', 'POST', '/email/naoexiste', { acao: 'aprovar' })).status, 409);
-    const ok = await chamar('x', 'POST', linkApr, { acao: 'aprovar', comentario: 'ok' });
+    const ok = await (async () => { const r = await fetch(base + linkApr, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': IPHONE }, body: JSON.stringify({ acao: 'aprovar', comentario: 'ok' }) }); return { status: r.status, corpo: await r.json() }; })();
     assert.equal(ok.status, 200);
     assert.match(ok.corpo.mensagem, /SC-00002 aprovada/);
     assert.equal((await chamar('x', 'POST', linkApr, { acao: 'aprovar' })).status, 409); // uso único
@@ -272,7 +290,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     delete process.env.OUTLOOK_ORIGINATOR;
     // o histórico diz de onde veio cada decisão
     const hist = (await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo.historico.map((h) => h.acao);
-    assert.ok(hist.includes('Solicitação aprovada pelo e-mail'));
+    assert.ok(hist.includes('Solicitação aprovada pelo e-mail no celular (iPhone · Safari)'));
     assert.ok(hist.some((h) => h.startsWith(`Pedido ${p1.codigo}`) && h.endsWith('aprovado pelo portal')));
     assert.ok(hist.some((h) => h.startsWith(`Pedido ${p2.codigo}`) && h.endsWith('aprovado pelo Outlook')));
 
