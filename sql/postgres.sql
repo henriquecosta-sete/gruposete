@@ -827,3 +827,24 @@ CREATE TABLE IF NOT EXISTS sup_envio_itens (
 ALTER TABLE sup_envio_itens ADD COLUMN IF NOT EXISTS quantidade_recebida NUMERIC(18,4);
 ALTER TABLE sup_envio_itens ADD COLUMN IF NOT EXISTS divergencia VARCHAR(20);
 ALTER TABLE sup_envio_itens ADD COLUMN IF NOT EXISTS obs_chegada VARCHAR(500);
+
+-- Dados de faturamento de cada fazenda (quem compra): o cabeçalho do pedido de compra impresso.
+CREATE TABLE IF NOT EXISTS sup_faturamento (
+  fazenda_id         BIGINT        PRIMARY KEY,
+  razao_social       VARCHAR(255)  NOT NULL,
+  nome_fantasia      VARCHAR(255),
+  documento          VARCHAR(20),
+  inscricao_estadual VARCHAR(40),
+  logradouro         VARCHAR(255),
+  numero             VARCHAR(20),
+  bairro             VARCHAR(120),
+  complemento        VARCHAR(120),
+  referencia         VARCHAR(255),
+  municipio          VARCHAR(120),
+  uf                 VARCHAR(2),
+  cep                VARCHAR(10),
+  telefone           VARCHAR(40),
+  email              VARCHAR(160),
+  localizacao        VARCHAR(120),
+  atualizado_em      VARCHAR(30)
+);

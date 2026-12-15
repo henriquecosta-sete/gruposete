@@ -149,6 +149,10 @@ Arquivos: `server/rotas/suprimentos.js` (rotas em `/sup`, JSON de até 15 MB só
 (até 10 MB cada). Unidades (`/units`) e pontos de estoque (`/stock_points`) vêm na sincronização dos cadastros.
 
 
+**Cabeçalho do pedido impresso:** os dados de faturamento da fazenda da solicitação (razão social, CPF/CNPJ, inscrição
+estadual, endereço, contato) vêm da tabela `sup_faturamento` (uma linha por fazenda da SSCrop). Sem linha para a fazenda,
+o pedido sai sem esse bloco. Os dados ficam só no banco, fora do código.
+
 ## Financeiro (lançamentos baixados e conciliados)
 
 Tela `?tela=financeiro` (permissão `pode_ver_financeiro`, que por padrão segue a de Compras). Mostra **uma linha por parcela baixada** (paga ou recebida) dos lançamentos da SSCrop (`/debt_credits`), com o documento, as datas (lançamento, vencimento, baixa e conciliação), a conta bancária, a pessoa, o valor pago em R$, os itens (categoria › tipo de despesa/receita, com o valor rateado na parcela) e a observação.

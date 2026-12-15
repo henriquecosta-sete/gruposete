@@ -397,6 +397,20 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
     return res.send(buf);
   }));
 
+  /** Cabeçalho do pedido impresso com os dados de faturamento da fazenda (quem compra); vazio sem cadastro. */
+  const cabecalhoFaturamento = (f) => {
+    if (!f) return '';
+    const doc = String(f.documento || '').replace(/\D/g, '');
+    const rotDoc = doc.length === 14 ? 'CNPJ' : 'CPF';
+    const endereco = [[f.logradouro, f.numero].filter(Boolean).join(', '), f.complemento, f.bairro && f.bairro !== f.logradouro ? f.bairro : null].filter(Boolean).join(' · ');
+    const campo = (rot, v) => (v ? `<div><b>${rot}</b>${esc(v)}</div>` : '');
+    return `<div class="fat"><div class="fat-t">Comprador · faturar para</div>
+<div class="fat-n">${esc(f.razao_social)}${f.nome_fantasia ? ` <span>· ${esc(f.nome_fantasia)}</span>` : ''}</div>
+<div class="fat-g">${campo(rotDoc, f.documento)}${campo('Inscrição estadual', f.inscricao_estadual)}${campo('Endereço', endereco)}
+${campo('Município / UF', [f.municipio, f.uf].filter(Boolean).join(' / '))}${campo('CEP', f.cep)}${campo('Referência', f.referencia)}
+${campo('Telefone', f.telefone)}${campo('E-mail', f.email)}${campo('Localização', f.localizacao)}</div></div>`;
+  };
+
   /** Página para imprimir/salvar em PDF (cotação para o fornecedor ou pedido de compra). */
   const pagina = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title>
 <style>body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;margin:32px;font-size:13px}h1{font-size:20px;margin:0 0 4px}
@@ -406,6 +420,9 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
 .assins{display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:56px;page-break-inside:avoid}.assin-t{font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.05em}
 .assin-n{font-size:15px;font-weight:700;margin-top:6px;min-height:20px}.assin-d{font-size:12px;color:#5f6b63;margin-top:2px}.assin-d .ok{color:#3c8f25;font-weight:700}
 .assin-l{border-bottom:1px solid #1d2a22;height:56px}.assin-r{font-size:11px;color:#5f6b63;margin-top:4px;text-align:center}
+.fat{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}.fat-t{font-size:11px;font-weight:700;color:#3c8f25;text-transform:uppercase;letter-spacing:.05em}
+.fat-n{font-size:16px;font-weight:800;margin:3px 0 6px}.fat-n span{font-weight:600;color:#5f6b63}.fat-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12px}
+.fat-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
 .botao{position:fixed;top:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
 @media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${corpo}
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
@@ -669,14 +686,15 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
 <div class="sub">A versão para impressão só sai depois da aprovação do pedido no sistema.</div>`));
     }
     const [itens, s] = await Promise.all([repo.pedidos.itens(p.id), repo.solicitacoes.obter(p.solicitacao_id)]);
+    const fat = await repo.faturamento(s.fazenda_id);
     const [ap, comp] = await Promise.all([repo.usuarios.porId(p.aprovado_por), p.criado_por ? repo.usuarios.porId(p.criado_por) : null]);
     const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
     const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}${it.marca ? `<br><small>${esc(it.marca)}</small>` : ''}</td>
       <td>${esc(it.unidade || '')}</td><td class="n">${fmtBr(it.quantidade, 2)}</td><td class="n">${p.moeda} ${fmtBr(it.preco_unitario, 2)}</td><td class="n">${p.moeda} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}</td></tr>`).join('');
     const bloco = (titulo, nome, detalhe) => `<div class="assin"><div class="assin-t">${titulo}</div>
 <div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
-    res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
-<div class="sub">Grupo Sete · fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · referência ${F.numeroFmt('SC', s.numero)}</div>
+    res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `${cabecalhoFaturamento(fat)}<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
+<div class="sub">${fat ? '' : 'Grupo Sete · '}fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · referência ${F.numeroFmt('SC', s.numero)}</div>
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th class="n">Preço unitário</th><th class="n">Total</th></tr></thead><tbody>${linhas}
 ${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
 <tr><th colspan="6">Total</th><th class="n">${p.moeda} ${fmtBr(p.valor_total)}</th></tr></tbody></table>

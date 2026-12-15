@@ -243,6 +243,9 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
   };
 
   // --- anexos e histórico
+  /** Dados de faturamento da fazenda (cabeçalho do pedido impresso) ou null. */
+  const faturamento = (fazendaId) => (fazendaId == null ? Promise.resolve(null) : um('SELECT * FROM sup_faturamento WHERE fazenda_id = ?', [fazendaId]));
+
   const anexos = {
     listar: (entidade, ids) => (ids.length ? q(`SELECT id, entidade, entidade_id, nome, tipo, tamanho, enviado_por, enviado_em FROM sup_anexos
       WHERE entidade = ? AND entidade_id IN (${ids.map(() => '?').join(', ')}) ORDER BY enviado_em`, [entidade, ...ids]) : Promise.resolve([])),
@@ -279,7 +282,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { ...n, itens: await q('SELECT descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, usuarios, sessoes, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  return { q, usuarios, sessoes, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
 }
 
 module.exports = { criarRepoSuprimentos };
