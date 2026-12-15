@@ -86,13 +86,13 @@ export const CampoBusca = React.forwardRef(function CampoBusca({ acao, style, on
   const [foco, setFoco] = React.useState(false);
   return (
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-      <span style={{ position: 'absolute', left: 14, display: 'inline-flex', color: foco ? COR.verdeForte : COR.suave, pointerEvents: 'none' }}>
-        <Icone nome="busca" tamanho={18} />
+      <span style={{ position: 'absolute', left: 13, display: 'inline-flex', color: COR.suave, pointerEvents: 'none' }}>
+        <Icone nome="busca" tamanho={17} />
       </span>
       <input ref={ref} {...props}
         onFocus={(e) => { setFoco(true); onFocus?.(e); }} onBlur={(e) => { setFoco(false); onBlur?.(e); }}
-        style={{ ...entrada, width: '100%', height: 48, paddingLeft: 42, paddingRight: acao ? 130 : 14, fontSize: 15, borderRadius: 12,
-          background: foco ? '#fff' : '#fafcf9', border: `1.5px solid ${foco ? COR.verde : COR.borda}`, boxShadow: foco ? '0 0 0 3px #e4f4da' : 'none',
+        style={{ ...entrada, width: '100%', height: 44, paddingLeft: 40, paddingRight: acao ? 120 : 14, fontSize: 14, borderRadius: 10,
+          background: '#fff', border: `1px solid ${foco ? COR.verde : COR.borda}`, boxShadow: 'none',
           outline: 'none', transition: 'border-color .15s, box-shadow .15s', textTransform: 'none', letterSpacing: 0, fontWeight: 400, ...style }} />
       {acao && <div style={{ position: 'absolute', right: 6 }}>{acao}</div>}
     </div>
