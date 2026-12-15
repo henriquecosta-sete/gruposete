@@ -3,8 +3,13 @@
  * Conexão com o Postgres externo (Supabase) do .env, usada por `npm run criar-tabelas`, pelo `npm run dev` e pelo
  * site publicado (api/index.js).
  *
- * Lê DB_HOST, DB_PORT, DB_NAME, DB_USER e DB_PASSWORD. Se a conexão direta falhar (no Supabase ela é IPv6), tenta o
- * session pooler de DATABASE_URL_POOLER (IPv4), com a mesma senha.
+ * Lê DB_HOST, DB_PORT, DB_NAME, DB_USER e DB_PASSWORD. Se a conexão direta falhar (no Supabase ela é IPv6), usa o
+ * pooler de DATABASE_URL_POOLER (IPv4), com a mesma senha:
+ * - os servidores (criarPool: `npm run dev` e a Vercel) usam o modo transação (porta 6543, ou DB_POOLER_PORTA_TRANSACAO):
+ *   as conexões são compartilhadas entre os clientes. No modo sessão (porta 5432) cada conexão do pool fica presa a um
+ *   cliente, e o Supabase aceita só 15: com várias instâncias da Vercel o limite estoura ("max clients reached").
+ *   O portal não usa transações (BEGIN/COMMIT) nem prepared statements com nome, então o modo transação serve.
+ * - o `npm run criar-tabelas` (conectarCliente) usa o modo sessão da URL.
  */
 
 const fs = require('node:fs');
@@ -33,9 +38,13 @@ function configPg(e = process.env) {
   return { direta, pooler };
 }
 
-/** Testa a direta e, se falhar, o pooler; devolve a configuração que conectou e o nome dela. */
-async function escolherConexao(logger = console) {
-  const { direta, pooler } = configPg();
+/**
+ * Testa a direta e, se falhar, o pooler; devolve a configuração que conectou e o nome dela.
+ * transacao: o pooler no modo transação (servidores).
+ */
+async function escolherConexao(logger = console, { transacao = false } = {}) {
+  const { direta, pooler: sessao } = configPg();
+  const pooler = sessao && transacao ? { ...sessao, port: Number(process.env.DB_POOLER_PORTA_TRANSACAO) || 6543 } : sessao;
   try {
     const cli = new Client(direta);
     await cli.connect();
@@ -43,11 +52,11 @@ async function escolherConexao(logger = console) {
     return { c: direta, nome: 'direta' };
   } catch (erro) {
     if (!pooler) throw erro;
-    logger.log(`Conexão direta falhou (${erro.code || erro.message}); usando o session pooler…`);
+    logger.log(`Conexão direta falhou (${erro.code || erro.message}); usando o pooler (modo ${transacao ? 'transação' : 'sessão'})…`);
     const cli = new Client(pooler);
     await cli.connect();
     await cli.end();
-    return { c: pooler, nome: 'pooler' };
+    return { c: pooler, nome: transacao ? 'pooler, modo transação' : 'pooler, modo sessão' };
   }
 }
 
@@ -59,10 +68,10 @@ async function conectarCliente(logger = console) {
   return cli;
 }
 
-/** Pool para o servidor (poucas conexões: o session pooler do Supabase tem limite baixo). */
-async function criarPool(logger = console, { max = 5 } = {}) {
-  const { c, nome } = await escolherConexao(logger);
-  const pool = new Pool({ ...c, max, idleTimeoutMillis: 30000 });
+/** Pool para o servidor, pelo pooler no modo transação (ver o topo). idleMs: fecha as conexões ociosas. */
+async function criarPool(logger = console, { max = 5, idleMs = 30000 } = {}) {
+  const { c, nome } = await escolherConexao(logger, { transacao: true });
+  const pool = new Pool({ ...c, max, idleTimeoutMillis: idleMs });
   pool.on('error', (e) => logger.error(`[pg] ${e.message}`));
   return { pool, descricao: `${c.host}:${c.port}/${c.database} (${nome})` };
 }

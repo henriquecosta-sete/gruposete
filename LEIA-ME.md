@@ -330,7 +330,7 @@ npm install
 npm run dev        # http://localhost:3333
 ```
 Com `DB_HOST` e `DB_PASSWORD` preenchidos no `.env`, usa o Postgres do Supabase (conexão direta ou, se ela falhar,
-o session pooler; ver `server/conexao-pg.js`) e aplica o esquema na subida, como o `npm run criar-tabelas`. Sem eles,
+o pooler no modo transação, porta 6543; ver `server/conexao-pg.js`) e aplica o esquema na subida, como o `npm run criar-tabelas`. Sem eles,
 ou com `BANCO=local npm run dev`, usa um Postgres embutido (PGlite) gravado em `dev/.dados`. Sincroniza com a SSCrop
 na subida se a última sincronização tiver mais de 1 hora.
 

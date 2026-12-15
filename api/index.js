@@ -23,7 +23,7 @@ const F = require('../server/suprimentos/fluxo');
 let pronto = null;
 
 async function montar() {
-  const { pool } = await criarPool(console, { max: 3 });
+  const { pool } = await criarPool(console, { max: 3, idleMs: 10000 });
   const query = async (sql, params) => (await pool.query(sql, params)).rows;
   const usuarioDaSessao = criarLeitorSessao({ query, dialeto: 'postgres' });
 
