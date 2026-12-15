@@ -39,6 +39,34 @@ function Trilha({ etapas, atual, status }) {
  * Etapa do detalhe: aparece quando começa. A etapa atual fica aberta e destacada; a concluída vira uma linha de resumo
  * (clique para abrir de novo).
  */
+/** Quadro com os dados da solicitação, para quem aprova: prioridade, tipo, local de uso, estoque ou equipamento. */
+function DadosSolicitacao({ sol, imobilizado, nome }) {
+  const campos = [
+    ['Prioridade', <EtiquetaPrioridade p={sol.prioridade} />],
+    ['Tipo', TIPO_NOME[sol.tipo] || sol.tipo],
+    ['Local de uso', nome('fazendas', sol.fazenda_id) || '–'],
+    sol.safra_id && ['Safra', nome('safras', sol.safra_id)],
+    sol.tipo === 'estoque' && ['Ponto de estoque', nome('pontos_estoque', sol.ponto_estoque_id) || '–'],
+    sol.tipo === 'aplicacao' && ['Equipamento', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
+    ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
+    ['Solicitante', sol.solicitante || '–'],
+  ].filter(Boolean);
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px 24px', background: COR.fundo,
+        border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '14px 18px' }}>
+        {campos.map(([rot, val]) => (
+          <div key={rot} style={rot === 'Equipamento' ? { gridColumn: 'span 2' } : undefined}>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: COR.suave, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 }}>{rot}</div>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>{val}</div>
+          </div>
+        ))}
+      </div>
+      {sol.observacao && <div style={{ ...s.aviso, marginTop: 8 }}><b>Observação:</b> {sol.observacao}</div>}
+    </div>
+  );
+}
+
 function Secao({ n, titulo, estado = 'atual', resumo, acoes, children, aberta: abertaInicial }) {
   const [aberta, setAberta] = useState(abertaInicial ?? estado === 'atual');
   useEffect(() => { setAberta(abertaInicial ?? estado === 'atual'); }, [estado, abertaInicial]);
@@ -590,6 +618,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
 
       <Secao n={1} titulo="Solicitação · itens" estado={idx <= 1 || ['reprovada', 'cancelada'].includes(sol.status) ? 'atual' : 'feita'}
         resumo={`${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}${sol.aprovado_em && sol.status !== 'reprovada' ? ` · aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}` : ''}${sol.observacao ? ` · obs.: ${sol.observacao}` : ''}`}>
+        <DadosSolicitacao sol={sol} imobilizado={d.imobilizado} nome={nome} />
         <table style={s.tabela}>
           <thead><tr><th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
           <tbody>{d.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}</td><td style={{ ...s.td, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, color: COR.suave }}>{i.observacao}</td></tr>)}</tbody>
