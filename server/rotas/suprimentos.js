@@ -684,7 +684,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
 
   // --- decisões (as mesmas regras pelo portal e pelo link do e-mail)
   /** Aprova/reprova a solicitação como `u`. → { ok } ou { status, error }. */
-  async function decidirSolicitacao(id, u, acao, comentario) {
+  async function decidirSolicitacao(id, u, acao, comentario, origem = 'portal') {
     if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
     const d = await detalhe(id, u);
     if (!d) return { status: 404, error: 'Solicitação não encontrada.' };
@@ -695,16 +695,16 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
     if (acao === 'aprovar') {
       await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });
-      await repo.historico.add(id, 'cotar', 'Solicitação aprovada', u, comentario);
+      await repo.historico.add(id, 'cotar', `Solicitação aprovada pelo ${origem}`, u, comentario);
     } else {
       await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
-      await repo.historico.add(id, 'aprovacao', 'Solicitação reprovada (volta ao solicitante)', u, comentario);
+      await repo.historico.add(id, 'aprovacao', `Solicitação reprovada pelo ${origem} (volta ao solicitante)`, u, comentario);
     }
     return { ok: true };
   }
 
   /** Aprova/reprova o pedido como `u` (alçada). → { ok } ou { status, error }. */
-  async function decidirPedido(p, u, acao, comentario) {
+  async function decidirPedido(p, u, acao, comentario, origem = 'portal') {
     if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
     if (p.status !== 'em_aprovacao') return { status: 409, error: 'Este pedido não está mais em aprovação.' };
     if (p.valor_brl == null) return { status: 409, error: 'Pedido em US$ sem dólar (PTAX) para a alçada: sincronize o dólar.' };
@@ -717,7 +717,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
       const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
       if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
     }
-    await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'}`, u, comentario);
+    await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'} pelo ${origem}`, u, comentario);
     if (acao === 'aprovar') {
       // todos os pedidos ativos aprovados: a solicitação termina (a NF é anexada à parte)
       const ativos = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => !['reprovado', 'cancelado'].includes(x.status));
@@ -964,9 +964,7 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     if (l.erro) return respostaOutlook(res, 409, l.erro);
     if (String(l.u.email || '').toLowerCase() !== quem.email) return respostaOutlook(res, 403, 'Este e-mail de aprovacao e de outra pessoa.');
     const com = txt(comentario, 1000);
-    // reprovar exige motivo: sem comentário não vai a marca "(pelo Outlook)", para a regra do motivo valer
-    const nota = com ? `${com} (pelo Outlook)` : (acao === 'aprovar' ? '(pelo Outlook)' : null);
-    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, nota) : await decidirPedido(l.r.p, l.u, acao, nota);
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'Outlook') : await decidirPedido(l.r.p, l.u, acao, com, 'Outlook');
     if (r.error) return respostaOutlook(res, r.status, r.error);
     await repo.aprovacaoEmail.usar(l.t.token_hash);
     const feito = acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada');
@@ -1006,8 +1004,8 @@ document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = func
     if (l.erro) return res.status(409).json({ error: l.erro });
     const { acao, comentario } = req.body || {};
     const com = txt(comentario, 1000);
-    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com && `${com} (pelo e-mail)`)
-      : await decidirPedido(l.r.p, l.u, acao, com && `${com} (pelo e-mail)`);
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'e-mail')
+      : await decidirPedido(l.r.p, l.u, acao, com, 'e-mail');
     if (r.error) return res.status(r.status).json({ error: r.error });
     await repo.aprovacaoEmail.usar(l.t.token_hash);
     return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} ${acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada')}. Obrigado, ${esc(l.u.nome)}.` });

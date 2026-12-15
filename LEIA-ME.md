@@ -157,8 +157,8 @@ Ao gerar os pedidos, recebem os aprovadores de pedido cuja alçada cobre o valor
 portal (`GET /sup/email/:token`, sem login) com o resumo; a decisão só acontece no clique (`POST`), então os
 leitores de e-mail que abrem links sozinhos não aprovam nada. Reprovar pede o motivo. O link é de cada pessoa, de
 uso único, vence em 7 dias e só o hash fica no banco (`sup_aprovacao_email`); ao usar, o portal confere de novo o
-papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). A decisão entra no histórico com
-"(pelo e-mail)". As regras são as mesmas do portal (`decidirSolicitacao` e `decidirPedido`). Envio por SMTP
+papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). O histórico diz de onde veio a decisão:
+"Solicitação aprovada pelo portal", "pelo e-mail" ou "pelo Outlook" (o mesmo nos pedidos). As regras são as mesmas do portal (`decidirSolicitacao` e `decidirPedido`). Envio por SMTP
 (`server/email.js`, variáveis `SMTP_*` no `.env.example`); sem `SMTP_HOST` fica em modo teste e grava os e-mails
 em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links. O e-mail e a página do link
 usam o layout do quadro "Solicitação · itens" do portal. **Reenviar para aprovação** (botão na solicitação em

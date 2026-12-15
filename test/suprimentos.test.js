@@ -270,6 +270,11 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(okOutlook.headers.get('card-update-in-body'), 'true');
     assert.match((await okOutlook.json()).body[1].text, /aprovado por apr@x.com/);
     delete process.env.OUTLOOK_ORIGINATOR;
+    // o histórico diz de onde veio cada decisão
+    const hist = (await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo.historico.map((h) => h.acao);
+    assert.ok(hist.includes('Solicitação aprovada pelo e-mail'));
+    assert.ok(hist.some((h) => h.startsWith(`Pedido ${p1.codigo}`) && h.endsWith('aprovado pelo portal')));
+    assert.ok(hist.some((h) => h.startsWith(`Pedido ${p2.codigo}`) && h.endsWith('aprovado pelo Outlook')));
 
     // NF: sugerida pelo CNPJ e anexada; com os dois pedidos faturados a solicitação conclui
     const notas = (await chamar('adm', 'GET', `/pedidos/${p1.id}/notas`)).corpo.notas;
