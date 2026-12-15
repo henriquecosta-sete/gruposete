@@ -19,6 +19,9 @@ function obterTransporte() {
     const porta = Number(process.env.SMTP_PORTA) || 465;
     transporte = nodemailer.createTransport({
       host: process.env.SMTP_HOST, port: porta, secure: porta === 465,
+      // fora da Vercel, mantém a conexão aberta entre envios (o login no servidor leva ~1 s);
+      // na Vercel a função dorme entre requisições e a conexão parada cairia
+      pool: !process.env.VERCEL, maxConnections: 3,
       auth: process.env.SMTP_USUARIO ? { user: process.env.SMTP_USUARIO, pass: process.env.SMTP_SENHA } : undefined,
     });
   }

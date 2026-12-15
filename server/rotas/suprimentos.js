@@ -737,7 +737,8 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
    */
   const PRIO_COR = { baixa: ['#eef1ee', '#5f6b63'], normal: ['#e6efff', '#2853a8'], alta: ['#fff1dc', '#9a5800'], urgente: ['#fdecea', '#b3261e'] };
   async function resumoAprovacao(tipo, alvoId) {
-    const cad = await repo.cadastros();
+    const cadP = repo.cadastros(); // em paralelo com o resto (cada consulta ao banco leva ~0,2 s)
+    let cad = {};
     const nomeDe = (lista, id) => (cad[lista] || []).find((x) => String(x.id) === String(id))?.nome || '';
     // equipamento: o cadastro da máquina (descrição, código, tipo, marca, chassi, ano), como no PDF
     const equipamento = async (s) => {
@@ -747,16 +748,17 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
         extra: [m.descricao && m.codigo, TIPO_MAQUINA[m.tipo_maquina] || m.tipo_maquina, m.marca, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') };
     };
     if (tipo === 'solicitacao') {
-      const s = await repo.solicitacoes.obter(alvoId);
+      const [s, itens, c] = await Promise.all([repo.solicitacoes.obter(alvoId), repo.solicitacoes.itens(alvoId), cadP]);
       if (!s) return null;
-      const itens = await repo.solicitacoes.itens(s.id);
+      cad = c;
+      const equip = s.tipo === 'aplicacao' ? (await equipamento(s)) || { rotulo: 'Equipamento', valor: '–', largo: true } : null;
       return { tipo, s, emAprovacao: s.status === 'em_aprovacao', codigo: F.numeroFmt('SC', s.numero), titulo: `Aprovação da solicitação ${F.numeroFmt('SC', s.numero)}`,
         secao: 'Solicitação · itens', sub: `${itens.length} ${itens.length === 1 ? 'item' : 'itens'}`,
         decisao: s.aprovado_por ? { status: s.status, quem: s.aprovador, em: s.aprovado_em } : null,
         dados: [{ rotulo: 'Prioridade', valor: F.PRIORIDADES[s.prioridade] || s.prioridade, pill: s.prioridade }, { rotulo: 'Tipo', valor: F.TIPOS[s.tipo] || s.tipo },
           { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, s.safra_id && { rotulo: 'Safra', valor: nomeDe('safras', s.safra_id) || '–' },
           s.tipo === 'estoque' && { rotulo: 'Ponto de estoque', valor: nomeDe('pontos_estoque', s.ponto_estoque_id) || '–' },
-          s.tipo === 'aplicacao' && ((await equipamento(s)) || { rotulo: 'Equipamento', valor: '–', largo: true }),
+          equip,
           { rotulo: 'Necessário até', valor: s.necessidade_em ? dataBr(s.necessidade_em) : '–' }, { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
         observacao: s.observacao,
         colunas: [{ t: '#' }, { t: 'Item' }, { t: 'Quantidade', dir: true }],
@@ -765,8 +767,10 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     }
     const p = await repo.pedidos.obter(alvoId);
     if (!p) return null;
-    const [itens, s] = await Promise.all([repo.pedidos.itens(p.id), repo.solicitacoes.obter(p.solicitacao_id)]);
-    const quem = p.aprovado_por ? await repo.usuarios.porId(p.aprovado_por) : null;
+    const [itens, s, quem, c] = await Promise.all([repo.pedidos.itens(p.id), repo.solicitacoes.obter(p.solicitacao_id),
+      p.aprovado_por ? repo.usuarios.porId(p.aprovado_por) : null, cadP]);
+    cad = c;
+    const equip = await equipamento(s);
     const m = p.moeda || 'R$';
     return { tipo, p, s, emAprovacao: p.status === 'em_aprovacao', codigo: F.numeroFmt('PC', p.numero), titulo: `Aprovação do pedido ${F.numeroFmt('PC', p.numero)}`,
       secao: `Pedido ${F.numeroFmt('PC', p.numero)} · itens`, sub: `${itens.length} ${itens.length === 1 ? 'item' : 'itens'} · solicitação ${F.numeroFmt('SC', s.numero)}`,
@@ -776,7 +780,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
         { rotulo: 'Prioridade', valor: F.PRIORIDADES[s.prioridade] || s.prioridade, pill: s.prioridade },
         { rotulo: 'Condição de pagamento', valor: p.condicao_pagamento || '–' }, { rotulo: 'Prazo de entrega', valor: p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dia(s)` : '–' },
         { rotulo: 'Frete', valor: [p.frete, Number(p.valor_frete) ? `${m} ${fmtBr(p.valor_frete)}` : null].filter(Boolean).join(' · ') || '–' },
-        { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, await equipamento(s), { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
+        { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, equip, { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
       observacao: null,
       colunas: [{ t: '#' }, { t: 'Item' }, { t: 'Total', dir: true }],
       linhas: itens.map((it) => [it.ordem, { codigo: it.codigo || it.item_id || '', texto: it.descricao, obs: [it.marca, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''} × ${m} ${fmtBr(it.preco_unitario)}`].filter(Boolean).join(' · ') },
@@ -902,9 +906,10 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     return res.json({ ok: true, enviados: r.enviados, falhas: r.falhas });
   };
   router.post('/sup/solicitacoes/:id/reenviar-aprovacao', logado(async (req, res) => {
-    const d = await detalhe(req.params.id, req.sup);
-    if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
-    if (!d.acoes.reenviar) return res.status(403).json({ error: 'Só dá para reenviar enquanto a solicitação está em aprovação (quem pediu ou o administrador).' });
+    // mesma regra de acoes.reenviar, sem carregar o detalhe inteiro (cada consulta ao banco custa ~0,2 s)
+    const s = await repo.solicitacoes.obter(req.params.id);
+    if (!s) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    if (s.status !== 'em_aprovacao' || (s.solicitante_id !== req.sup.id && !F.tem(req.sup, 'admin'))) return res.status(403).json({ error: 'Só dá para reenviar enquanto a solicitação está em aprovação (quem pediu ou o administrador).' });
     const r = await notificarAprovacao(req, 'solicitacao', req.params.id);
     if (r.enviados.length) await repo.historico.add(req.params.id, 'aprovacao', `Aprovação reenviada por e-mail para ${r.enviados.join(', ')}`, req.sup);
     return respostaReenvio(res, r);

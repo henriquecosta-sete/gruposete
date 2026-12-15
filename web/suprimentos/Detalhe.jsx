@@ -540,12 +540,15 @@ function Pedido({ p, eu, aoMudar, setErro }) {
     if (comentario === null) return;
     try { await postar(`/pedidos/${p.id}/acao`, { acao: a, comentario }); aoMudar(); } catch (x) { setErro(x.message); }
   };
+  const [enviando, setEnviando] = useState(false);
   const reenviar = async () => {
+    setEnviando(true);
     try {
       const r = await postar(`/pedidos/${p.id}/reenviar-aprovacao`, {});
+      setEnviando(false);
       window.alert(`E-mail de aprovação do ${p.codigo} reenviado para ${r.enviados.join(', ')}.${r.falhas.length ? `\nNão saiu para: ${r.falhas.join(', ')}.` : ''}`);
       aoMudar();
-    } catch (x) { setErro(x.message); }
+    } catch (x) { setEnviando(false); setErro(x.message); }
   };
   const buscarNotas = async () => { try { setNotas((await sup(`/pedidos/${p.id}/notas`)).notas); } catch (x) { setErro(x.message); } };
   const ligar = async (chave) => { try { await postar(`/pedidos/${p.id}/nota`, { nota_chave: chave }); setNotas(null); aoMudar(); } catch (x) { setErro(x.message); } };
@@ -568,7 +571,7 @@ function Pedido({ p, eu, aoMudar, setErro }) {
           ? <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/pedidos/${p.id}/imprimir`)}>Imprimir / PDF</a>
           : <button type="button" style={{ ...botaoPeq, opacity: 0.45, cursor: 'not-allowed' }} disabled title="A impressão sai depois da aprovação do pedido">Imprimir / PDF</button>}
         {p.pode_aprovar && <><button type="button" style={botaoPeqVerde} onClick={() => acao('aprovar')}>Aprovar pedido</button><button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('reprovar')}>Reprovar</button></>}
-        {p.pode_reenviar && <button type="button" style={botaoPeq} onClick={reenviar} title="Manda de novo o e-mail de aprovação para quem tem alçada">✉ Reenviar para aprovação</button>}
+        {p.pode_reenviar && <button type="button" style={{ ...botaoPeq, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail de aprovação para quem tem alçada">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
         {p.status === 'em_aprovacao' && !p.pode_aprovar && <span style={{ ...s.aviso, alignSelf: 'center' }}>Aguardando quem tem alçada para {R(p.valor_brl)}.</span>}
         {p.status === 'aprovado' && comprador && <button type="button" style={botaoPeqVerde} onClick={buscarNotas}>Buscar nota fiscal</button>}
         {['em_aprovacao', 'aprovado'].includes(p.status) && comprador && <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('cancelar')}>Cancelar pedido</button>}
@@ -598,6 +601,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
+  const [enviando, setEnviando] = useState(false); // reenvio da aprovação por e-mail
   const recarregar = () => setRecarga((r) => r + 1);
   useEffect(() => { sup(`/solicitacoes/${id}`).then(setD).catch((e) => setErro(e.message)); }, [id, recarga]);
   if (!d) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : <div style={s.aviso}>Carregando…</div>}</Painel>;
@@ -617,12 +621,13 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
     try { await postar(`/solicitacoes/${id}/excluir`, { confirmacao: r }); aoVoltar(); } catch (x) { setErro(x.message); }
   };
   const reenviar = async () => {
-    setErro('');
+    setErro(''); setEnviando(true);
     try {
       const r = await postar(`/solicitacoes/${id}/reenviar-aprovacao`, {});
+      setEnviando(false);
       window.alert(`E-mail de aprovação reenviado para ${r.enviados.join(', ')}.${r.falhas.length ? `\nNão saiu para: ${r.falhas.join(', ')}.` : ''}`);
       recarregar();
-    } catch (x) { setErro(x.message); }
+    } catch (x) { setEnviando(false); setErro(x.message); }
   };
   const abrirCotacao = async () => { setErro(''); try { await postar(`/solicitacoes/${id}/cotacao`, {}); recarregar(); } catch (x) { setErro(x.message); } };
   const ativos = d.pedidos.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
@@ -641,7 +646,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {d.acoes.editar && <button type="button" style={s.botaoSec} onClick={() => aoEditar(d)}>Editar</button>}
             {d.acoes.enviar && <button type="button" style={s.botao} onClick={() => acao('enviar')}>Enviar para aprovação</button>}
-            {d.acoes.reenviar && <button type="button" style={s.botaoSec} onClick={reenviar} title="Manda de novo o e-mail com os botões Aprovar e Reprovar para os aprovadores">✉ Reenviar para aprovação</button>}
+            {d.acoes.reenviar && <button type="button" style={{ ...s.botaoSec, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail com os botões Aprovar e Reprovar para os aprovadores">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
             {d.acoes.aprovar && <button type="button" style={s.botao} onClick={() => acao('aprovar', 'Comentário (opcional):')}>Aprovar</button>}
             {d.acoes.aprovar && <button type="button" style={botaoPerigo} onClick={() => acao('reprovar', 'Motivo da reprovação:')}>Reprovar</button>}
             {d.acoes.cotar && <button type="button" style={s.botao} onClick={abrirCotacao}>Abrir cotação</button>}

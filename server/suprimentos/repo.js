@@ -82,11 +82,14 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       ORDER BY CASE WHEN t.imobilizado IS NULL THEN 1 ELSE 0 END, t.imobilizado, t.nome LIMIT ${Number(limite) || 500}`, [t, t, t, t]);
   };
   const maquina = (id) => um(`SELECT ${COLS_MAQ} FROM sscrop_tipos_despesa t WHERE t.id = ?`, [id]);
-  const cadastros = async () => ({
-    fazendas: await q('SELECT id, nome FROM sscrop_fazendas WHERE excluido_em IS NULL ORDER BY nome'),
-    safras: await q('SELECT id, nome, padrao, encerrada FROM sscrop_safras WHERE excluido_em IS NULL ORDER BY data_inicial DESC'),
-    pontos_estoque: await q('SELECT id, nome, usado_em FROM sscrop_pontos_estoque WHERE excluido_em IS NULL AND ativo = 1 ORDER BY nome'),
-  });
+  const cadastros = async () => {
+    const [fazendas, safras, pontosEstoque] = await Promise.all([
+      q('SELECT id, nome FROM sscrop_fazendas WHERE excluido_em IS NULL ORDER BY nome'),
+      q('SELECT id, nome, padrao, encerrada FROM sscrop_safras WHERE excluido_em IS NULL ORDER BY data_inicial DESC'),
+      q('SELECT id, nome, usado_em FROM sscrop_pontos_estoque WHERE excluido_em IS NULL AND ativo = 1 ORDER BY nome'),
+    ]);
+    return { fazendas, safras, pontos_estoque: pontosEstoque };
+  };
   const dolarPtax = async () => Number((await um("SELECT valor FROM sscrop_dolar WHERE codigo = 'PTAX' AND excluido_em IS NULL"))?.valor) || null;
   /** Fornecedores conhecidos (das notas de compra): nome e CNPJ, os mais recentes primeiro. */
   const fornecedoresConhecidos = (texto = '') => {
