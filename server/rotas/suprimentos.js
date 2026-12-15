@@ -435,10 +435,10 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
     const rotDoc = doc.length === 14 ? 'CNPJ' : 'CPF';
     const endereco = [[f.logradouro, f.numero].filter(Boolean).join(', '), f.complemento, f.bairro && f.bairro !== f.logradouro ? f.bairro : null].filter(Boolean).join(' · ');
     const campo = (rot, v) => (v ? `<div><b>${rot}</b>${esc(v)}</div>` : '');
-    return `<div class="fat"><div class="fat-n">${esc(f.razao_social)}${f.nome_fantasia ? ` <span>· ${esc(f.nome_fantasia)}</span>` : ''}</div>
+    return `<div class="fat"><div class="fat-c"><div class="fat-n">${esc(f.razao_social)}${f.nome_fantasia ? ` <span>· ${esc(f.nome_fantasia)}</span>` : ''}</div>
 <div class="fat-g">${campo(rotDoc, f.documento)}${campo('Inscrição estadual', f.inscricao_estadual)}${campo('Endereço', endereco)}
 ${campo('Município / UF', [f.municipio, f.uf].filter(Boolean).join(' / '))}${campo('CEP', f.cep)}${campo('Referência', f.referencia)}
-${campo('Telefone', f.telefone)}${campo('E-mail', f.email)}${campo('Localização', f.localizacao)}</div></div>`;
+${campo('Telefone', f.telefone)}${campo('E-mail', f.email)}${campo('Localização', f.localizacao)}</div></div><!--logo--></div>`;
   };
 
   /** Logo da Faz Sete no topo das páginas para imprimir (embutida, sem depender de outra requisição). */
@@ -448,7 +448,7 @@ ${campo('Telefone', f.telefone)}${campo('E-mail', f.email)}${campo('Localizaçã
   } catch { logoSrc = ''; }
   const logo = logoSrc ? `<img class="logo" src="${logoSrc}" alt="Faz Sete">` : '';
   // com o quadro de faturamento (pedido), a logo vai dentro dele; senão, no topo à direita
-  const comLogo = (corpo) => (corpo.includes('<div class="fat">') ? corpo.replace('<div class="fat">', `<div class="fat">${logo.replace('class="logo"', 'class="logo logo-fat"')}`) : logo + corpo);
+  const comLogo = (corpo) => (corpo.includes('<!--logo-->') ? corpo.replace('<!--logo-->', logo.replace('class="logo"', 'class="logo-fat"')) : logo + corpo);
 
   /** Página para imprimir/salvar em PDF (cotação para o fornecedor ou pedido de compra). */
   const pagina = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title>
@@ -459,12 +459,12 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
 .assins{display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:56px;page-break-inside:avoid}.assin-t{font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.05em}
 .assin-n{font-size:15px;font-weight:700;margin-top:6px;min-height:20px}.assin-d{font-size:12px;color:#5f6b63;margin-top:2px}.assin-d .ok{color:#3c8f25;font-weight:700}
 .assin-l{border-bottom:1px solid #1d2a22;height:56px}.assin-r{font-size:11px;color:#5f6b63;margin-top:4px;text-align:center}
-.fat{overflow:hidden;border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}
-.fat-n{font-size:16px;font-weight:800;margin:0 0 6px}.fat-n span{font-weight:600;color:#5f6b63}.fat-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12px}
+.fat{display:flex;align-items:center;gap:16px;border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}
+.fat-c{flex:1;min-width:0}.fat-n{font-size:16px;font-weight:800;margin:0 0 6px}.fat-n span{font-weight:600;color:#5f6b63}.fat-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12px}
 .fat-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
 .maq{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px;margin:0 0 12px;background:#f7faf6}.maq-t{font-size:11px;font-weight:700;color:#3c8f25;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
 .maq-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12.5px}.maq-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
-.logo{float:right;height:56px;margin:-6px 0 8px 16px}.logo-fat{height:64px;margin:0 0 4px 16px}
+.logo{float:right;height:56px;margin:-6px 0 8px 16px}.logo-fat{height:64px;flex:none}
 .botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
 @media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${comLogo(corpo)}
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
