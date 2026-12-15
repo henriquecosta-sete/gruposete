@@ -624,6 +624,17 @@ CREATE TABLE IF NOT EXISTS sup_sessoes (
   criado_em          VARCHAR(30),
   expira_em          VARCHAR(30)
 );
+-- Aprovação por e-mail: um link por aprovador e solicitação/pedido (só o hash do token fica no banco).
+-- Uso único, vence em 7 dias; a decisão é conferida de novo (papel, alçada, etapa) ao usar.
+CREATE TABLE IF NOT EXISTS sup_aprovacao_email (
+  token_hash         VARCHAR(80)   PRIMARY KEY,
+  tipo               VARCHAR(20)   NOT NULL,
+  alvo_id            VARCHAR(40)   NOT NULL,
+  usuario_id         VARCHAR(40)   NOT NULL,
+  criado_em          VARCHAR(30),
+  expira_em          VARCHAR(30),
+  usado_em           VARCHAR(30)
+);
 -- Numeração por tipo (SC: solicitação, CT: cotação, PC: pedido).
 CREATE TABLE IF NOT EXISTS sup_numeracao (
   tipo               VARCHAR(4)    PRIMARY KEY,

@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { criarRepoSuprimentos } = require('../suprimentos/repo');
+const { enviarEmail } = require('../email');
 const { gerarXlsx, lerXlsx } = require('../suprimentos/xlsx');
 const F = require('../suprimentos/fluxo');
 
@@ -95,7 +96,8 @@ function lerRespostaCotacao(buf) {
   return { marca, precos, condicoes: cond };
 }
 
-function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
+function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console, enviarEmail: enviar = enviarEmail }) {
+  const logger = { log: (...a) => log.log?.(...a), info: (...a) => log.info?.(...a), error: (...a) => log.error?.(...a) };
   const repo = criarRepoSuprimentos({ query, dialeto });
 
   // --- sessão do fluxo
@@ -301,6 +303,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
     if (b.enviar) {
       await repo.solicitacoes.atualizar(id, { status: 'em_aprovacao', enviado_em: new Date().toISOString() });
       await repo.historico.add(id, 'aprovacao', 'Enviada para aprovação', req.sup);
+      await notificarAprovacao(req, 'solicitacao', id);
     }
     return res.json({ ok: true, id });
   }));
@@ -313,13 +316,10 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
     if (acao === 'enviar' && a.enviar) {
       await repo.solicitacoes.atualizar(id, { status: 'em_aprovacao', enviado_em: new Date().toISOString() });
       await repo.historico.add(id, 'aprovacao', 'Enviada para aprovação', req.sup, comentario);
-    } else if (acao === 'aprovar' && a.aprovar) {
-      await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: req.sup.id, aprovado_em: new Date().toISOString(), motivo: null });
-      await repo.historico.add(id, 'cotar', 'Solicitação aprovada', req.sup, comentario);
-    } else if (acao === 'reprovar' && a.aprovar) {
-      if (!txt(comentario)) return res.status(400).json({ error: 'Informe o motivo da reprovação.' });
-      await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: req.sup.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
-      await repo.historico.add(id, 'aprovacao', 'Solicitação reprovada (volta ao solicitante)', req.sup, comentario);
+      await notificarAprovacao(req, 'solicitacao', id);
+    } else if ((acao === 'aprovar' || acao === 'reprovar') && a.aprovar) {
+      const r = await decidirSolicitacao(id, req.sup, acao, comentario);
+      if (r.error) return res.status(r.status).json({ error: r.error });
     } else if (acao === 'cancelar' && a.cancelar) {
       await repo.solicitacoes.atualizar(id, { status: 'cancelada', motivo: txt(comentario, 1000) });
       await repo.historico.add(id, 'cancelada', 'Solicitação cancelada', req.sup, comentario);
@@ -673,7 +673,210 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     await repo.cotacoes.atualizar(c.id, { status: 'fechada', fechado_em: new Date().toISOString() });
     await repo.solicitacoes.atualizar(c.solicitacao_id, { status: 'em_pedido' });
     await repo.historico.add(c.solicitacao_id, 'aprovacao_pedido', `${criados.length} pedido(s) gerado(s): ${criados.map((x) => `${x.fornecedor} ${x.moeda} ${fmtBr(x.total)}`).join('; ')}`, req.sup);
+    for (const x of criados) await notificarAprovacao(req, 'pedido', x.pid); // eslint-disable-line no-await-in-loop
     return res.json({ ok: true, pedidos: criados.length });
+  }));
+
+  // --- decisões (as mesmas regras pelo portal e pelo link do e-mail)
+  /** Aprova/reprova a solicitação como `u`. → { ok } ou { status, error }. */
+  async function decidirSolicitacao(id, u, acao, comentario) {
+    if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
+    const d = await detalhe(id, u);
+    if (!d) return { status: 404, error: 'Solicitação não encontrada.' };
+    if (!d.acoes.aprovar) {
+      return { status: d.solicitacao.status === 'em_aprovacao' ? 403 : 409,
+        error: d.solicitacao.status === 'em_aprovacao' ? 'Seu usuário não pode aprovar esta solicitação.' : 'Esta solicitação não está mais em aprovação.' };
+    }
+    if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
+    if (acao === 'aprovar') {
+      await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });
+      await repo.historico.add(id, 'cotar', 'Solicitação aprovada', u, comentario);
+    } else {
+      await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
+      await repo.historico.add(id, 'aprovacao', 'Solicitação reprovada (volta ao solicitante)', u, comentario);
+    }
+    return { ok: true };
+  }
+
+  /** Aprova/reprova o pedido como `u` (alçada). → { ok } ou { status, error }. */
+  async function decidirPedido(p, u, acao, comentario) {
+    if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
+    if (p.status !== 'em_aprovacao') return { status: 409, error: 'Este pedido não está mais em aprovação.' };
+    if (p.valor_brl == null) return { status: 409, error: 'Pedido em US$ sem dólar (PTAX) para a alçada: sincronize o dólar.' };
+    if (!F.podeAprovarPedido(u, p.valor_brl)) return { status: 403, error: `Valor acima da sua alçada (${u.alcada == null ? 'sem papel de aprovador' : `até R$ ${fmtBr(u.alcada)}`}).` };
+    if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
+    const cod = F.numeroFmt('PC', p.numero);
+    await repo.pedidos.atualizar(p.id, { status: acao === 'aprovar' ? 'aprovado' : 'reprovado', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
+    if (acao === 'reprovar') {
+      // pedido reprovado: a cotação volta ao mapa para o comprador escolher de novo
+      const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
+      if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
+    }
+    await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'}`, u, comentario);
+    if (acao === 'aprovar') {
+      // todos os pedidos ativos aprovados: a solicitação termina (a NF é anexada à parte)
+      const ativos = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => !['reprovado', 'cancelado'].includes(x.status));
+      if (ativos.length && ativos.every((x) => ['aprovado', 'faturado'].includes(x.status))) {
+        await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'concluida' });
+        await repo.historico.add(p.solicitacao_id, 'concluida', 'Solicitação concluída: pedidos aprovados', u);
+      }
+    }
+    return { ok: true };
+  }
+
+  // --- aprovação por e-mail: link de uso único para cada aprovador (server/email.js envia)
+  /** Endereço do portal para os links: PORTAL_URL ou o da requisição que disparou o e-mail. */
+  const origemPortal = (req) => (process.env.PORTAL_URL || `${String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0]}://${req.get('host')}`).replace(/\/+$/, '');
+
+  /** O que vai para aprovação: dados para o e-mail e para a página do link. */
+  async function resumoAprovacao(tipo, alvoId) {
+    if (tipo === 'solicitacao') {
+      const s = await repo.solicitacoes.obter(alvoId);
+      if (!s) return null;
+      const [itens, cad] = await Promise.all([repo.solicitacoes.itens(s.id), repo.cadastros()]);
+      const nomeDe = (lista, id) => (cad[lista] || []).find((x) => String(x.id) === String(id))?.nome || '';
+      return { tipo, s, emAprovacao: s.status === 'em_aprovacao', codigo: F.numeroFmt('SC', s.numero), titulo: `Aprovação da solicitação ${F.numeroFmt('SC', s.numero)}`,
+        decisao: s.aprovado_por ? { status: s.status, quem: s.aprovador, em: s.aprovado_em } : null,
+        dados: [['Solicitante', s.solicitante], ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'], ['Safra', s.safra_id ? nomeDe('safras', s.safra_id) || '–' : '–'],
+          ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade], ['Necessário até', s.necessidade_em ? dataBr(s.necessidade_em) : '–'],
+          s.imobilizado_codigo && ['Equipamento', [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · ')], s.observacao && ['Observação', s.observacao]].filter(Boolean),
+        colunas: ['#', 'Código', 'Descrição', 'Quantidade'],
+        linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao + (it.observacao ? ` (${it.observacao})` : ''), `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`]),
+        total: null };
+    }
+    const p = await repo.pedidos.obter(alvoId);
+    if (!p) return null;
+    const [itens, s] = await Promise.all([repo.pedidos.itens(p.id), repo.solicitacoes.obter(p.solicitacao_id)]);
+    const quem = p.aprovado_por ? await repo.usuarios.porId(p.aprovado_por) : null;
+    const m = p.moeda || 'R$';
+    return { tipo, p, s, emAprovacao: p.status === 'em_aprovacao', codigo: F.numeroFmt('PC', p.numero), titulo: `Aprovação do pedido ${F.numeroFmt('PC', p.numero)}`,
+      decisao: p.aprovado_por ? { status: p.status, quem: quem?.nome, em: p.aprovado_em } : null,
+      dados: [['Fornecedor', `${p.fornecedor}${p.documento ? ` (${p.documento})` : ''}`], ['Valor', `${m} ${fmtBr(p.valor_total)}${m !== 'R$' && p.valor_brl != null ? ` (R$ ${fmtBr(p.valor_brl)})` : ''}`],
+        ['Condição de pagamento', p.condicao_pagamento || '–'], ['Prazo de entrega', p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dia(s)` : '–'],
+        ['Frete', [p.frete, Number(p.valor_frete) ? `${m} ${fmtBr(p.valor_frete)}` : null].filter(Boolean).join(' · ') || '–'],
+        ['Solicitação', `${F.numeroFmt('SC', s.numero)} · ${s.solicitante || ''}`], s.imobilizado_codigo && ['Equipamento', [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · ')]].filter(Boolean),
+      colunas: ['#', 'Código', 'Descrição', 'Quantidade', 'Unitário', 'Total'],
+      linhas: itens.map((it) => [it.ordem, it.codigo || it.item_id || '', it.descricao + (it.marca ? ` (${it.marca})` : ''), `${fmtBr(it.quantidade, 2)} ${it.unidade || ''}`,
+        `${m} ${fmtBr(it.preco_unitario)}`, `${m} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}`]),
+      total: `${m} ${fmtBr(p.valor_total)}` };
+  }
+
+  /** Corpo do e-mail (HTML simples, estilos na linha: os leitores de e-mail ignoram <style>). */
+  function htmlEmail(r, u, url) {
+    const td = 'padding:6px 8px;border-bottom:1px solid #e3e8e4;font-size:13px;vertical-align:top';
+    const max = 25;
+    const linhas = r.linhas.slice(0, max).map((l) => `<tr>${l.map((v, i) => `<td style="${td}${i >= 3 ? ';text-align:right;white-space:nowrap' : ''}">${esc(v)}</td>`).join('')}</tr>`).join('');
+    const botao = (texto, href, cor) => `<a href="${href}" style="display:inline-block;padding:12px 26px;border-radius:8px;background:${cor};color:#fff;font-weight:700;font-size:15px;text-decoration:none;margin-right:10px">${texto}</a>`;
+    return `<div style="font-family:Arial,Helvetica,sans-serif;color:#1d2a22;max-width:640px;margin:0 auto">
+<div style="font-size:13px;color:#5f6b63;margin-bottom:4px">Portal Grupo Sete · fluxo de compras</div>
+<h2 style="margin:0 0 12px;font-size:20px">${esc(r.titulo)}</h2>
+<p style="margin:0 0 14px;font-size:14px">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
+<table style="border-collapse:collapse;width:100%;margin-bottom:14px">${r.dados.map(([k, v]) => `<tr><td style="${td};color:#5f6b63;width:170px">${esc(k)}</td><td style="${td}"><b>${esc(v)}</b></td></tr>`).join('')}</table>
+<table style="border-collapse:collapse;width:100%;margin-bottom:6px"><tr>${r.colunas.map((c, i) => `<th style="${td};background:#eef5ea;text-align:${i >= 3 ? 'right' : 'left'};font-size:11px;text-transform:uppercase">${c}</th>`).join('')}</tr>${linhas}
+${r.total ? `<tr><td colspan="${r.colunas.length - 1}" style="${td};text-align:right"><b>Total</b></td><td style="${td};text-align:right;white-space:nowrap"><b>${esc(r.total)}</b></td></tr>` : ''}</table>
+${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63">… e mais ${r.linhas.length - max} item(ns): veja todos na página de aprovação.</div>` : ''}
+<div style="margin:22px 0 10px">${botao('Aprovar', `${url}?acao=aprovar`, '#3c8f25')}${botao('Reprovar', `${url}?acao=reprovar`, '#b3261e')}</div>
+<p style="font-size:12px;color:#5f6b63;margin:14px 0 0">Os botões abrem uma página para você confirmar a decisão. O link é só seu, vale por 7 dias e pode ser usado uma vez.
+Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este e-mail.</p></div>`;
+  }
+
+  /**
+   * Envia o e-mail de aprovação para quem pode decidir: solicitação → aprovadores (menos quem pediu, salvo admin);
+   * pedido → aprovadores de pedido com alçada para o valor. Um link por pessoa. Falha no envio não trava o fluxo.
+   */
+  async function notificarAprovacao(req, tipo, alvoId) {
+    try {
+      const r = await resumoAprovacao(tipo, alvoId);
+      if (!r || !r.emAprovacao) return 0;
+      const todos = (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && /^\S+@\S+\.\S+$/.test(String(u.email || '')));
+      const quem = todos.filter((u) => (tipo === 'solicitacao'
+        ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
+        : r.p.valor_brl != null && F.podeAprovarPedido(u, r.p.valor_brl)));
+      const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
+      const envios = await Promise.all(quem.map(async (u) => {
+        const token = crypto.randomBytes(32).toString('base64url');
+        await repo.aprovacaoEmail.criar(hashToken(token), tipo, alvoId, u.id);
+        return enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token),
+          texto: `${r.titulo}\nAbra para aprovar ou reprovar: ${base}${token}` }, logger);
+      }));
+      return envios.filter((x) => x.ok).length;
+    } catch (e) {
+      logger.error(`[aprovação por e-mail] ${e.message}`);
+      return 0;
+    }
+  }
+
+  /** Confere o link do e-mail: → { t, u, r } ou { erro } (mensagem para a página). */
+  async function lerLinkAprovacao(token) {
+    const t = await repo.aprovacaoEmail.obter(hashToken(String(token || '')));
+    if (!t) return { erro: 'Link inválido.' };
+    const u = await repo.usuarios.porId(t.usuario_id);
+    if (!u || !Number(u.ativo)) return { erro: 'Link inválido.' };
+    const r = await resumoAprovacao(t.tipo, t.alvo_id);
+    if (!r) return { erro: 'Esta solicitação ou pedido não existe mais.' };
+    if (!r.emAprovacao) {
+      const d = r.decisao;
+      const st = { aprovada: 'aprovada', aprovado: 'aprovado', reprovada: 'reprovada', reprovado: 'reprovado', em_pedido: 'aprovada', em_cotacao: 'aprovada', concluida: 'aprovada', faturado: 'aprovado', cancelado: 'cancelado', cancelada: 'cancelada' }[d?.status || r.s.status];
+      return { erro: `${r.codigo} não está mais em aprovação${st ? ` (${st}${d?.quem ? ` por ${d.quem}` : ''}${d?.em ? ` em ${new Date(d.em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}` : ''})` : ''}.`, r };
+    }
+    if (t.usado_em) return { erro: 'Você já respondeu por este link.', r };
+    if (t.expira_em < new Date().toISOString()) return { erro: 'Este link venceu. Decida pelo portal, na tela Suprimentos.', r };
+    return { t, u, r };
+  }
+
+  /** Página do link (sem login): resumo e os botões para confirmar. */
+  const paginaLink = (titulo, corpo) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${esc(titulo)}</title>
+<style>body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;background:#f4f6f3;margin:0;padding:24px 14px;font-size:14px}
+.cx{max-width:720px;margin:0 auto;background:#fff;border:1px solid #dfe5e0;border-radius:14px;padding:22px 24px}.topo{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px}
+.topo img{height:46px}.marca{font-size:12px;color:#5f6b63}h1{font-size:20px;margin:4px 0 14px}
+.dados{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px 18px;margin-bottom:14px}.dados b{display:block;font-size:10.5px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;border-bottom:1px solid #e3e8e4;text-align:left;vertical-align:top;font-size:13px}th{font-size:11px;text-transform:uppercase;color:#5f6b63;background:#f7faf6}
+.n{text-align:right;white-space:nowrap}textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2cb;border-radius:10px;padding:8px 10px;font:inherit;margin:16px 0 10px}
+.bt{border:0;border-radius:10px;padding:12px 24px;font-weight:700;font-size:15px;color:#fff;cursor:pointer;margin-right:8px}.ap{background:#3c8f25}.rp{background:#b3261e}
+.msg{padding:12px 14px;border-radius:10px;background:#f7faf6;border:1px solid #dfe5e0;margin-top:14px}.erro{background:#fdecea;border-color:#f3c4bf;color:#8c1d18}.ok{background:#eaf6e4;border-color:#bfe0b0;color:#2b6a1a}
+.pe{font-size:12px;color:#5f6b63;margin-top:14px}</style></head><body><div class="cx"><div class="topo"><div class="marca">Portal Grupo Sete · fluxo de compras</div>${logoSrc ? `<img src="${logoSrc}" alt="Faz Sete">` : ''}</div>${corpo}</div></body></html>`;
+
+  const quadroResumo = (r) => `<h1>${esc(r.titulo)}</h1><div class="dados">${r.dados.map(([k, v]) => `<div><b>${esc(k)}</b>${esc(v)}</div>`).join('')}</div>
+<table><thead><tr>${r.colunas.map((c, i) => `<th${i >= 3 ? ' class="n"' : ''}>${c}</th>`).join('')}</tr></thead><tbody>${r.linhas.map((l) => `<tr>${l.map((v, i) => `<td${i >= 3 ? ' class="n"' : ''}>${esc(v)}</td>`).join('')}</tr>`).join('')}
+${r.total ? `<tr><td colspan="${r.colunas.length - 1}" class="n"><b>Total</b></td><td class="n"><b>${esc(r.total)}</b></td></tr>` : ''}</tbody></table>`;
+
+  router.get('/sup/email/:token', rota(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const l = await lerLinkAprovacao(req.params.token);
+    if (l.erro) return res.type('html').send(paginaLink('Aprovação', `${l.r ? quadroResumo(l.r) : ''}<div class="msg">${esc(l.erro)}</div>`));
+    const reprovar = req.query.acao === 'reprovar';
+    // a decisão só acontece no clique (POST): leitores de e-mail que abrem os links não aprovam nada
+    return res.type('html').send(paginaLink(l.r.titulo, `${quadroResumo(l.r)}
+<div id="acoes"><textarea id="com" placeholder="Comentário (obrigatório para reprovar)"${reprovar ? ' autofocus' : ''}></textarea>
+<button class="bt ap" data-acao="aprovar">Aprovar</button><button class="bt rp" data-acao="reprovar">Reprovar</button>
+<div class="pe">Decidindo como <b>${esc(l.u.nome)}</b>. A decisão fica registrada no histórico da solicitação.</div></div><div id="res"></div>
+<script>
+document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = function () {
+  var acao = b.getAttribute('data-acao'), com = document.getElementById('com').value.trim(), res = document.getElementById('res');
+  if (acao === 'reprovar' && !com) { res.innerHTML = '<div class="msg erro">Escreva o motivo da reprovação.</div>'; document.getElementById('com').focus(); return; }
+  document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = true; });
+  fetch(location.pathname, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: acao, comentario: com }) })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (j.ok) { document.getElementById('acoes').remove(); res.innerHTML = '<div class="msg ok">' + j.mensagem + '</div>'; }
+      else { res.innerHTML = '<div class="msg erro">' + (j.error || 'Não foi possível registrar.') + '</div>'; document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = false; }); }
+    })
+    .catch(function () { res.innerHTML = '<div class="msg erro">Sem conexão. Tente de novo.</div>'; document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = false; }); });
+}; });
+</script>`));
+  }));
+
+  router.post('/sup/email/:token', rota(async (req, res) => {
+    const l = await lerLinkAprovacao(req.params.token);
+    if (l.erro) return res.status(409).json({ error: l.erro });
+    const { acao, comentario } = req.body || {};
+    const com = txt(comentario, 1000);
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com && `${com} (pelo e-mail)`)
+      : await decidirPedido(l.r.p, l.u, acao, com && `${com} (pelo e-mail)`);
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    await repo.aprovacaoEmail.usar(l.t.token_hash);
+    return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} ${acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada')}. Obrigado, ${esc(l.u.nome)}.` });
   }));
 
   // --- pedidos
@@ -683,25 +886,8 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     const { acao, comentario } = req.body || {};
     const cod = F.numeroFmt('PC', p.numero);
     if ((acao === 'aprovar' || acao === 'reprovar') && p.status === 'em_aprovacao') {
-      if (p.valor_brl == null) return res.status(409).json({ error: 'Pedido em US$ sem dólar (PTAX) para a alçada: sincronize o dólar.' });
-      if (!F.podeAprovarPedido(req.sup, p.valor_brl)) return res.status(403).json({ error: `Valor acima da sua alçada (${req.sup.alcada == null ? 'sem papel de aprovador' : `até R$ ${fmtBr(req.sup.alcada)}`}).` });
-      if (acao === 'reprovar' && !txt(comentario)) return res.status(400).json({ error: 'Informe o motivo da reprovação.' });
-      await repo.pedidos.atualizar(p.id, { status: acao === 'aprovar' ? 'aprovado' : 'reprovado', aprovado_por: req.sup.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
-      if (acao === 'reprovar') {
-        // pedido reprovado: a cotação volta ao mapa para o comprador escolher de novo
-        const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
-        if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
-      }
-      await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'}`, req.sup, comentario);
-      if (acao === 'aprovar') {
-        // todos os pedidos ativos aprovados: a solicitação termina (a NF é anexada à parte)
-        const ativos = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => !['reprovado', 'cancelado'].includes(x.status));
-        if (ativos.length && ativos.every((x) => ['aprovado', 'faturado'].includes(x.status))) {
-          await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'concluida' });
-          await repo.historico.add(p.solicitacao_id, 'concluida', 'Solicitação concluída: pedidos aprovados', req.sup);
-        }
-      }
-      return res.json({ ok: true });
+      const r = await decidirPedido(p, req.sup, acao, comentario);
+      return r.error ? res.status(r.status).json({ error: r.error }) : res.json({ ok: true });
     }
     if (acao === 'cancelar' && ['em_aprovacao', 'aprovado'].includes(p.status) && F.tem(req.sup, 'comprador')) {
       await repo.pedidos.atualizar(p.id, { status: 'cancelado', motivo: txt(comentario, 1000) });

@@ -149,8 +149,18 @@ aprovador (aprovar a solicitação, menos a própria), comprador (abrir a cotaç
 os pedidos), aprovador de pedido dentro da alçada (aprovar o pedido) e quem pediu (corrigir a reprovada); o
 administrador age em todas. Regra em `fluxo.acaoPara`, rota `GET /sup/pendencias`; o cartão do quadro mostra
 "Com você: …" e "Minhas pendências" usa a mesma regra. O sino confere a cada minuto e ao voltar para a aba; com a
-permissão do navegador (pedida no primeiro clique no sino), uma etapa nova mostra o aviso do sistema. E-mail e
-WhatsApp ainda não.
+permissão do navegador (pedida no primeiro clique no sino), uma etapa nova mostra o aviso do sistema.
+
+**Aprovação por e-mail**: ao enviar uma solicitação para aprovação, cada aprovador (papel "Aprova solicitações";
+quem pediu não recebe, salvo o administrador) recebe um e-mail com o resumo e os botões **Aprovar** e **Reprovar**.
+Ao gerar os pedidos, recebem os aprovadores de pedido cuja alçada cobre o valor. Os botões abrem uma página do
+portal (`GET /sup/email/:token`, sem login) com o resumo; a decisão só acontece no clique (`POST`), então os
+leitores de e-mail que abrem links sozinhos não aprovam nada. Reprovar pede o motivo. O link é de cada pessoa, de
+uso único, vence em 7 dias e só o hash fica no banco (`sup_aprovacao_email`); ao usar, o portal confere de novo o
+papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). A decisão entra no histórico com
+"(pelo e-mail)". As regras são as mesmas do portal (`decidirSolicitacao` e `decidirPedido`). Envio por SMTP
+(`server/email.js`, variáveis `SMTP_*` no `.env.example`); sem `SMTP_HOST` fica em modo teste e grava os e-mails
+em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links.
 
 Arquivos: `server/rotas/suprimentos.js` (rotas em `/sup`, JSON de até 15 MB só nelas, para os arquivos em base64),
 `server/suprimentos/fluxo.js` (regras puras: etapas, mapa, alçada, sugestão de NF), `server/suprimentos/repo.js`

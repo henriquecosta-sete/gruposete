@@ -88,7 +88,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
   const router = express.Router();
   router.use('/sup', express.json({ limit: '15mb' }));
   const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
-  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {} });
+  const emails = []; // aprovação por e-mail: captura em vez de enviar
+  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { emails.push(m); return { ok: true }; } });
+  const linkDe = (para, texto) => { const m = emails.filter((e) => e.para === para && e.assunto.includes(texto)).pop(); return m && new URL(m.html.match(/href="([^"?]+)\?acao=aprovar"/)[1]).pathname.replace('/api/sup', ''); };
   app.use('/api', router);
   const srv = app.listen(0);
   const base = `http://127.0.0.1:${srv.address().port}/api/sup`;
@@ -131,7 +133,20 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(nova.status, 200);
     const sid = nova.corpo.id;
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/acao`, { acao: 'aprovar' })).status, 403); // não aprova a própria
-    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${sid}/acao`, { acao: 'aprovar' })).status, 200);
+    // aprovação por e-mail: um link para cada aprovador (o administrador também aprova; quem pediu não recebe)
+    assert.deepEqual(emails.filter((e) => e.assunto.includes('SC-00002')).map((e) => e.para).sort(), ['adm@x.com', 'apr@x.com']);
+    const linkApr = linkDe('apr@x.com', 'SC-00002');
+    const pag = await chamar('x', 'GET', linkApr);
+    assert.equal(pag.status, 200);
+    assert.match(pag.corpo.toString(), /Glifosato/);
+    assert.equal((await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo.etapa, 'aprovacao'); // abrir o link não decide nada
+    assert.equal((await chamar('x', 'POST', linkApr, { acao: 'reprovar' })).status, 400); // reprovar pede motivo
+    assert.equal((await chamar('x', 'POST', '/email/naoexiste', { acao: 'aprovar' })).status, 409);
+    const ok = await chamar('x', 'POST', linkApr, { acao: 'aprovar', comentario: 'ok' });
+    assert.equal(ok.status, 200);
+    assert.match(ok.corpo.mensagem, /SC-00002 aprovada/);
+    assert.equal((await chamar('x', 'POST', linkApr, { acao: 'aprovar' })).status, 409); // uso único
+    assert.match((await chamar('x', 'POST', linkDe('adm@x.com', 'SC-00002'), { acao: 'aprovar' })).corpo.error, /não está mais em aprovação/);
 
     // cotação com dois fornecedores; um responde pela planilha, outro digitado
     const cot = await chamar('adm', 'POST', `/solicitacoes/${sid}/cotacao`, {});
@@ -189,7 +204,8 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(p1.pode_aprovar, true);
     assert.equal((await chamar('adm', 'GET', `/pedidos/${p1.id}/imprimir`)).status, 403); // só imprime depois de aprovado
     assert.equal((await chamar('apr', 'POST', `/pedidos/${p1.id}/acao`, { acao: 'aprovar' })).status, 200);
-    assert.equal((await chamar('apr', 'POST', `/pedidos/${p2.id}/acao`, { acao: 'aprovar' })).status, 200);
+    // pedido pelo e-mail (alçada de R$ 1.000 cobre os R$ 500)
+    assert.equal((await chamar('x', 'POST', linkDe('apr@x.com', p2.codigo), { acao: 'aprovar' })).status, 200);
 
     // NF: sugerida pelo CNPJ e anexada; com os dois pedidos faturados a solicitação conclui
     const notas = (await chamar('adm', 'GET', `/pedidos/${p1.id}/notas`)).corpo.notas;

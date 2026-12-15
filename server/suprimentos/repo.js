@@ -46,6 +46,14 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     apagarDoUsuario: (usuarioId) => q('DELETE FROM sup_sessoes WHERE usuario_id = ?', [usuarioId]),
   };
 
+  // --- aprovação por e-mail (links de uso único)
+  const aprovacaoEmail = {
+    criar: (tokenHash, tipo, alvoId, usuarioId, dias = 7) => inserir('sup_aprovacao_email', { token_hash: tokenHash, tipo, alvo_id: alvoId, usuario_id: usuarioId,
+      criado_em: agora(), expira_em: new Date(Date.now() + dias * 86400000).toISOString(), usado_em: null }),
+    obter: (tokenHash) => um('SELECT * FROM sup_aprovacao_email WHERE token_hash = ?', [tokenHash]),
+    usar: (tokenHash) => q('UPDATE sup_aprovacao_email SET usado_em = ? WHERE token_hash = ? AND usado_em IS NULL', [agora(), tokenHash]),
+  };
+
   /** Próximo número do tipo (SC, CT, PC). */
   async function proximoNumero(tipo) {
     const atual = await um('SELECT ultimo FROM sup_numeracao WHERE tipo = ?', [tipo]);
@@ -282,7 +290,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { ...n, itens: await q('SELECT descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, usuarios, sessoes, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  return { q, usuarios, sessoes, aprovacaoEmail, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
 }
 
 module.exports = { criarRepoSuprimentos };
