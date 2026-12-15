@@ -51,6 +51,13 @@ const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const nomeArquivo = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(0, 80);
 
 /** Máquina para o fornecedor: descrição, marca, chassi e ano (peças certas). */
+const TIPO_MAQUINA = { M: 'Máquina', I: 'Implemento', C: 'Veículo', O: 'Outros', T: 'Terceiro' };
+/** Todos os dados do imobilizado (máquina) para o fornecedor achar as peças certas: [[rótulo, valor]]. */
+const camposMaquina = (m) => (m ? [['Código (imobilizado)', m.codigo], ['Descrição', m.descricao], ['Tipo', TIPO_MAQUINA[m.tipo_maquina] || m.tipo_maquina],
+  ['Marca / observação', m.marca], ['Chassi / placa', m.chassi], ['Ano de fabricação', m.ano_fabricacao]].filter(([, v]) => v != null && v !== '') : []);
+/** Quadro do equipamento (aplicação direta) nas páginas para imprimir. */
+const quadroMaquina = (m) => (m ? `<div class="maq"><div class="maq-t">Equipamento · aplicação direta</div><div class="maq-g">${camposMaquina(m)
+  .map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('')}</div></div>` : '');
 const textoMaquina = (m) => (m ? [m.codigo, m.descricao, m.marca && `marca ${m.marca}`, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') : '');
 
 /** Lê a planilha de cotação devolvida pelo fornecedor (o modelo gerado em /planilha). */
@@ -373,7 +380,13 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
     L.push([{ v: 'Responder até:', s: 5 }, c.prazo_resposta ? dataBr(c.prazo_resposta) : 'o quanto antes']);
     L.push([{ v: 'Referência:', s: 5 }, `${F.numeroFmt('SC', s.numero)} · ${F.TIPOS[s.tipo] || ''} · prioridade ${F.PRIORIDADES[s.prioridade] || ''}${s.necessidade_em ? ` · necessidade ${dataBr(s.necessidade_em)}` : ''}`]);
     const maq = s.imobilizado_id ? await repo.maquina(s.imobilizado_id) : null;
-    if (maq) L.push([{ v: 'Aplicação:', s: 5 }, textoMaquina(maq)]);
+    if (maq) {
+      // um campo por linha (rótulo na coluna B, valor na C), como as condições da proposta
+      L.push([]);
+      L.push([null, { v: 'Equipamento (aplicação direta)', s: 5 }]);
+      for (const [rot, v] of camposMaquina(maq)) L.push([null, { v: rot, s: 6 }, { v: String(v), s: 6 }]);
+      L.push([]);
+    }
     L.push([{ v: 'Preencha as células amarelas (preço unitário sem impostos destacados, marca e condições) e devolva este arquivo.', s: 9 }]);
     L.push([]);
     const hi = L.length;
@@ -422,6 +435,8 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
 .fat{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}
 .fat-n{font-size:16px;font-weight:800;margin:0 0 6px}.fat-n span{font-weight:600;color:#5f6b63}.fat-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12px}
 .fat-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
+.maq{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px;margin:0 0 12px;background:#f7faf6}.maq-t{font-size:11px;font-weight:700;color:#3c8f25;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+.maq-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12.5px}.maq-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
 .botao{position:fixed;top:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
 @media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${corpo}
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
@@ -437,7 +452,7 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
       <td class="n">${fmtBr(it.quantidade, 2)}</td><td class="campo"></td><td class="campo"></td><td class="campo"></td></tr>`).join('');
     res.type('html').send(pagina(`Cotação ${F.numeroFmt('CT', c.numero)}`, `<h1>Solicitação de cotação ${F.numeroFmt('CT', c.numero)}</h1>
 <div class="sub">Grupo Sete · para <b>${esc(f.nome)}</b>${c.prazo_resposta ? ` · responder até <b>${dataBr(c.prazo_resposta)}</b>` : ''} · referência ${F.numeroFmt('SC', s.numero)}${s.necessidade_em ? ` · necessidade ${dataBr(s.necessidade_em)}` : ''}</div>
-${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}
+${quadroMaquina(maq)}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th>Preço unitário</th><th>Total</th><th>Marca / obs.</th></tr></thead><tbody>${linhas}</tbody></table>
 <div class="grade"><div><b>Moeda</b>________</div><div><b>Prazo de entrega (dias)</b>________</div><div><b>Condição de pagamento</b>________________</div>
 <div><b>Frete (CIF/FOB)</b>________</div><div><b>Valor do frete</b>________</div><div><b>Validade da proposta</b>________</div></div>`));
@@ -680,6 +695,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     }
     const [itens, s] = await Promise.all([repo.pedidos.itens(p.id), repo.solicitacoes.obter(p.solicitacao_id)]);
     const fat = await repo.faturamento(s.fazenda_id);
+    const maqPed = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
     const [ap, comp] = await Promise.all([repo.usuarios.porId(p.aprovado_por), p.criado_por ? repo.usuarios.porId(p.criado_por) : null]);
     const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
     const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}${it.marca ? `<br><small>${esc(it.marca)}</small>` : ''}</td>
@@ -688,6 +704,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
 <div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
     res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `${cabecalhoFaturamento(fat)}<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
 <div class="sub">${fat ? '' : 'Grupo Sete · '}fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · referência ${F.numeroFmt('SC', s.numero)}</div>
+${quadroMaquina(maqPed)}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th class="n">Preço unitário</th><th class="n">Total</th></tr></thead><tbody>${linhas}
 ${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
 <tr><th colspan="6">Total</th><th class="n">${p.moeda} ${fmtBr(p.valor_total)}</th></tr></tbody></table>
