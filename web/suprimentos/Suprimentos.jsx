@@ -17,7 +17,8 @@ const ORDEM_PRIORIDADE = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
 // quem age em cada etapa (para "Minhas pendências")
 const QUEM_AGE = { rascunho: 'solicitante', aprovacao: 'aprovador', cotar: 'comprador', cotacao: 'comprador', mapa: 'comprador', aprovacao_pedido: 'aprovador_pedido' };
 
-function Entrar({ configurar, aoEntrar }) {
+/** Login (também usado pelo portal publicado, em web/Portal.jsx: os usuários são os mesmos). */
+export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' }) {
   const [f, setF] = useState({ nome: '', email: '', senha: '' });
   const [erro, setErro] = useState('');
   const enviar = async (e) => {
@@ -27,7 +28,7 @@ function Entrar({ configurar, aoEntrar }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0' }}>
       <form onSubmit={enviar} style={{ ...s.painel, width: 400, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <h2 style={s.secao}>{configurar ? 'Configurar o fluxo de compras' : 'Entrar em Suprimentos'}</h2>
+        <h2 style={s.secao}>{configurar ? 'Configurar o fluxo de compras' : titulo}</h2>
         <div style={s.aviso}>{configurar ? 'Primeiro acesso: crie o usuário administrador. Depois cadastre solicitantes, aprovadores e compradores.' : 'Use o e-mail e a senha cadastrados no fluxo de compras.'}</div>
         {erro && <div style={{ ...s.erro, margin: 0 }}>{erro}</div>}
         {configurar && <label style={rotulo}>Nome<input style={entrada} value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} /></label>}

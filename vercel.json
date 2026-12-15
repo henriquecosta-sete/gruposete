@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.js": { "maxDuration": 300, "includeFiles": "{dados,sql}/**" }
+  },
+  "rewrites": [
+    { "source": "/api/:caminho*", "destination": "/api/index" }
+  ],
+  "crons": [
+    { "path": "/api/cron/sincronizar", "schedule": "0 9 * * *" }
+  ]
+}

@@ -17,6 +17,7 @@ Este módulo copia dados da SSCrop para o banco do portal e mostra as telas do m
 | `web/telas.js` | Lista das telas do menu, com a permissão de cada uma |
 | `web/<tela>/` | Componentes da tela (`lavouras/`, `contratos/`, `suprimentos/`) |
 | `server/suprimentos/` | Fluxo de compras: regras, banco e planilha (.xlsx) |
+| `api/index.js`, `vercel.json` | Site publicado na Vercel: login, papéis por tela e banco no Supabase |
 | `web/comum.js`, `web/ui.jsx` | Cores, estilos e peças comuns: `TopoTela`, `Painel`, `Kpi`, `SeletorMultiplo`, `BarraAndamento` |
 
 **Tela nova:** crie `web/<tela>/`, as rotas em `server/rotas/<tela>.js` (montadas no `index.js`), a tabela em
@@ -329,7 +330,7 @@ npm install
 npm run dev        # http://localhost:3333
 ```
 Com `DB_HOST` e `DB_PASSWORD` preenchidos no `.env`, usa o Postgres do Supabase (conexão direta ou, se ela falhar,
-o session pooler; ver `scripts/conexao-pg.js`) e aplica o esquema na subida, como o `npm run criar-tabelas`. Sem eles,
+o session pooler; ver `server/conexao-pg.js`) e aplica o esquema na subida, como o `npm run criar-tabelas`. Sem eles,
 ou com `BANCO=local npm run dev`, usa um Postgres embutido (PGlite) gravado em `dev/.dados`. Sincroniza com a SSCrop
 na subida se a última sincronização tiver mais de 1 hora.
 
@@ -340,6 +341,25 @@ na subida se a última sincronização tiver mais de 1 hora.
 `DATABASE_URL_POOLER` com a mesma senha). É idempotente: rode de novo depois de cada mudança de esquema. Liga o RLS em
 todas as tabelas do schema public (sem políticas): a API REST do Supabase com a chave pública não lê nem grava nada; o
 portal conecta como `postgres` e tem acesso total.
+
+## Site publicado (Vercel)
+
+`vercel.json` publica o portal: `npm run build` (`scripts/build-web.js`) gera as telas em `public/`, e as rotas `/api/*`
+rodam na função `api/index.js`, com o banco do Supabase. O `index.js` é só o módulo; quem monta o servidor na Vercel é
+o `api/index.js`.
+
+- **Login obrigatório** com os usuários de Suprimentos (Suprimentos › Usuários; o cookie de sessão é o mesmo). Sem
+  sessão, a tela pede e-mail e senha; as rotas respondem 401.
+- **Papéis por tela** (no cadastro de usuários): **Lavouras** (ver e apontar a colheita), **Comercial** (Contratos),
+  **Financeiro** (Compras, Financeiro e reclassificar a safra); a tela Suprimentos aparece para quem tem algum papel
+  do fluxo de compras. O **administrador** vê tudo e é o único que sincroniza.
+- **Sincronização**: o botão e o cron diário da Vercel (`/api/cron/sincronizar`, 9h UTC = 6h em Brasília) fazem só a
+  carga do dia a dia (cerca de 2 min; a função tem até 300 s). A carga completa (7 a 30 min) e o download dos XML das
+  notas não cabem numa função: rodam pelo `npm run dev`, que grava no mesmo Supabase.
+
+Variáveis de ambiente na Vercel (Settings › Environment Variables), com os valores do `.env`:
+`SSCROP_EMAIL`, `SSCROP_SENHA` e os outros `SSCROP_*` usados; `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`,
+`DB_PASSWORD`, `DATABASE_URL_POOLER`; e `CRON_SECRET` (um texto aleatório longo, que a Vercel envia ao chamar o cron).
 
 ## Testes
 ```bash

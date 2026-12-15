@@ -11,10 +11,10 @@ import Financeiro from './financeiro/Financeiro';
 import Suprimentos from './suprimentos/Suprimentos';
 
 export const TELAS = [
-  { id: 'lavouras', titulo: 'Lavouras', componente: Lavouras },
+  { id: 'lavouras', titulo: 'Lavouras', componente: Lavouras, permissao: 'pode_ver_lavouras' },
   { id: 'contratos', titulo: 'Contratos', componente: Contratos, permissao: 'pode_ver_contratos' },
   { id: 'compras', titulo: 'Compras', componente: Compras, permissao: 'pode_ver_compras' },
   { id: 'financeiro', titulo: 'Financeiro', componente: Financeiro, permissao: 'pode_ver_financeiro' },
-  // login próprio do fluxo de compras (usuários e papéis cadastrados na tela)
-  { id: 'suprimentos', titulo: 'Suprimentos', componente: Suprimentos },
+  // login próprio do fluxo de compras (usuários e papéis cadastrados na tela; no site publicado vale para o portal todo)
+  { id: 'suprimentos', titulo: 'Suprimentos', componente: Suprimentos, permissao: 'pode_ver_suprimentos' },
 ];

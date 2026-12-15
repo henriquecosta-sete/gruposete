@@ -12,8 +12,14 @@ const PAPEIS = {
   comprador: 'Comprador',
   aprovador_pedido: 'Aprova pedidos (alçada)',
   almoxarife: 'Almoxarife (recebe e envia)',
+  // telas do portal com dados da SSCrop (site publicado: api/index.js)
+  lavouras: 'Lavouras (ver e apontar a colheita)',
+  comercial: 'Comercial (contratos)',
+  financeiro: 'Financeiro (compras e financeiro)',
   admin: 'Administrador',
 };
+/** Papéis do fluxo de compras: quem tem algum deles vê a tela Suprimentos. */
+const PAPEIS_SUPRIMENTOS = ['solicitante', 'aprovador', 'comprador', 'aprovador_pedido', 'almoxarife', 'admin'];
 const PRIORIDADES = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
 const TIPOS = { aplicacao: 'Aplicação direta', estoque: 'Estoque' };
 
@@ -191,4 +197,4 @@ function situacaoLogistica(saldos) {
 
 const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
 
-module.exports = { DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

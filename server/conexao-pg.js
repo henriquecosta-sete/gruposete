@@ -1,6 +1,7 @@
 'use strict';
 /**
- * Conexão com o Postgres externo (Supabase) do .env, usada por `npm run criar-tabelas` e pelo `npm run dev`.
+ * Conexão com o Postgres externo (Supabase) do .env, usada por `npm run criar-tabelas`, pelo `npm run dev` e pelo
+ * site publicado (api/index.js).
  *
  * Lê DB_HOST, DB_PORT, DB_NAME, DB_USER e DB_PASSWORD. Se a conexão direta falhar (no Supabase ela é IPv6), tenta o
  * session pooler de DATABASE_URL_POOLER (IPv4), com a mesma senha.
@@ -59,9 +60,9 @@ async function conectarCliente(logger = console) {
 }
 
 /** Pool para o servidor (poucas conexões: o session pooler do Supabase tem limite baixo). */
-async function criarPool(logger = console) {
+async function criarPool(logger = console, { max = 5 } = {}) {
   const { c, nome } = await escolherConexao(logger);
-  const pool = new Pool({ ...c, max: 5, idleTimeoutMillis: 30000 });
+  const pool = new Pool({ ...c, max, idleTimeoutMillis: 30000 });
   pool.on('error', (e) => logger.error(`[pg] ${e.message}`));
   return { pool, descricao: `${c.host}:${c.port}/${c.database} (${nome})` };
 }

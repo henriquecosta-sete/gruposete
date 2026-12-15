@@ -828,4 +828,16 @@ ${bloco('Recebimento no destino', e.recebedor || '', e.entregue_em ? `<span clas
   logger.info?.('[sscrop] fluxo de compras (Suprimentos) em /sup');
 }
 
-module.exports = { rotasSuprimentos, lerRespostaCotacao, hashSenha, confereSenha };
+/**
+ * Usuário logado pelo cookie do fluxo (o mesmo login vale para o portal publicado: api/index.js).
+ * Devolve { id, nome, email, papeis, alcada, ativo } ou null.
+ */
+function criarLeitorSessao({ query, dialeto }) {
+  const repo = criarRepoSuprimentos({ query, dialeto });
+  return async (req) => {
+    const t = lerCookie(req, COOKIE);
+    return t ? repo.sessoes.usuario(hashToken(t)) : null;
+  };
+}
+
+module.exports = { rotasSuprimentos, lerRespostaCotacao, hashSenha, confereSenha, criarLeitorSessao };

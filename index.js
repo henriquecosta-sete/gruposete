@@ -19,6 +19,10 @@
  *     podeVerCompras: (usuario) => usuario.perfil === 'financeiro',        // opcional: quem vê as notas de compra
  *     podeVerFinanceiro: (usuario) => usuario.perfil === 'financeiro',     // opcional: quem vê o financeiro (padrão: = compras)
  *     podeReclassificarSafra: (usuario) => usuario.admin === true,         // opcional: quem reclassifica a safra (padrão: = financeiro)
+ *     podeVerLavouras: (usuario) => true,                                  // opcional: quem vê Lavouras (padrão: todos)
+ *     podeVerSuprimentos: (usuario) => true,                               // opcional: quem vê o menu Suprimentos (padrão: todos)
+ *     emSegundoPlano: (promessa) => waitUntil(promessa),                   // opcional: serverless (sincronização do botão)
+ *     cargaCompletaNoBotao: false,                                         // opcional: botão só faz a carga do dia a dia
  *   });
  *   app.use('/api/sscrop', sscrop.router);
  *   sscrop.iniciarAgendador();   // em UMA instância só, se o portal rodar com várias
@@ -51,6 +55,13 @@ function criarModuloSscrop(opcoes = {}) {
   const podeVerFinanceiro = typeof opcoes.podeVerFinanceiro === 'function' ? opcoes.podeVerFinanceiro : podeVerCompras;
   // quem reclassifica a safra dos lançamentos no portal (padrão: quem vê o financeiro)
   const podeReclassificarSafra = typeof opcoes.podeReclassificarSafra === 'function' ? opcoes.podeReclassificarSafra : podeVerFinanceiro;
+  // Quem vê as telas Lavouras e Suprimentos (padrão: todos; o site publicado restringe pelos papéis do usuário).
+  const podeVerLavouras = typeof opcoes.podeVerLavouras === 'function' ? opcoes.podeVerLavouras : () => true;
+  const podeVerSuprimentos = typeof opcoes.podeVerSuprimentos === 'function' ? opcoes.podeVerSuprimentos : () => true;
+  // Mantém viva a sincronização iniciada pelo botão depois da resposta (no serverless: waitUntil da Vercel).
+  const emSegundoPlano = typeof opcoes.emSegundoPlano === 'function' ? opcoes.emSegundoPlano : () => {};
+  // false: o botão "Sincronizar agora" faz só a carga do dia a dia (a completa não cabe no tempo de uma função).
+  const completaNoBotao = opcoes.cargaCompletaNoBotao !== false;
 
   const repo = criarRepo({ query: opcoes.query, dialeto: opcoes.dialeto || 'postgres' });
   const api = opcoes.api || criarClienteSscrop({ url: cfg.url, email: cfg.email, senha: cfg.senha, logger });
@@ -97,7 +108,7 @@ function criarModuloSscrop(opcoes = {}) {
   };
 
   // --- telas
-  rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao });
+  rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao, podeVerLavouras });
   rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos });
   rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
   rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });
@@ -106,7 +117,10 @@ function criarModuloSscrop(opcoes = {}) {
   router.get('/status', rota(async (req, res) => {
     res.json({
       em_andamento: sync.emAndamento(),
+      usuario: { nome: req.sscropUsuario.nome || null },
       pode_sincronizar: Boolean(await podeSincronizar(req.sscropUsuario)),
+      pode_ver_lavouras: Boolean(await podeVerLavouras(req.sscropUsuario)),
+      pode_ver_suprimentos: Boolean(await podeVerSuprimentos(req.sscropUsuario)),
       pode_apontar_colheita: Boolean(await podeFecharTalhao(req.sscropUsuario)),
       pode_ver_contratos: Boolean(await podeVerContratos(req.sscropUsuario)),
       pode_ver_compras: Boolean(await podeVerCompras(req.sscropUsuario)),
@@ -119,7 +133,8 @@ function criarModuloSscrop(opcoes = {}) {
   router.post('/sincronizar', rota(async (req, res) => {
     if (!(await podeSincronizar(req.sscropUsuario))) return res.status(403).json({ error: 'Sem permissão para sincronizar.' });
     if (sync.emAndamento()) return res.status(409).json({ error: 'Já existe uma sincronização em andamento.' });
-    sync.sincronizar().catch((e) => logger.error?.(`[sscrop] sincronização: ${e.message}`));
+    emSegundoPlano(sync.sincronizar(completaNoBotao ? undefined : { completa: false })
+      .catch((e) => logger.error?.(`[sscrop] sincronização: ${e.message}`)));
     return res.status(202).json({ ok: true });
   }));
 
@@ -141,7 +156,7 @@ function criarModuloSscrop(opcoes = {}) {
     intervalo = null;
   }
 
-  return { router, iniciarAgendador, pararAgendador, sincronizar: () => sync.sincronizar() };
+  return { router, iniciarAgendador, pararAgendador, sincronizar: (o) => sync.sincronizar(o) };
 }
 
 module.exports = criarModuloSscrop;

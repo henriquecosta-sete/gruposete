@@ -16,7 +16,7 @@ const path = require('node:path');
 const express = require('express');
 const esbuild = require('esbuild');
 const criarModuloSscrop = require('..');
-const { temBancoExterno, criarPool, aplicarEsquema } = require('../scripts/conexao-pg');
+const { temBancoExterno, criarPool, aplicarEsquema } = require('../server/conexao-pg');
 
 const RAIZ = path.join(__dirname, '..');
 const PORTA = Number(process.env.PORTA) || 3333;

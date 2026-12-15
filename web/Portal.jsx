@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { COR, FONTE, pedir } from './comum';
+import { API, COR, FONTE } from './comum';
 import { naUrl } from './ui';
 import { TELAS } from './telas';
+import { Entrar } from './suprimentos/Suprimentos';
+import { sup, postar } from './suprimentos/base';
+
+/** /status; null se o portal pede login (401: site publicado, sem sessão). */
+async function carregarStatus() {
+  const resp = await fetch(`${API}/status`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+  if (resp.status === 401) return null;
+  if (!resp.ok) throw new Error(`Erro ${resp.status}`);
+  return resp.json();
+}
 
 /**
  * Moldura do Portal Grupo Sete: cabeçalho com a marca e o menu das telas (web/telas.js).
@@ -10,9 +20,22 @@ import { TELAS } from './telas';
  */
 export default function Portal() {
   const [status, setStatus] = useState(null);
+  const [login, setLogin] = useState(null); // { configurar } quando o portal pede login
+  const [sessao, setSessao] = useState(null); // usuário logado (login do portal / Suprimentos)
   const [tela, setTela] = useState(() => naUrl().get('tela') || TELAS[0].id);
 
-  useEffect(() => { pedir('/status').then(setStatus).catch(() => setStatus({})); }, []);
+  const carregar = () => {
+    carregarStatus().then(async (st) => {
+      const se = await sup('/sessao').catch(() => null);
+      setSessao(se?.usuario || null);
+      if (st) { setLogin(null); setStatus(st); } else { setStatus(null); setLogin({ configurar: Boolean(se?.configurar) }); }
+    }).catch(() => setStatus({}));
+  };
+  useEffect(carregar, []);
+  const sair = async () => {
+    await postar('/sair').catch(() => {});
+    window.location.reload();
+  };
   useEffect(() => {
     const voltar = () => setTela(naUrl().get('tela') || TELAS[0].id);
     window.addEventListener('popstate', voltar);
@@ -51,8 +74,21 @@ export default function Portal() {
             );
           })}
         </nav>
+        {sessao && (
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 14, fontSize: 14, color: COR.suave }}>
+            <span>{sessao.nome}</span>
+            <button type="button" onClick={sair} style={{ border: `1px solid ${COR.borda}`, background: '#fff', borderRadius: 8,
+              padding: '6px 12px', fontSize: 13, fontWeight: 600, color: COR.texto, cursor: 'pointer', fontFamily: FONTE }}>Sair</button>
+          </div>
+        )}
       </header>
-      <main>{Tela && <Tela key={atual.id} />}</main>
+      {login ? <main><Entrar configurar={login.configurar} aoEntrar={carregar} titulo="Entrar no Portal Grupo Sete" /></main>
+        : <main>{Tela ? <Tela key={atual.id} /> : status && !liberadas.length && (
+          <div style={{ maxWidth: 520, margin: '60px auto', textAlign: 'center', color: COR.suave, fontSize: 15 }}>
+            Seu usuário ainda não tem acesso a nenhuma tela. Peça ao administrador para marcar os papéis em
+            Suprimentos › Usuários.
+          </div>
+        )}</main>}
     </div>
   );
 }

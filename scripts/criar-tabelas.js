@@ -6,10 +6,10 @@
  *
  * Roda sql/postgres.sql (idempotente: CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS; pode rodar de novo a
  * cada mudança de esquema) e liga o RLS em todas as tabelas. A conexão (direta, ou o session pooler se ela falhar)
- * está em scripts/conexao-pg.js. O `npm run dev` faz o mesmo na subida quando o .env tem o banco externo.
+ * está em server/conexao-pg.js. O `npm run dev` faz o mesmo na subida quando o .env tem o banco externo.
  */
 
-const { conectarCliente, aplicarEsquema } = require('./conexao-pg');
+const { conectarCliente, aplicarEsquema } = require('../server/conexao-pg');
 
 async function main() {
   const cli = await conectarCliente();

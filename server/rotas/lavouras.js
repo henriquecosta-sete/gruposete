@@ -6,7 +6,12 @@ const { filtrosPadrao } = require('../padrao');
 const { montarProdutividade } = require('../produtividade');
 const { montarColheita } = require('../colheita');
 
-function rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao }) {
+function rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao, podeVerLavouras = () => true }) {
+  const veLavouras = async (req, res) => {
+    if (await podeVerLavouras(req.sscropUsuario)) return true;
+    res.status(403).json({ error: 'Sem permissão para ver as lavouras.' });
+    return false;
+  };
   const unidades = { pesoSaca: cfg.pesoSaca, pesoArroba: cfg.pesoArroba };
   const filtrosDe = (req, extra = {}) => {
     const { safra_id: safraId, fazenda_id: fazendaId, cultura_id: culturaId, inativos } = req.query;
@@ -14,6 +19,7 @@ function rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao 
   };
 
   router.get('/filtros', rota(async (req, res) => {
+    if (!(await veLavouras(req, res))) return;
     const f = await repo.filtros({ culturasIgnorar: cfg.culturasIgnorar });
     res.json({ ...f, padrao: await padraoIds(f) });
   }));
@@ -24,11 +30,13 @@ function rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao 
   }
 
   router.get('/lavouras', rota(async (req, res) => {
+    if (!(await veLavouras(req, res))) return;
     const dados = await repo.dadosLavouras(filtrosDe(req));
     res.json(montarLavouras(dados.talhoes, dados.plantios, { classificar }));
   }));
 
   router.get('/produtividade', rota(async (req, res) => {
+    if (!(await veLavouras(req, res))) return;
     const dados = await repo.dadosLavouras(filtrosDe(req, { incluirColheitas: true }));
     const { lavouras } = montarLavouras(dados.talhoes, dados.plantios, { classificar });
     res.json(montarProdutividade(lavouras, dados.colheitas, unidades));
@@ -37,6 +45,7 @@ function rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao 
   // Também ?variedade=<nome>, ?talhao=<id> ou ?pivo=<nome curto>&pivo_fazenda=<fazenda>: filtros da gestão à vista
   // (clique na variedade ou no pivô).
   router.get('/colheita', rota(async (req, res) => {
+    if (!(await veLavouras(req, res))) return;
     const dados = await repo.dadosLavouras(filtrosDe(req, { incluirColheitas: true }));
     const { lavouras } = montarLavouras(dados.talhoes, dados.plantios, { classificar });
     const { talhoes } = montarProdutividade(lavouras, dados.colheitas, unidades);
