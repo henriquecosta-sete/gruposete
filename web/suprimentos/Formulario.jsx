@@ -48,15 +48,16 @@ function Etiquetas({ it, semUnidade }) {
   );
 }
 
-/** Item escolhido: número, descrição, código e etiquetas, quantidade com a unidade, observação e remover. */
+const GRADE_ITEM = { display: 'grid', gridTemplateColumns: '30px minmax(0, 1fr) 190px minmax(150px, 260px) 34px', gap: 14, alignItems: 'center' };
+
+/** Item escolhido (linha da tabela, alternando o fundo): número, descrição, código e etiquetas, quantidade com a unidade, observação e remover. */
 function ItemEscolhido({ n, it, aoMudar, aoTirar }) {
   const [foco, setFoco] = useState(false);
   const vazio = !String(it.quantidade || '').trim();
   const borda = foco ? COR.verde : vazio ? '#e0a63a' : COR.borda;
   const semBorda = { border: 'none', outline: 'none', fontFamily: 'inherit', background: 'transparent', color: COR.texto };
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '30px minmax(0, 1fr) 190px minmax(150px, 260px) 34px', gap: 14, alignItems: 'center',
-      background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 14px', boxShadow: '0 1px 2px rgba(20,40,20,0.04)' }}>
+    <div style={{ ...GRADE_ITEM, padding: '10px 14px', background: n % 2 ? '#fff' : '#f7faf6', borderTop: n > 1 ? `1px solid ${COR.linha}` : 'none' }}>
       <span style={{ width: 28, height: 28, borderRadius: 999, background: COR.verdeClaro, color: COR.verdeForte, fontWeight: 800, fontSize: 13,
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{n}</span>
       <div style={{ minWidth: 0 }}>
@@ -79,7 +80,7 @@ function ItemEscolhido({ n, it, aoMudar, aoTirar }) {
         </div>
         {vazio && <div style={{ fontSize: 11.5, color: '#9a6a00', marginTop: 3, textAlign: 'right' }}>informe a quantidade</div>}
       </div>
-      <input style={{ ...entrada, width: '100%', height: 42, background: '#fafcf9' }} placeholder="Observação (opcional)" value={it.observacao || ''} onChange={(e) => aoMudar('observacao', e.target.value)} />
+      <input style={{ ...entrada, width: '100%', height: 42 }} placeholder="Observação (opcional)" value={it.observacao || ''} onChange={(e) => aoMudar('observacao', e.target.value)} />
       <button type="button" aria-label="Tirar item" title="Tirar item" onClick={aoTirar}
         style={{ width: 34, height: 34, borderRadius: 8, border: `1px solid ${COR.borda}`, background: '#fff', color: COR.vermelho, fontSize: 18, lineHeight: 1, cursor: 'pointer' }}>×</button>
     </div>
@@ -263,7 +264,12 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
         )}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ border: itens.length ? `1px solid ${COR.borda}` : 'none', borderRadius: 12, overflow: 'hidden' }}>
+        {itens.length > 0 && (
+          <div style={{ ...GRADE_ITEM, padding: '9px 14px', background: COR.fundo, borderBottom: `1px solid ${COR.borda}`, ...s.th, borderTop: 'none' }}>
+            <span>#</span><span>Item</span><span style={{ textAlign: 'right' }}>Quantidade</span><span>Observação</span><span />
+          </div>
+        )}
         {itens.map((it, i) => <ItemEscolhido key={i} n={i + 1} it={it} aoMudar={(k, v) => mudarItem(i, k, v)} aoTirar={() => setItens((l) => l.filter((_, j) => j !== i))} />)}
         {!itens.length && (
           <div style={{ border: `1.5px dashed ${COR.borda}`, borderRadius: 12, padding: '26px 16px', textAlign: 'center', color: COR.suave, fontSize: 14 }}>
