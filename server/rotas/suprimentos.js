@@ -515,7 +515,7 @@ ${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(tex
 ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</div>` : ''}
 <table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
 <tr><th colspan="2">Total da proposta (com frete, em R$)</th>${totais}</tr><tr><td colspan="2">Condições</td>${cond}</tr></tbody></table>
-<div class="sub" style="margin-top:6px">★ menor preço do item (US$ convertido pela PTAX ${dolar ? fmtBr(dolar, 4) : '–'}; empate: menor prazo). Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
+<div class="sub" style="margin-top:6px">★ menor preço do item (empate: menor prazo). Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
 <div class="resumo"><div class="esc"><b>Sugestão de compra</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
 <div class="aprov"><h2>Aprovação</h2>
 <div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}</div></div>`));
