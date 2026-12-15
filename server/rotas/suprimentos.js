@@ -404,8 +404,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger = console }) {
     const rotDoc = doc.length === 14 ? 'CNPJ' : 'CPF';
     const endereco = [[f.logradouro, f.numero].filter(Boolean).join(', '), f.complemento, f.bairro && f.bairro !== f.logradouro ? f.bairro : null].filter(Boolean).join(' · ');
     const campo = (rot, v) => (v ? `<div><b>${rot}</b>${esc(v)}</div>` : '');
-    return `<div class="fat"><div class="fat-t">Comprador · faturar para</div>
-<div class="fat-n">${esc(f.razao_social)}${f.nome_fantasia ? ` <span>· ${esc(f.nome_fantasia)}</span>` : ''}</div>
+    return `<div class="fat"><div class="fat-n">${esc(f.razao_social)}${f.nome_fantasia ? ` <span>· ${esc(f.nome_fantasia)}</span>` : ''}</div>
 <div class="fat-g">${campo(rotDoc, f.documento)}${campo('Inscrição estadual', f.inscricao_estadual)}${campo('Endereço', endereco)}
 ${campo('Município / UF', [f.municipio, f.uf].filter(Boolean).join(' / '))}${campo('CEP', f.cep)}${campo('Referência', f.referencia)}
 ${campo('Telefone', f.telefone)}${campo('E-mail', f.email)}${campo('Localização', f.localizacao)}</div></div>`;
@@ -420,8 +419,8 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
 .assins{display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:56px;page-break-inside:avoid}.assin-t{font-size:11px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.05em}
 .assin-n{font-size:15px;font-weight:700;margin-top:6px;min-height:20px}.assin-d{font-size:12px;color:#5f6b63;margin-top:2px}.assin-d .ok{color:#3c8f25;font-weight:700}
 .assin-l{border-bottom:1px solid #1d2a22;height:56px}.assin-r{font-size:11px;color:#5f6b63;margin-top:4px;text-align:center}
-.fat{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}.fat-t{font-size:11px;font-weight:700;color:#3c8f25;text-transform:uppercase;letter-spacing:.05em}
-.fat-n{font-size:16px;font-weight:800;margin:3px 0 6px}.fat-n span{font-weight:600;color:#5f6b63}.fat-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12px}
+.fat{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 14px;margin-bottom:16px}
+.fat-n{font-size:16px;font-weight:800;margin:0 0 6px}.fat-n span{font-weight:600;color:#5f6b63}.fat-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 20px;font-size:12px}
 .fat-g b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em}
 .botao{position:fixed;top:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
 @media print{.botao{display:none}body{margin:12mm}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>${corpo}
