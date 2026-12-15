@@ -491,11 +491,10 @@ ${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(tex
       return `<div class="escf">${esc(nomeF(id))} · ${its.length === 1 ? 'item' : 'itens'} ${its.map((l) => l.item.ordem).join(', ')} · <b>${R(v)}</b></div>`;
     }).join('');
     const dados = [
-      ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade], ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'],
-      s.safra_id && ['Safra', nomeDe('safras', s.safra_id)],
-      s.tipo === 'estoque' && ['Ponto de estoque', nomeDe('pontos_estoque', s.ponto_estoque_id) || '–'],
-      s.tipo === 'aplicacao' && ['Equipamento', maq ? [maq.codigo, maq.descricao].filter(Boolean).join(' · ') : '–'],
+      ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'], ['Safra', s.safra_id ? nomeDe('safras', s.safra_id) || '–' : '–'],
+      ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade],
       ['Necessário até', s.necessidade_em ? dataBr(s.necessidade_em) : '–'], ['Solicitante', s.solicitante || '–'],
+      s.tipo === 'aplicacao' && ['Equipamento', maq ? [maq.codigo, maq.descricao].filter(Boolean).join(' · ') : '–'],
     ].filter(Boolean).map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('');
     const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
     const assin = (titulo, nome) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div>
