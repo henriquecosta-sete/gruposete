@@ -179,6 +179,18 @@ administrador age em todas. Regra em `fluxo.acaoPara`, rota `GET /sup/pendencias
 "Com você: …" e "Minhas pendências" usa a mesma regra. O sino confere a cada minuto e ao voltar para a aba; com a
 permissão do navegador (pedida no primeiro clique no sino), uma etapa nova mostra o aviso do sistema.
 
+**Fluxo de aprovação por vínculo** (tela Usuários, bloco "Fluxo de aprovação"): cada solicitante tem **quem aprova as
+solicitações dele** e **quem aprova os pedidos dele**; sem os dois vínculos, a solicitação não sai do rascunho. A
+solicitação vai só para o aprovador vinculado. O pedido nasce com o aprovador de pedido do solicitante como "da vez"
+(`sup_pedidos.aprovador_atual_id`): se o valor passa da alçada dele, ele aprova e a vez segue para o **superior**
+(e assim por diante, pulando inativos; sem ciclos); quem não tem superior é o topo e aprova qualquer valor. Cada
+passo fica no histórico ("passa da alçada (até R$ 1.000,00), segue para …") e o próximo recebe o e-mail na hora. O
+administrador pode decidir em qualquer etapa, no lugar de quem é a vez (registrado como "no lugar de …"; com alçada
+vazia encerra, com alçada vale a de quem era a vez), mas não recebe os e-mails nem as pendências dos outros. Itens
+enviados antes dos vínculos seguem a regra antiga (papel e alçada). Regras em `fluxo.js` (`proximoAprovador`,
+`cadeiaAprovacao`, `cicloSuperior`, `podeAprovarSolicitacao`, `podeAprovarPedidoAgora`); o detalhe do pedido mostra a
+cadeia ("com Henrique (até R$ 1.000) → Diretor").
+
 **Aprovação por e-mail**: ao enviar uma solicitação para aprovação, cada aprovador (papel "Aprova solicitações";
 quem pediu não recebe, salvo o administrador) recebe um e-mail com o resumo e os botões **Aprovar** e **Reprovar**.
 Ao gerar os pedidos, recebem os aprovadores de pedido cuja alçada cobre o valor. **Aprovar** registra na hora: o

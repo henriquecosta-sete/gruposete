@@ -611,7 +611,10 @@ CREATE TABLE IF NOT EXISTS sup_usuarios (
   papeis             VARCHAR(255)  NOT NULL DEFAULT '',
   alcada             NUMERIC(18,2),
   ativo              SMALLINT      NOT NULL DEFAULT 1,
-  criado_em          VARCHAR(30)
+  criado_em          VARCHAR(30),
+  aprovador_sol_id   VARCHAR(40),
+  aprovador_ped_id   VARCHAR(40),
+  superior_id        VARCHAR(40)
 ) DEFAULT CHARSET = utf8mb4;
 CREATE TABLE IF NOT EXISTS sup_sessoes (
   token_hash         VARCHAR(80)   PRIMARY KEY,
@@ -766,7 +769,8 @@ CREATE TABLE IF NOT EXISTS sup_pedidos (
   direto             SMALLINT      NOT NULL DEFAULT 0,
   responsavel_id     VARCHAR(40),
   fazenda_id         BIGINT,
-  observacao         VARCHAR(1000)
+  observacao         VARCHAR(1000),
+  aprovador_atual_id VARCHAR(40)
 ) DEFAULT CHARSET = utf8mb4;
 CREATE TABLE IF NOT EXISTS sup_pedido_itens (
   pedido_id          VARCHAR(40)   NOT NULL,

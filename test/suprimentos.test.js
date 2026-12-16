@@ -116,6 +116,25 @@ test('dispositivo da decisão e acesso automático', () => {
   assert.ok(!F.pareceAutomatico('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1'));
 });
 
+test('cadeia de aprovação: acima da alçada segue ao superior; o topo aprova qualquer valor', () => {
+  const us = [{ id: 'h', alcada: 1000, superior_id: 'm', ativo: 1 }, { id: 'm', alcada: 5000, superior_id: 'x', ativo: 1 },
+    { id: 'x', alcada: 9000, superior_id: 'd', ativo: 0 }, { id: 'd', alcada: 10, superior_id: null, ativo: 1 }];
+  const porId = new Map(us.map((u) => [u.id, u]));
+  assert.equal(F.proximoAprovador(porId.get('h'), 800, porId), null); // dentro da alçada
+  assert.equal(F.proximoAprovador(porId.get('h'), 1500, porId), 'm');
+  assert.equal(F.proximoAprovador(porId.get('m'), 7000, porId), 'd'); // pula o inativo
+  assert.equal(F.proximoAprovador(porId.get('d'), 1e9, porId), null); // topo
+  assert.deepEqual(F.cadeiaAprovacao('h', 7000, porId), ['h', 'm', 'd']);
+  assert.deepEqual(F.cadeiaAprovacao('h', 3000, porId), ['h', 'm']);
+  assert.ok(F.cicloSuperior('d', 'h', porId)); // h → m → x → d: d superior de h fecharia o ciclo
+  assert.ok(!F.cicloSuperior('h', 'd', porId));
+  assert.ok(F.podeAprovarSolicitacao({ id: 'h', papeis: '' }, 's', 'h'));
+  assert.ok(!F.podeAprovarSolicitacao({ id: 'm', papeis: 'aprovador' }, 's', 'h')); // não é o vinculado
+  assert.ok(F.podeAprovarSolicitacao({ id: 'a', papeis: 'admin' }, 's', 'h')); // administrador, no lugar
+  assert.ok(F.podeAprovarPedidoAgora({ id: 'm', papeis: '' }, { aprovador_atual_id: 'm', valor_brl: 1e6 }));
+  assert.equal(F.acaoPara({ id: 'a', papeis: 'admin' }, { etapa: 'aprovacao', status: 'em_aprovacao', solicitante_id: 's', aprovador_sol_id: 'h', pedidos: [] }), null); // não notifica o admin
+});
+
 test('notificação: a etapa chega para quem age nela', () => {
   const solic = { id: 'u1', papeis: 'solicitante' };
   const aprov = { id: 'u2', papeis: 'aprovador' };
@@ -274,6 +293,11 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     for (const [email, papeis, alcada] of [['sol@x.com', ['solicitante'], null], ['apr@x.com', ['aprovador', 'aprovador_pedido'], 1000]]) {
       assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: email, email, senha: '123456', papeis, alcada })).status, 200);
     }
+    // vínculos: sem aprovador vinculado, o solicitante não envia
+    const usr = async () => (await chamar('adm', 'GET', '/usuarios')).corpo.usuarios;
+    const idDe = async (email) => (await usr()).find((x) => x.email === email).id;
+    const salvarUsuario = async (email, mudar) => { const x = (await usr()).find((y) => y.email === email);
+      return chamar('adm', 'POST', '/usuarios', { ...x, papeis: x.papeis.split(','), alcada: x.alcada == null ? '' : String(x.alcada), ativo: Boolean(Number(x.ativo)), ...mudar }); };
     assert.equal((await chamar('sol', 'POST', '/entrar', { email: 'sol@x.com', senha: 'errada' })).status, 401);
     assert.equal((await chamar('sol', 'POST', '/entrar', { email: 'sol@x.com', senha: '123456' })).status, 200);
     assert.equal((await chamar('apr', 'POST', '/entrar', { email: 'apr@x.com', senha: '123456' })).status, 200);
@@ -290,24 +314,33 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(dap.imobilizado.ano_fabricacao, 2020);
     assert.equal(dap.solicitacao.imobilizado_descricao, 'PLANTADEIRA MOMENTUM 30F');
 
+    // sem aprovador vinculado não envia; o administrador vincula (solicitação e pedido) no cadastro do solicitante
+    const semVinculo = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true, itens: [{ descricao: 'X', quantidade: 1 }] });
+    assert.equal(semVinculo.status, 400);
+    assert.match(semVinculo.corpo.error, /não tem aprovador da solicitação nem do pedido vinculado/);
+    const idApr = await idDe('apr@x.com');
+    assert.equal((await salvarUsuario('sol@x.com', { aprovador_sol_id: 'nao-existe' })).status, 400);
+    assert.equal((await salvarUsuario('sol@x.com', { aprovador_sol_id: idApr, aprovador_ped_id: idApr })).status, 200);
+    assert.equal((await salvarUsuario('apr@x.com', { superior_id: idApr })).status, 400); // superior de si mesmo
+
     // solicitação
     const nova = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'alta', enviar: true,
       itens: [{ descricao: 'Glifosato', unidade: 'L', quantidade: '100' }, { descricao: 'Óleo', unidade: 'L', quantidade: 20 }] });
     assert.equal(nova.status, 200);
     const sid = nova.corpo.id;
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/acao`, { acao: 'aprovar' })).status, 403); // não aprova a própria
-    // aprovação por e-mail: um link para cada aprovador (o administrador também aprova; quem pediu não recebe)
-    assert.deepEqual(emails.filter((e) => e.assunto.includes('SC-00002')).map((e) => e.para).sort(), ['adm@x.com', 'apr@x.com']);
-    // reenviar: quem pediu (ou o administrador), enquanto em aprovação; link novo para cada aprovador
+    // aprovação por e-mail: só para o aprovador vinculado ao solicitante (o administrador decide pelo portal)
+    assert.deepEqual(emails.filter((e) => e.assunto.includes('SC-00002')).map((e) => e.para).sort(), ['apr@x.com']);
+    // reenviar: quem pediu (ou o administrador), enquanto em aprovação; link novo para o aprovador
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 429); // logo depois do envio
     await new Promise((r) => setTimeout(r, 350));
     const antes = emails.length;
     const re = await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {});
     assert.equal(re.status, 200);
-    assert.deepEqual(re.corpo.enviados.sort(), ['Adm', 'apr@x.com']);
-    assert.equal(emails.length, antes + 2);
+    assert.deepEqual(re.corpo.enviados.sort(), ['apr@x.com']);
+    assert.equal(emails.length, antes + 1);
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 429); // clique duplo
-    assert.equal(emails.length, antes + 2);
+    assert.equal(emails.length, antes + 1);
     assert.equal((await chamar('apr', 'POST', `/solicitacoes/${sid}/reenviar-aprovacao`, {})).status, 403);
     // e-mail que não sai: a tela recebe o erro, o histórico não registra e a trava não conta (dá para tentar de novo)
     await new Promise((r) => setTimeout(r, 350));
@@ -342,7 +375,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(ok.status, 200);
     assert.match(ok.corpo.mensagem, /SC-00002 aprovada/);
     assert.equal((await chamar('x', 'POST', linkApr, { acao: 'aprovar' })).status, 409); // uso único
-    assert.match((await chamar('x', 'POST', linkDe('adm@x.com', 'SC-00002'), { acao: 'aprovar' })).corpo.error, /não está mais em aprovação/);
+    assert.equal(linkDe('adm@x.com', 'SC-00002'), undefined); // o administrador não recebe (não é o aprovador vinculado)
 
     // cotação com dois fornecedores; um responde pela planilha, outro digitado
     const cot = await chamar('adm', 'POST', `/solicitacoes/${sid}/cotacao`, {});
@@ -612,6 +645,34 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('cp2', 'POST', `/solicitacoes/${s5}/cotacao`, {})).status, 200);
     assert.deepEqual([await acaoDe('cp1', s5), await acaoDe('cp2', s5)], [null, 'Lançar as propostas']);
     assert.ok((await chamar('cp2', 'GET', `/solicitacoes/${s5}`)).corpo.historico.some((h) => /cp2 assumiu a compra/.test(h.acao)));
+
+    // cadeia do pedido: apr aprova até R$ 1.000; acima disso segue ao superior (dir, sem superior: aprova qualquer valor)
+    assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Diretor', email: 'dir@x.com', senha: '123456', papeis: ['aprovador_pedido'] })).status, 200);
+    assert.equal((await chamar('dir', 'POST', '/entrar', { email: 'dir@x.com', senha: '123456' })).status, 200);
+    const idDir = await idDe('dir@x.com');
+    assert.equal((await salvarUsuario('apr@x.com', { superior_id: idDir })).status, 200);
+    assert.equal((await salvarUsuario('dir@x.com', { superior_id: idApr })).status, 400); // ciclo
+    await query(`INSERT INTO sup_pedidos (id, numero, solicitacao_id, fornecedor, moeda, valor_total, valor_brl, status, aprovador_atual_id, criado_em)
+      VALUES ('pc-cadeia', 900, '${sid}', 'Trator Peças', 'R$', 5000, 5000, 'em_aprovacao', '${idApr}', '2099-01-01')`);
+    let dc = (await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo.pedidos.find((x) => x.id === 'pc-cadeia');
+    assert.deepEqual([dc.pode_aprovar, dc.cadeia.map((x) => x.nome)], [true, ['apr@x.com', 'Diretor']]);
+    assert.equal((await chamar('dir', 'POST', '/pedidos/pc-cadeia/acao', { acao: 'aprovar' })).status, 403); // ainda não é a vez dele
+    const antesDir = emails.length;
+    const ap1 = await chamar('apr', 'POST', '/pedidos/pc-cadeia/acao', { acao: 'aprovar' });
+    assert.deepEqual([ap1.status, ap1.corpo.proximo.nome], [200, 'Diretor']);
+    assert.deepEqual(emails.slice(antesDir).map((e) => e.para), ['dir@x.com']); // o superior recebe o e-mail
+    dc = (await chamar('dir', 'GET', `/solicitacoes/${sid}`)).corpo;
+    assert.deepEqual([dc.pedidos.find((x) => x.id === 'pc-cadeia').status, dc.pedidos.find((x) => x.id === 'pc-cadeia').cadeia.map((x) => x.nome)], ['em_aprovacao', ['Diretor']]);
+    assert.ok(dc.historico.some((h) => /PC-00900 .* passa da alçada \(até R\$ 1\.000,00\), segue para Diretor/.test(h.acao)));
+    assert.equal((await chamar('apr', 'POST', '/pedidos/pc-cadeia/acao', { acao: 'aprovar' })).status, 403); // já passou dele
+    assert.equal((await chamar('dir', 'POST', '/pedidos/pc-cadeia/acao', { acao: 'aprovar' })).status, 200); // topo: aprova
+    dc = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo;
+    assert.equal(dc.pedidos.find((x) => x.id === 'pc-cadeia').status, 'aprovado');
+    // o administrador decide no lugar do aprovador da vez (fica no histórico)
+    await query(`INSERT INTO sup_pedidos (id, numero, solicitacao_id, fornecedor, moeda, valor_total, valor_brl, status, aprovador_atual_id, criado_em)
+      VALUES ('pc-cadeia2', 901, '${sid}', 'Trator Peças', 'R$', 5000, 5000, 'em_aprovacao', '${idApr}', '2099-01-01')`);
+    assert.equal((await chamar('adm', 'POST', '/pedidos/pc-cadeia2/acao', { acao: 'aprovar' })).corpo.proximo, null);
+    assert.ok((await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo.historico.some((h) => /PC-00901 .* aprovado pelo portal.*\(no lugar de apr@x\.com\)/.test(h.acao)));
 
     // pedido direto: compra feita fora do fluxo, registrada pela nota; responsável pela compra cadastrado no campo
     await query(`INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, valor_total)

@@ -254,6 +254,58 @@ function podeAprovarPedido(u, valorBrl) {
   return u.alcada == null || u.alcada === '' || Number(u.alcada) >= Number(valorBrl) - 0.005;
 }
 
+// --- fluxo de aprovação por vínculo (usuário: aprovador_sol_id, aprovador_ped_id, superior_id, alcada)
+const semLimite = (u) => u.alcada == null || u.alcada === '';
+/** Superior ativo de `u` (pula inativos; null no topo). porId: Map id → usuário. */
+function superiorAtivo(u, porId) {
+  const vistos = new Set([u.id]);
+  let s = u.superior_id ? porId.get(u.superior_id) : null;
+  while (s && !vistos.has(s.id) && Number(s.ativo) === 0) { vistos.add(s.id); s = s.superior_id ? porId.get(s.superior_id) : null; }
+  return s && !vistos.has(s.id) ? s : null;
+}
+/**
+ * Depois de `quem` aprovar o pedido de `valorBrl`, de quem é a vez: o superior se o valor passa da alçada dele;
+ * null = aprovação final (alçada cobre, alçada vazia = sem limite, ou é o topo da cadeia: o topo aprova qualquer valor).
+ */
+function proximoAprovador(quem, valorBrl, porId) {
+  if (!quem || semLimite(quem) || Number(quem.alcada) >= Number(valorBrl) - 0.005) return null;
+  const s = superiorAtivo(quem, porId);
+  return s ? s.id : null;
+}
+/** A cadeia inteira do pedido a partir de `primeiroId`: [ids] na ordem (para mostrar "com X · depois Y"). */
+function cadeiaAprovacao(primeiroId, valorBrl, porId) {
+  const ids = [];
+  let u = primeiroId ? porId.get(primeiroId) : null;
+  while (u && !ids.includes(u.id) && ids.length < 20) {
+    ids.push(u.id);
+    const prox = proximoAprovador(u, valorBrl, porId);
+    u = prox ? porId.get(prox) : null;
+  }
+  return ids;
+}
+/** Pôr `superiorId` como superior de `id` fecha um ciclo (A → B → A)? */
+function cicloSuperior(id, superiorId, porId) {
+  const vistos = new Set();
+  let s = superiorId;
+  while (s && !vistos.has(s)) { if (s === id) return true; vistos.add(s); s = porId.get(s)?.superior_id || null; }
+  return false;
+}
+/**
+ * Quem aprova a solicitação: o aprovador vinculado ao solicitante (ou o administrador, no lugar dele). Sem vínculo
+ * (solicitação enviada antes dos vínculos): qualquer aprovador, menos quem pediu (salvo administrador).
+ */
+function podeAprovarSolicitacao(u, solicitanteId, aprovadorId) {
+  if (!u) return false;
+  if (aprovadorId) return u.id === aprovadorId || tem(u, 'admin');
+  return tem(u, 'aprovador') && (u.id !== solicitanteId || tem(u, 'admin'));
+}
+/** Quem aprova o pedido agora: o aprovador da vez (ou o administrador); sem a vez definida, a regra antiga da alçada. */
+function podeAprovarPedidoAgora(u, p) {
+  if (!u) return false;
+  if (p.aprovador_atual_id) return u.id === p.aprovador_atual_id || tem(u, 'admin');
+  return podeAprovarPedido(u, p.valor_brl);
+}
+
 /**
  * O que o usuário precisa fazer na solicitação (cartão do painel), ou null se não é com ele. Base das notificações
  * ("chegou uma etapa para você"): o sino do portal e "Minhas pendências". card: { etapa, status, solicitante_id,
@@ -265,13 +317,16 @@ function acaoPara(u, card) {
   const dono = card.solicitante_id === u.id;
   if (card.status === 'reprovada') return dono ? 'Corrigir e reenviar' : null;
   switch (card.etapa) {
-    case 'aprovacao': return tem(u, 'aprovador') && (!dono || tem(u, 'admin')) ? 'Aprovar a solicitação' : null;
+    case 'aprovacao':
+      if (card.aprovador_sol_id) return card.aprovador_sol_id === u.id ? 'Aprovar a solicitação' : null;
+      return tem(u, 'aprovador') && (!dono || tem(u, 'admin')) ? 'Aprovar a solicitação' : null;
     // a etapa de compra chega ao comprador da solicitação; sem comprador, a todos os compradores (fila livre)
     case 'cotar': return comigo(u, card) ? 'Abrir a cotação' : null;
     case 'cotacao': return comigo(u, card) ? 'Lançar as propostas' : null;
     case 'mapa': return comigo(u, card) ? 'Escolher e gerar os pedidos' : null;
     case 'aprovacao_pedido':
-      return (card.pedidos || []).some((p) => p.status === 'em_aprovacao' && podeAprovarPedido(u, p.valor_brl)) ? 'Aprovar o pedido' : null;
+      return (card.pedidos || []).some((p) => p.status === 'em_aprovacao' && (p.aprovador_atual_id ? p.aprovador_atual_id === u.id : podeAprovarPedido(u, p.valor_brl)))
+        ? 'Aprovar o pedido' : null;
     default: return null;
   }
 }
@@ -379,4 +434,4 @@ const MOTIVOS_REPROVACAO = {
   especificacao: 'Item ou especificação errada',
 };
 
-module.exports = { MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

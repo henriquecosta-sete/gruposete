@@ -20,6 +20,18 @@ function Cadastro({ eu }) {
     try { await postar('/usuarios', edit); setEdit(null); carregar(); } catch (x) { setErro(x.message); }
   };
   if (!dados) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel>;
+  // fluxo de aprovação: quem pode ser escolhido em cada vínculo (ativos com o papel; o atual continua na lista)
+  const nomeDe = (id) => dados.usuarios.find((x) => x.id === id)?.nome || '–';
+  const comPapel = (papel, atual) => dados.usuarios.filter((x) => x.id === atual || (Number(x.ativo)
+    && String(x.papeis || '').split(',').some((p) => p === papel || p === 'admin')));
+  const escolha = (campo, rot, papel, dica, semSi = false) => (
+    <label style={rotulo} title={dica}>{rot}
+      <select style={entrada} value={edit[campo] || ''} onChange={(e) => setEdit({ ...edit, [campo]: e.target.value || null })}>
+        <option value="">{campo === 'superior_id' ? '— nenhum (topo: aprova qualquer valor) —' : '— não vinculado —'}</option>
+        {comPapel(papel, edit[campo]).filter((x) => !semSi || x.id !== edit.id).map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+      </select>
+    </label>
+  );
   const doFluxo = new Set(dados.papeis_suprimentos || []);
   const grupos = [
     ['Telas do portal', Object.entries(dados.papeis).filter(([k]) => !doFluxo.has(k) && k !== 'admin')],
@@ -27,7 +39,7 @@ function Cadastro({ eu }) {
     ['Acesso total', Object.entries(dados.papeis).filter(([k]) => k === 'admin')],
   ];
   return (
-    <Painel titulo="Usuários do portal" subtitulo="Os papéis liberam as telas (Lavouras, Contratos, Compras, Financeiro e Suprimentos) e as etapas do fluxo de compras. O administrador vê tudo e é o único que sincroniza. Alçada: valor máximo (R$) de pedido que a pessoa aprova; vazio = sem limite."
+    <Painel titulo="Usuários do portal" subtitulo="Os papéis liberam as telas (Lavouras, Contratos, Compras, Financeiro e Suprimentos) e as etapas do fluxo de compras. O administrador vê tudo e é o único que sincroniza. Alçada: valor máximo (R$) de pedido que a pessoa aprova; acima dele, segue para o superior."
       acoes={<button type="button" style={s.botao} onClick={() => setEdit({ nome: '', email: '', senha: '', papeis: ['solicitante'], alcada: '', ativo: true })}>Novo usuário</button>}>
       {erro && <div style={s.erro}>{erro}</div>}
       {edit && (
@@ -38,6 +50,13 @@ function Cadastro({ eu }) {
             <label style={rotulo}>{edit.id ? 'Nova senha (deixe vazio para manter)' : 'Senha inicial'}<input style={entrada} type="password" autoComplete="new-password" value={edit.senha || ''} onChange={(e) => setEdit({ ...edit, senha: e.target.value })} /></label>
             <label style={rotulo}>Alçada de pedido (R$)<input style={entrada} inputMode="decimal" value={edit.alcada ?? ''} placeholder="sem limite" onChange={(e) => setEdit({ ...edit, alcada: e.target.value })} /></label>
           </div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: COR.suave, textTransform: 'uppercase', letterSpacing: 0.5, margin: '16px 0 6px' }}>Fluxo de aprovação</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+            {escolha('aprovador_sol_id', 'Quem aprova as solicitações dele', 'aprovador', 'Sem aprovador vinculado, a pessoa não consegue enviar solicitações.')}
+            {escolha('aprovador_ped_id', 'Quem aprova os pedidos dele', 'aprovador_pedido', 'Primeiro aprovador dos pedidos das solicitações desta pessoa.')}
+            {escolha('superior_id', 'Superior (acima da alçada)', 'aprovador_pedido', 'Quando o pedido passa da alçada desta pessoa, depois dela a aprovação segue para o superior.', true)}
+          </div>
+          <div style={{ ...s.aviso, marginTop: 8 }}>Pedido acima da alçada: esta pessoa aprova e depois segue para o superior (e assim por diante). Quem não tem superior é o topo e aprova qualquer valor.</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '14px 0' }}>
             {grupos.map(([nome, lista]) => (
               <div key={nome} style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -64,7 +83,7 @@ function Cadastro({ eu }) {
         </div>
       )}
       <table style={s.tabela}>
-        <thead><tr><th style={s.th}>Nome</th><th style={s.th}>E-mail</th><th style={s.th}>Papéis</th><th style={{ ...s.th, textAlign: 'right' }}>Alçada</th><th style={s.th}>Situação</th><th style={s.th} /></tr></thead>
+        <thead><tr><th style={s.th}>Nome</th><th style={s.th}>E-mail</th><th style={s.th}>Papéis</th><th style={{ ...s.th, textAlign: 'right' }}>Alçada</th><th style={s.th}>Aprovação</th><th style={s.th}>Situação</th><th style={s.th} /></tr></thead>
         <tbody>
           {dados.usuarios.map((u) => (
             <tr key={u.id}>
@@ -72,6 +91,12 @@ function Cadastro({ eu }) {
               <td style={tdM}>{u.email}</td>
               <td style={tdM}>{String(u.papeis || '').split(',').filter(Boolean).map((p) => dados.papeis[p]).join(', ')}</td>
               <td style={{ ...tdM, ...s.num }}>{u.alcada == null ? 'sem limite' : fmtMoeda(u.alcada)}</td>
+              <td style={{ ...tdM, fontSize: 12.5 }}>
+                {u.aprovador_sol_id || u.aprovador_ped_id
+                  ? <>{u.aprovador_sol_id && <div>solicitação: <b>{nomeDe(u.aprovador_sol_id)}</b></div>}{u.aprovador_ped_id && <div>pedido: <b>{nomeDe(u.aprovador_ped_id)}</b></div>}</>
+                  : String(u.papeis || '').split(',').some((p) => p === 'solicitante' || p === 'comprador') && <span style={{ color: COR.vermelho }}>sem aprovador vinculado</span>}
+                {u.superior_id && <div style={{ color: COR.suave }}>superior: {nomeDe(u.superior_id)}</div>}
+              </td>
               <td style={tdM}>{Number(u.ativo) ? <Etiqueta texto="Ativo" cor={COR.verdeForte} fundo={COR.verdeClaro} /> : <Etiqueta texto="Inativo" cor={COR.suave} fundo={COR.trilha} />}</td>
               <td style={{ ...tdM, textAlign: 'right' }}><button type="button" style={botaoPeq} onClick={() => setEdit({ ...u, senha: '', papeis: String(u.papeis || '').split(',').filter(Boolean), alcada: u.alcada == null ? '' : String(Number(u.alcada)).replace('.', ','), ativo: Boolean(Number(u.ativo)) })}>Editar</button></td>
             </tr>

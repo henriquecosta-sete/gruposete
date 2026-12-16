@@ -31,9 +31,9 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
   // --- usuários e sessões
   const usuarios = {
     contar: async () => Number((await um('SELECT COUNT(*) AS n FROM sup_usuarios'))?.n || 0),
-    listar: () => q('SELECT id, nome, email, papeis, alcada, ativo, criado_em FROM sup_usuarios ORDER BY nome'),
+    listar: () => q('SELECT id, nome, email, papeis, alcada, ativo, criado_em, aprovador_sol_id, aprovador_ped_id, superior_id FROM sup_usuarios ORDER BY nome'),
     porEmail: (email) => um('SELECT * FROM sup_usuarios WHERE LOWER(email) = ?', [String(email).toLowerCase()]),
-    porId: (id) => um('SELECT id, nome, email, papeis, alcada, ativo FROM sup_usuarios WHERE id = ?', [id]),
+    porId: (id) => um('SELECT id, nome, email, papeis, alcada, ativo, aprovador_sol_id, aprovador_ped_id, superior_id FROM sup_usuarios WHERE id = ?', [id]),
     criar: async (u) => { const id = novoId(); await inserir('sup_usuarios', { id, ...u, criado_em: agora() }); return id; },
     atualizar: (id, u) => atualizar('sup_usuarios', id, u),
   };

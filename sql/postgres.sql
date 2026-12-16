@@ -905,3 +905,9 @@ CREATE TABLE IF NOT EXISTS sup_responsaveis_compra (
 );
 -- Pedido direto entregue na fazenda: a ciência de quem recebeu é um recebimento no destino, sem solicitação
 ALTER TABLE sup_recebimentos ALTER COLUMN solicitacao_id DROP NOT NULL;
+-- Fluxo de aprovação por vínculo: cada solicitante tem o aprovador da solicitação e o do pedido; cada aprovador tem o
+-- superior (próximo na alçada). O pedido guarda de quem é a vez (acima da alçada, segue ao superior; o topo aprova tudo).
+ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS aprovador_sol_id VARCHAR(40);
+ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS aprovador_ped_id VARCHAR(40);
+ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS superior_id VARCHAR(40);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS aprovador_atual_id VARCHAR(40);

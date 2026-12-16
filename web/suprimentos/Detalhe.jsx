@@ -50,6 +50,7 @@ function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
     sol.tipo === 'aplicacao' && ['Equipamento', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
     ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
     ['Solicitante', sol.solicitante || '–'],
+    sol.aprovador && ['Aprovador', sol.aprovador.nome],
     trocaComprador ? ['Comprador', trocaComprador] : sol.comprador && ['Comprador', sol.comprador],
     sol.origem_numero && ['Origem', `Recotação de itens da ${sol.origem_numero}`],
   ].filter(Boolean);
@@ -794,7 +795,11 @@ function Pedido({ p, eu, aoMudar, setErro }) {
   const acao = async (a) => {
     const comentario = a === 'aprovar' ? '' : perguntar(a === 'reprovar' ? 'Motivo da reprovação do pedido:' : 'Motivo do cancelamento:', true);
     if (comentario === null) return;
-    try { await postar(`/pedidos/${p.id}/acao`, { acao: a, comentario }); aoMudar(); } catch (x) { setErro(x.message); }
+    try {
+      const r = await postar(`/pedidos/${p.id}/acao`, { acao: a, comentario });
+      if (r.proximo) window.alert(`${p.codigo} aprovado por você. O valor passa da sua alçada: segue para aprovação de ${r.proximo.nome}.`);
+      aoMudar();
+    } catch (x) { setErro(x.message); }
   };
   const [enviando, setEnviando] = useState(false);
   const reenviar = async () => {
@@ -821,6 +826,20 @@ function Pedido({ p, eu, aoMudar, setErro }) {
         {[p.prazo_entrega_dias != null && `entrega em ${p.prazo_entrega_dias} dias`, p.condicao_pagamento, p.frete && `frete ${p.frete}`, `gerado ${fmtData(p.criado_em)} por ${p.comprador || '–'}`,
           p.aprovado_em && `${p.status === 'reprovado' ? 'reprovado' : 'aprovado'} por ${p.aprovador} em ${fmtData(p.aprovado_em)}`, p.motivo && `motivo: ${p.motivo}`].filter(Boolean).join(' · ')}
       </div>
+      {p.status === 'em_aprovacao' && p.cadeia?.length > 0 && (
+        <div style={{ marginTop: 8, fontSize: 13.5, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ color: COR.suave, fontWeight: 700 }}>Aprovação:</span>
+          {p.cadeia.map((x, i) => (
+            <React.Fragment key={x.id}>
+              {i > 0 && <span style={{ color: COR.suave }}>→</span>}
+              <span style={{ padding: '2px 10px', borderRadius: 999, background: i === 0 ? '#fff1dc' : COR.trilha, color: i === 0 ? '#9a5800' : COR.suave, fontWeight: i === 0 ? 700 : 500 }}
+                title={x.alcada == null ? 'sem limite' : `alçada até ${R(x.alcada)}`}>
+                {i === 0 ? 'com ' : ''}{x.nome}{x.alcada != null && i < p.cadeia.length - 1 ? ` (até ${R(x.alcada)})` : ''}
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
         <button type="button" style={botaoPeq} onClick={() => setAberto((a) => !a)}>{aberto ? 'Esconder itens' : `Ver ${p.itens.length} item(ns)`}</button>
         {['aprovado', 'faturado'].includes(p.status)
@@ -828,7 +847,7 @@ function Pedido({ p, eu, aoMudar, setErro }) {
           : <button type="button" style={{ ...botaoPeq, opacity: 0.45, cursor: 'not-allowed' }} disabled title="A impressão sai depois da aprovação do pedido">Imprimir / PDF</button>}
         {p.pode_aprovar && <><button type="button" style={botaoPeqVerde} onClick={() => acao('aprovar')}>Aprovar pedido</button><button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('reprovar')}>Reprovar</button></>}
         {p.pode_reenviar && <button type="button" style={{ ...botaoPeq, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail de aprovação para quem tem alçada">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
-        {p.status === 'em_aprovacao' && !p.pode_aprovar && <span style={{ ...s.aviso, alignSelf: 'center' }}>Aguardando quem tem alçada para {R(p.valor_brl)}.</span>}
+        {p.status === 'em_aprovacao' && !p.pode_aprovar && !p.cadeia?.length && <span style={{ ...s.aviso, alignSelf: 'center' }}>Aguardando quem tem alçada para {R(p.valor_brl)}.</span>}
         {p.status === 'aprovado' && comprador && <button type="button" style={botaoPeqVerde} onClick={buscarNotas}>Buscar nota fiscal</button>}
         {['em_aprovacao', 'aprovado'].includes(p.status) && comprador && <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('cancelar')}>Cancelar pedido</button>}
       </div>

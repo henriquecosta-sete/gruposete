@@ -170,14 +170,36 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
 
   // --- usuários (admin)
   const papeisValidos = (lista) => [].concat(lista || []).map(String).filter((p) => p in F.PAPEIS).join(',');
+  /** Usuários por id (para os vínculos de aprovação). */
+  const mapaUsuarios = async () => new Map((await repo.usuarios.listar()).map((x) => [x.id, x]));
+  /** Vínculos de aprovação do cadastro: aprovador da solicitação, do pedido e superior (sem ciclo). → { dados } ou { erro }. */
+  function vinculosDoCadastro(b, id, porId) {
+    const v = {};
+    for (const [campo, nome] of [['aprovador_sol_id', 'aprovador da solicitação'], ['aprovador_ped_id', 'aprovador do pedido'], ['superior_id', 'superior']]) {
+      const x = b[campo] ? String(b[campo]) : null;
+      if (x && !porId.has(x)) return { erro: `O ${nome} escolhido não existe.` };
+      v[campo] = x;
+    }
+    if (id && v.superior_id === id) return { erro: 'A pessoa não pode ser superior dela mesma.' };
+    if (id && v.superior_id && F.cicloSuperior(id, v.superior_id, porId)) return { erro: 'Esse superior fecha um ciclo na cadeia de aprovação (um é superior do outro).' };
+    return { dados: v };
+  }
+  /** O solicitante tem os aprovadores vinculados (solicitação e pedido)? → mensagem do que falta ou null. */
+  function faltaAprovador(solicitanteId, porId) {
+    const u = porId.get(solicitanteId);
+    const falta = [!u?.aprovador_sol_id && 'da solicitação', !u?.aprovador_ped_id && 'do pedido'].filter(Boolean);
+    return falta.length ? `${u ? u.nome : 'O solicitante'} ainda não tem aprovador ${falta.join(' nem ')} vinculado: peça ao administrador para vincular (tela Usuários).` : null;
+  }
   router.get('/sup/usuarios', logado(async (req, res) => res.json({ usuarios: await repo.usuarios.listar(), papeis: F.PAPEIS, papeis_suprimentos: F.PAPEIS_SUPRIMENTOS }), 'admin'));
   router.post('/sup/usuarios', logado(async (req, res) => {
     const b = req.body || {};
     const email = String(b.email || '').trim().toLowerCase();
     if (!txt(b.nome) || !/^\S+@\S+$/.test(email)) return res.status(400).json({ error: 'Informe nome e e-mail.' });
     const alcada = b.alcada === '' || b.alcada == null ? null : numBr(b.alcada);
+    const vin = vinculosDoCadastro(b, b.id || null, await mapaUsuarios());
+    if (vin.erro) return res.status(400).json({ error: vin.erro });
     if (b.id) {
-      const dados = { nome: txt(b.nome, 120), email, papeis: papeisValidos(b.papeis), alcada, ativo: b.ativo === false ? 0 : 1 };
+      const dados = { nome: txt(b.nome, 120), email, papeis: papeisValidos(b.papeis), alcada, ativo: b.ativo === false ? 0 : 1, ...vin.dados };
       if (b.senha) { if (String(b.senha).length < 6) return res.status(400).json({ error: 'Senha com 6 caracteres ou mais.' }); dados.senha_hash = hashSenha(b.senha); }
       if (b.id === req.sup.id && !dados.papeis.split(',').includes('admin')) return res.status(400).json({ error: 'Você não pode tirar o seu próprio acesso de administrador.' });
       await repo.usuarios.atualizar(b.id, dados);
@@ -186,7 +208,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     }
     if (await repo.usuarios.porEmail(email)) return res.status(409).json({ error: 'Já existe usuário com esse e-mail.' });
     if (String(b.senha || '').length < 6) return res.status(400).json({ error: 'Senha inicial com 6 caracteres ou mais.' });
-    await repo.usuarios.criar({ nome: txt(b.nome, 120), email, senha_hash: hashSenha(b.senha), papeis: papeisValidos(b.papeis), alcada, ativo: 1 });
+    await repo.usuarios.criar({ nome: txt(b.nome, 120), email, senha_hash: hashSenha(b.senha), papeis: papeisValidos(b.papeis), alcada, ativo: 1, ...vin.dados });
     return res.json({ ok: true });
   }, 'admin'));
 
@@ -201,7 +223,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   // --- painel do fluxo
   /** Cartões do painel (uma solicitação cada), com a ação que cabe ao usuário (acao: null se não é com ele). */
   async function montarCards(u) {
-    const [sols, cots, peds, hist] = await Promise.all([repo.solicitacoes.listar(), repo.cotacoes.todas(), repo.pedidos.todos(), repo.historico.todos()]);
+    const [sols, cots, peds, hist, porId] = await Promise.all([repo.solicitacoes.listar(), repo.cotacoes.todas(), repo.pedidos.todos(), repo.historico.todos(), mapaUsuarios()]);
     const desde = new Map(); // solicitação → quando entrou na etapa atual (último registro do histórico)
     for (const h of hist) desde.set(h.solicitacao_id, h.em);
     const cards = sols.map((s) => {
@@ -209,9 +231,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       const ps = peds.filter((p) => p.solicitacao_id === s.id);
       const ativos = ps.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
       return { id: s.id, numero: F.numeroFmt('SC', s.numero), status: s.status, etapa: F.etapaDe(s, cot, ps), tipo: s.tipo, prioridade: s.prioridade,
-        solicitante: s.solicitante, solicitante_id: s.solicitante_id, comprador_id: s.comprador_id || null, comprador: s.comprador || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
+        solicitante: s.solicitante, solicitante_id: s.solicitante_id, aprovador_sol_id: porId.get(s.solicitante_id)?.aprovador_sol_id || null, comprador_id: s.comprador_id || null, comprador: s.comprador || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
         desde: desde.get(s.id) || s.criado_em, imobilizado: s.imobilizado_codigo ? `${s.imobilizado_codigo} · ${s.imobilizado_descricao || ''}` : null, cotacao: cot ? F.numeroFmt('CT', cot.numero) : null,
-        pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0 })),
+        pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0, aprovador_atual_id: p.aprovador_atual_id || null })),
         valor_brl: ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0) };
     });
     for (const c of cards) c.acao = F.acaoPara(u, c);
@@ -285,7 +307,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   async function detalhe(id, u) {
     const s = await repo.solicitacoes.obter(id);
     if (!s) return null;
-    const [itens, hist, cot, peds] = await Promise.all([repo.solicitacoes.itens(id), repo.historico.listar(id), repo.cotacoes.daSolicitacao(id), repo.pedidos.daSolicitacao(id)]);
+    const [itens, hist, cot, peds, porId] = await Promise.all([repo.solicitacoes.itens(id), repo.historico.listar(id), repo.cotacoes.daSolicitacao(id), repo.pedidos.daSolicitacao(id), mapaUsuarios()]);
+    const pessoa = (uid) => { const x = uid ? porId.get(uid) : null; return x ? { id: x.id, nome: x.nome, alcada: x.alcada == null ? null : Number(x.alcada) } : null; };
+    const aprovadorSol = porId.get(s.solicitante_id)?.aprovador_sol_id || null;
     let cotacao = null;
     if (cot) {
       const [fs, precos] = await Promise.all([repo.cotacoes.fornecedores(cot.id), repo.cotacoes.precos(cot.id)]);
@@ -299,7 +323,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     for (const p of peds) {
       // eslint-disable-next-line no-await-in-loop
       pedidos.push({ ...p, codigo: F.numeroFmt('PC', p.numero), itens: await repo.pedidos.itens(p.id), nota: p.nota_chave ? await repo.nota(p.nota_chave) : null,
-        pode_aprovar: p.status === 'em_aprovacao' && F.podeAprovarPedido(u, p.valor_brl),
+        pode_aprovar: p.status === 'em_aprovacao' && F.podeAprovarPedidoAgora(u, p),
+        // cadeia de aprovação daqui para frente: o da vez e os superiores que ainda faltam pela alçada
+        cadeia: p.status === 'em_aprovacao' && p.aprovador_atual_id && p.valor_brl != null ? F.cadeiaAprovacao(p.aprovador_atual_id, p.valor_brl, porId).map(pessoa) : null,
         pode_reenviar: p.status === 'em_aprovacao' && F.tem(u, 'comprador') });
     }
     const etapa = F.etapaDe(s, cot, peds);
@@ -307,7 +333,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const acoes = {
       editar: ['rascunho', 'reprovada'].includes(s.status) && (dono || F.tem(u, 'admin')),
       enviar: s.status === 'rascunho' && (dono || F.tem(u, 'admin')),
-      aprovar: s.status === 'em_aprovacao' && F.tem(u, 'aprovador') && (!dono || F.tem(u, 'admin')),
+      aprovar: s.status === 'em_aprovacao' && F.podeAprovarSolicitacao(u, s.solicitante_id, aprovadorSol),
       cancelar: ['rascunho', 'em_aprovacao', 'aprovada', 'reprovada'].includes(s.status) && (dono || F.tem(u, 'admin')),
       // excluir: o administrador enquanto não há pedido aprovado; quem pediu, enquanto não foi aprovada
       excluir: !peds.some((p) => ['aprovado', 'faturado'].includes(p.status))
@@ -322,7 +348,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const logEnvs = logPeds.length ? await Promise.all((await repo.envios.lista([id])).map(async (e) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: await repo.envios.itensDo(e.id) }))) : [];
     const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs } : null;
     const [anexos, compradores] = await Promise.all([repo.anexos.listar('solicitacao', [id]), acoes.trocar_comprador ? compradoresAtivos() : null]);
-    return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero), origem_numero: s.origem_numero ? F.numeroFmt('SC', s.origem_numero) : null }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
+    return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero), origem_numero: s.origem_numero ? F.numeroFmt('SC', s.origem_numero) : null,
+      aprovador: pessoa(aprovadorSol), aprovador_pedido: pessoa(porId.get(s.solicitante_id)?.aprovador_ped_id) }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
       anexos, compradores };
   }
   router.get('/sup/solicitacoes/:id', logado(async (req, res) => {
@@ -342,6 +369,12 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     if (!itens.length) return res.status(400).json({ error: 'Inclua pelo menos um item.' });
     if (itens.some((i) => !(i.quantidade > 0))) return res.status(400).json({ error: 'Informe a quantidade de todos os itens.' });
     if (itens.length > 200) return res.status(400).json({ error: 'No máximo 200 itens por solicitação.' });
+    if (b.enviar) {
+      // quem envia é sempre o solicitante: na edição, o dono da solicitação
+      const dono = b.id ? (await repo.solicitacoes.obter(String(b.id)))?.solicitante_id : req.sup.id;
+      const falta = faltaAprovador(dono || req.sup.id, await mapaUsuarios());
+      if (falta) return res.status(400).json({ error: falta });
+    }
     const cab = { tipo: b.tipo, prioridade: b.prioridade, fazenda_id: Number(b.fazenda_id) || null, safra_id: Number(b.safra_id) || null,
       ponto_estoque_id: b.tipo === 'estoque' ? Number(b.ponto_estoque_id) || null : null, necessidade_em: b.necessidade_em || null, observacao: txt(b.observacao, 2000),
       imobilizado_id: null, imobilizado_codigo: null, imobilizado_descricao: null };
@@ -377,6 +410,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const { acao, comentario } = req.body || {};
     const id = req.params.id; const a = d.acoes;
     if (acao === 'enviar' && a.enviar) {
+      const falta = faltaAprovador(d.solicitacao.solicitante_id, await mapaUsuarios());
+      if (falta) return res.status(400).json({ error: falta });
       await repo.solicitacoes.atualizar(id, { status: 'em_aprovacao', enviado_em: new Date().toISOString() });
       await repo.historico.add(id, 'aprovacao', 'Enviada para aprovação', req.sup, comentario);
       await notificarAprovacao(req, 'solicitacao', id);
@@ -786,6 +821,9 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
         pendentes: semForn.map((it) => ({ ordem: it.ordem, descricao: it.descricao, quantidade: it.quantidade, unidade: it.unidade })) });
     }
     const dolar = await repo.dolarPtax();
+    // aprovação do pedido: começa no aprovador de pedido vinculado ao solicitante (null: regra antiga da alçada)
+    const solic = await repo.solicitacoes.obter(c.solicitacao_id);
+    const primeiroAprovador = (solic && (await repo.usuarios.porId(solic.solicitante_id))?.aprovador_ped_id) || null;
     const criados = [];
     for (const [fid, linhas] of grupos) {
       const f = fs.find((x) => x.id === fid);
@@ -794,7 +832,7 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
       // eslint-disable-next-line no-await-in-loop
       const pid = await repo.pedidos.criar({ solicitacao_id: c.solicitacao_id, cotacao_id: c.id, fornecedor_id: f.id, fornecedor: f.nome, documento: f.documento,
         moeda: f.moeda, valor_total: F.arred(total), valor_brl: valorBrl == null ? null : F.arred(valorBrl), prazo_entrega_dias: f.prazo_entrega_dias,
-        condicao_pagamento: f.condicao_pagamento, frete: f.frete, valor_frete: f.valor_frete, status: 'em_aprovacao', criado_por: req.sup.id },
+        condicao_pagamento: f.condicao_pagamento, frete: f.frete, valor_frete: f.valor_frete, status: 'em_aprovacao', criado_por: req.sup.id, aprovador_atual_id: primeiroAprovador },
       linhas.map((l) => ({ item_id: l.item.item_id, codigo: l.item.codigo, descricao: l.item.descricao, unidade: l.item.unidade, quantidade: l.item.quantidade,
         preco_unitario: l.preco_unitario, marca: l.marca })));
       criados.push({ pid, fornecedor: f.nome, total, moeda: f.moeda });
@@ -841,36 +879,61 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
         error: d.solicitacao.status === 'em_aprovacao' ? 'Seu usuário não pode aprovar esta solicitação.' : 'Esta solicitação não está mais em aprovação.' };
     }
     if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
+    const apr = d.solicitacao.aprovador;
+    const lugar = apr && apr.id !== u.id ? ` (no lugar de ${apr.nome})` : '';
     if (acao === 'aprovar') {
       await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });
-      await repo.historico.add(id, 'cotar', `Solicitação aprovada ${onde}`, u, comentario);
+      await repo.historico.add(id, 'cotar', `Solicitação aprovada ${onde}${lugar}`, u, comentario);
       if (!d.solicitacao.comprador_id) {
         const cp = await distribuirPorCategoria(id);
         if (cp) await repo.historico.add(id, 'cotar', `Encaminhada ao comprador ${cp.nome} (categoria dos itens)`, null);
       }
     } else {
       await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
-      await repo.historico.add(id, 'aprovacao', `Solicitação reprovada ${onde} (volta ao solicitante)`, u, comentario);
+      await repo.historico.add(id, 'aprovacao', `Solicitação reprovada ${onde}${lugar} (volta ao solicitante)`, u, comentario);
     }
     return { ok: true };
   }
 
-  /** Aprova/reprova o pedido como `u` (alçada). → { ok } ou { status, error }. */
+  /**
+   * Aprova/reprova o pedido como `u`. Com a vez definida (aprovador_atual_id): decide o aprovador da vez (ou o
+   * administrador, no lugar dele); acima da alçada, a aprovação segue ao superior (→ { ok, proximo: { id, nome } }).
+   * Sem a vez (pedido antigo): a regra da alçada. → { ok } ou { status, error }.
+   */
   async function decidirPedido(p, u, acao, comentario, origem = 'portal', dispositivo = '') {
     const onde = `pelo ${origem}${dispositivo ? ` ${dispositivo}` : ''}`;
     if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
     if (p.status !== 'em_aprovacao') return { status: 409, error: 'Este pedido não está mais em aprovação.' };
     if (p.valor_brl == null) return { status: 409, error: 'Pedido em US$ sem dólar (PTAX) para a alçada: sincronize o dólar.' };
-    if (!F.podeAprovarPedido(u, p.valor_brl)) return { status: 403, error: `Valor acima da sua alçada (${u.alcada == null ? 'sem papel de aprovador' : `até R$ ${fmtBr(u.alcada)}`}).` };
+    const porId = await mapaUsuarios();
+    const atual = p.aprovador_atual_id ? porId.get(p.aprovador_atual_id) : null;
+    if (p.aprovador_atual_id) {
+      if (!F.podeAprovarPedidoAgora(u, p)) return { status: 403, error: `A aprovação deste pedido está com ${atual ? atual.nome : 'outro aprovador'}.` };
+    } else if (!F.podeAprovarPedido(u, p.valor_brl)) {
+      return { status: 403, error: `Valor acima da sua alçada (${u.alcada == null ? 'sem papel de aprovador' : `até R$ ${fmtBr(u.alcada)}`}).` };
+    }
     if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
     const cod = F.numeroFmt('PC', p.numero);
+    const lugar = atual && atual.id !== u.id ? ` (no lugar de ${atual.nome})` : '';
+    if (acao === 'aprovar' && atual) {
+      // administrador no lugar de alguém: sem limite próprio, encerra; com limite, vale a alçada de quem era a vez
+      const quemConta = atual.id === u.id ? atual : (F.semLimite(porId.get(u.id) || u) ? null : atual);
+      const proximo = quemConta ? F.proximoAprovador(quemConta, p.valor_brl, porId) : null;
+      if (proximo) {
+        const prox = porId.get(proximo);
+        await repo.pedidos.atualizar(p.id, { aprovador_atual_id: proximo });
+        await repo.historico.add(p.solicitacao_id, 'aprovacao_pedido', `Pedido ${cod} (${p.fornecedor}) aprovado ${onde}${lugar}: R$ ${fmtBr(p.valor_brl)} passa da alçada`
+          + ` (até R$ ${fmtBr(quemConta.alcada)}), segue para ${prox.nome}`, u, comentario);
+        return { ok: true, proximo: { id: prox.id, nome: prox.nome } };
+      }
+    }
     await repo.pedidos.atualizar(p.id, { status: acao === 'aprovar' ? 'aprovado' : 'reprovado', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
     if (acao === 'reprovar') {
       // pedido reprovado: a cotação volta ao mapa para o comprador escolher de novo
       const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
       if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
     }
-    await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'} ${onde}`, u, comentario);
+    await repo.historico.add(p.solicitacao_id, acao === 'aprovar' ? 'concluida' : 'mapa', `Pedido ${cod} (${p.fornecedor}) ${acao === 'aprovar' ? 'aprovado' : 'reprovado'} ${onde}${lugar}`, u, comentario);
     if (acao === 'aprovar') {
       // todos os pedidos ativos aprovados: a solicitação termina (a NF é anexada à parte)
       const ativos = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => !['reprovado', 'cancelado'].includes(x.status));
@@ -1004,7 +1067,9 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
       const r = await resumoAprovacao(tipo, alvoId);
       if (!r || !r.emAprovacao) return { enviados: [], falhas: [] };
       const todos = (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && /^\S+@\S+\.\S+$/.test(String(u.email || '')));
-      const quem = todos.filter((u) => (tipo === 'solicitacao'
+      // com vínculo: só o aprovador da vez; sem vínculo (itens antigos): a regra antiga (papel e alçada)
+      const daVez = tipo === 'solicitacao' ? todos.find((u) => u.id === r.s.solicitante_id)?.aprovador_sol_id : r.p.aprovador_atual_id;
+      const quem = daVez ? todos.filter((u) => u.id === daVez) : todos.filter((u) => (tipo === 'solicitacao'
         ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
         : r.p.valor_brl != null && F.podeAprovarPedido(u, r.p.valor_brl)));
       const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
@@ -1126,6 +1191,11 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'Outlook') : await decidirPedido(l.r.p, l.u, acao, com, 'Outlook');
     if (r.error) return respostaOutlook(res, r.status, r.error);
     await repo.aprovacaoEmail.usar(l.t.token_hash);
+    if (r.proximo) {
+      await notificarAprovacao(req, 'pedido', l.t.alvo_id);
+      return respostaOutlook(res, 200, `${l.r.codigo} aprovado por voce; segue para ${r.proximo.nome}.`,
+        outlook.cartaoDecidido(process.env.OUTLOOK_ORIGINATOR, `✓ ${l.r.codigo} aprovado por ${l.u.nome}. Passa da sua alçada: segue para aprovação de ${r.proximo.nome}.`));
+    }
     const feito = acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada');
     const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
     return respostaOutlook(res, 200, `${l.r.codigo} ${feito}.`,
@@ -1183,6 +1253,10 @@ if (AUTO) decidirAoAbrir();
       : await decidirPedido(l.r.p, l.u, acao, com, 'e-mail', disp);
     if (r.error) return res.status(r.status).json({ error: r.error });
     await repo.aprovacaoEmail.usar(l.t.token_hash);
+    if (r.proximo) {
+      await notificarAprovacao(req, 'pedido', l.t.alvo_id);
+      return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} aprovado por você. Passa da sua alçada: segue para aprovação de ${esc(r.proximo.nome)}.` });
+    }
     return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} ${acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada')}. Obrigado, ${esc(l.u.nome)}.` });
   }));
 
@@ -1194,7 +1268,9 @@ if (AUTO) decidirAoAbrir();
     const cod = F.numeroFmt('PC', p.numero);
     if ((acao === 'aprovar' || acao === 'reprovar') && p.status === 'em_aprovacao') {
       const r = await decidirPedido(p, req.sup, acao, comentario, 'portal', F.descreverDispositivo(req.get('user-agent')));
-      return r.error ? res.status(r.status).json({ error: r.error }) : res.json({ ok: true });
+      if (r.error) return res.status(r.status).json({ error: r.error });
+      if (r.proximo) await notificarAprovacao(req, 'pedido', p.id);
+      return res.json({ ok: true, proximo: r.proximo || null });
     }
     // pedido direto lançado por engano: cancela (a nota fica livre para outro pedido); não há solicitação a mexer
     if (acao === 'cancelar' && Number(p.direto) && ['aprovado', 'faturado'].includes(p.status) && F.tem(req.sup, 'comprador')) {
