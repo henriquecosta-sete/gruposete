@@ -191,7 +191,10 @@ papel, a alçada e a etapa (se outro já decidiu, mostra quem e quando). O hist�
 dispositivo (`fluxo.descreverDispositivo`, pelo navegador): "Solicitação aprovada pelo e-mail no celular (iPhone ·
 Safari)", "pelo portal no computador (Windows · Edge)", "pelo Outlook" (o mesmo nos pedidos). As regras são as mesmas do portal (`decidirSolicitacao` e `decidirPedido`). Envio por SMTP
 (`server/email.js`, variáveis `SMTP_*` no `.env.example`); sem `SMTP_HOST` fica em modo teste e grava os e-mails
-em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links. O e-mail e a página do link
+em `dev/.dados/emails/`. `EMAIL_TESTE_PARA` manda todos para um endereço só; `PORTAL_URL` é o endereço dos links. Embaixo dos botões, **Reprovar com o motivo**: um
+link para cada motivo pronto (`fluxo.MOTIVOS_REPROVACAO`: valor acima do orçamento, compra não necessária agora, já
+tem no estoque, item ou especificação errada) reprova na hora com aquele motivo, como o Aprovar; "Outro motivo" abre
+a página para escrever (campos de texto e caixas de seleção não funcionam dentro do e-mail no Outlook). O e-mail e a página do link
 usam o layout do quadro "Solicitação · itens" do portal. **Reenviar para aprovação** (botão na solicitação em
 aprovação, para quem pediu ou o administrador; no pedido em aprovação, para o comprador) manda um link novo a cada
 aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovacao`, `/sup/pedidos/:id/reenviar-aprovacao`). Reenviar o

@@ -976,6 +976,7 @@ ${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6
 
   /** Corpo do e-mail: saudação, o quadro e os botões (documento completo: tela do celular e tema claro). */
   function htmlEmail(r, u, url, cabecalhoExtra = '') {
+    const motivo = (texto, href) => `<a class="gs-mt" href="${href}" style="display:inline-block;padding:8px 14px;border-radius:999px;border:1.5px solid #e3a49f;background:#ffffff;color:#b3261e;font-weight:700;font-size:13.5px;text-decoration:none;margin:0 8px 8px 0">${esc(texto)}</a>`;
     const botao = (texto, href, cor) => `<a class="gs-bt" href="${href}" style="display:inline-block;min-width:130px;text-align:center;padding:14px 26px;border-radius:10px;background:${cor};color:#ffffff;font-weight:700;font-size:16px;text-decoration:none;margin:0 10px 10px 0">${texto}</a>`;
     return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light">${cabecalhoExtra}
@@ -988,7 +989,9 @@ ${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6
 <p style="margin:0 0 16px;font-size:14px;color:#1c211d">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
 ${quadroHtml(r, { max: 25 })}
 <div style="margin:22px 0 4px">${botao('Aprovar', `${url}?acao=aprovar`, '#3c8f25')}${botao('Reprovar', `${url}?acao=reprovar`, '#b3261e')}</div>
-<p style="font-size:12px;color:#5f6b63;margin:10px 0 0">Aprovar registra a aprovação na hora; Reprovar abre a página para você escrever o motivo. O link é só seu, vale por 7 dias e pode ser usado uma vez.
+<div style="margin:12px 0 0;font-size:13px;color:#5f6b63;font-weight:700">Reprovar com o motivo:</div>
+<div style="margin:6px 0 0">${Object.entries(F.MOTIVOS_REPROVACAO).map(([k, t]) => motivo(t, `${url}?acao=reprovar&motivo=${k}`)).join('')}${motivo('Outro motivo (escrever)', `${url}?acao=reprovar`)}</div>
+<p style="font-size:12px;color:#5f6b63;margin:10px 0 0">Aprovar registra a aprovação na hora; cada motivo acima reprova na hora com aquele motivo; Reprovar ou "Outro motivo" abre a página para você escrever. O link é só seu, vale por 7 dias e pode ser usado uma vez.
 Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este e-mail.</p></div></body></html>`;
   }
 
@@ -1133,16 +1136,19 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     const l = await lerLinkAprovacao(req.params.token);
     if (l.erro) return res.type('html').send(paginaLink('Aprovação', `${l.r ? quadroResumo(l.r) : ''}<div class="msg">${esc(l.erro)}</div>`));
     const reprovar = req.query.acao === 'reprovar';
-    // Aprovar no e-mail = aprovação na hora: a página registra sozinha ao abrir num navegador de verdade (o POST sai
-    // pelo JavaScript; quem só lê a página, como verificadores de link, não aprova). Acesso que parece automático
-    // (robô, navegador sem tela) não aprova sozinho: vê o botão. Reprovar abre a página para o motivo.
-    const auto = req.query.acao === 'aprovar' && !F.pareceAutomatico(req.get('user-agent'));
-    return res.type('html').send(paginaLink(l.r.titulo, `${auto ? '<div id="res"><div class="msg">Registrando a sua aprovação…</div></div>' : ''}${quadroResumo(l.r)}
-<div id="acoes"${auto ? ' style="display:none"' : ''}><textarea id="com" placeholder="Comentário (obrigatório para reprovar)"${reprovar ? ' autofocus' : ''}></textarea>
+    const motivoPronto = reprovar ? F.MOTIVOS_REPROVACAO[req.query.motivo] || '' : '';
+    // Aprovar (ou reprovar com um motivo pronto) no e-mail = decisão na hora: a página registra sozinha ao abrir num
+    // navegador de verdade (o POST sai pelo JavaScript; quem só lê a página, como verificadores de link, não decide).
+    // Acesso que parece automático (robô, navegador sem tela) não decide sozinho: vê os botões. Reprovar sem motivo
+    // pronto abre a página para escrever.
+    const autoAcao = (req.query.acao === 'aprovar' || motivoPronto) && !F.pareceAutomatico(req.get('user-agent')) ? req.query.acao : '';
+    const auto = Boolean(autoAcao);
+    return res.type('html').send(paginaLink(l.r.titulo, `${auto ? `<div id="res"><div class="msg">${autoAcao === 'aprovar' ? 'Registrando a sua aprovação…' : 'Registrando a reprovação…'}</div></div>` : ''}${quadroResumo(l.r)}
+<div id="acoes"${auto ? ' style="display:none"' : ''}><textarea id="com" placeholder="Comentário (obrigatório para reprovar)"${reprovar ? ' autofocus' : ''}>${esc(motivoPronto)}</textarea>
 <button class="bt ap" data-acao="aprovar">Aprovar</button><button class="bt rp" data-acao="reprovar">Reprovar</button>
 <div class="pe">Decidindo como <b>${esc(l.u.nome)}</b>. A decisão fica registrada no histórico da solicitação.</div></div>${auto ? '' : '<div id="res"></div>'}
 <script>
-var AUTO = ${auto ? 'true' : 'false'};
+var AUTO = ${JSON.stringify(autoAcao)}, MOTIVO = ${JSON.stringify(motivoPronto).replace(/</g, '\u003c')};
 function botoes(on) { document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = !on; }); }
 function decidir(acao, com) {
   var res = document.getElementById('res');
@@ -1160,9 +1166,9 @@ document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = func
   if (acao === 'reprovar' && !com) { document.getElementById('res').innerHTML = '<div class="msg erro">Escreva o motivo da reprovação.</div>'; document.getElementById('com').focus(); return; }
   decidir(acao, com);
 }; });
-// aprovação na hora: só com a página visível (aberta pela pessoa), depois de um instante
-function aprovarAoAbrir() { if (document.visibilityState === 'visible') setTimeout(function () { decidir('aprovar', ''); }, 400); else document.addEventListener('visibilitychange', aprovarAoAbrir, { once: true }); }
-if (AUTO) aprovarAoAbrir();
+// decisão na hora: só com a página visível (aberta pela pessoa), depois de um instante
+function decidirAoAbrir() { if (document.visibilityState === 'visible') setTimeout(function () { decidir(AUTO, AUTO === 'reprovar' ? MOTIVO : ''); }, 400); else document.addEventListener('visibilitychange', decidirAoAbrir, { once: true }); }
+if (AUTO) decidirAoAbrir();
 </script>`));
   }));
 

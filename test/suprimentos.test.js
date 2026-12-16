@@ -322,9 +322,16 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     // Aprovar no e-mail aprova na hora no navegador de verdade; acesso automático (ou ?acao=reprovar) só vê o botão
     const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
     const html = async (url, ua) => (await fetch(base + url, { headers: ua ? { 'user-agent': ua } : {} })).text();
-    assert.match(await html(`${linkApr}?acao=aprovar`, IPHONE), /var AUTO = true/);
-    assert.match(await html(`${linkApr}?acao=aprovar`, 'Mozilla/5.0 HeadlessChrome/120.0'), /var AUTO = false/);
-    assert.match(await html(`${linkApr}?acao=reprovar`, IPHONE), /var AUTO = false/);
+    assert.match(await html(`${linkApr}?acao=aprovar`, IPHONE), /var AUTO = "aprovar"/);
+    assert.match(await html(`${linkApr}?acao=aprovar`, 'Mozilla/5.0 HeadlessChrome/120.0'), /var AUTO = ""/);
+    assert.match(await html(`${linkApr}?acao=reprovar`, IPHONE), /var AUTO = ""/);
+    // motivo pronto (link do e-mail): reprova na hora com o texto do motivo; motivo desconhecido só abre a página
+    assert.match(await html(`${linkApr}?acao=reprovar&motivo=orcamento`, IPHONE), /var AUTO = "reprovar", MOTIVO = "Valor acima do orçamento"/);
+    assert.match(await html(`${linkApr}?acao=reprovar&motivo=orcamento`, 'Mozilla/5.0 HeadlessChrome/120.0'), /var AUTO = ""/);
+    assert.match(await html(`${linkApr}?acao=reprovar&motivo=<x>`, IPHONE), /var AUTO = "", MOTIVO = ""/);
+    const mailApr = emails.filter((e) => e.para === 'apr@x.com' && e.assunto.includes('SC-00002')).pop();
+    assert.match(mailApr.html, /Reprovar com o motivo:/);
+    assert.match(mailApr.html, /acao=reprovar&motivo=estoque"[^>]*>Já tem no estoque</);
     const pag = await chamar('x', 'GET', linkApr);
     assert.equal(pag.status, 200);
     assert.match(pag.corpo.toString(), /Glifosato/);
