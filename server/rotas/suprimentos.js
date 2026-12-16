@@ -168,6 +168,50 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     res.json({ ok: true });
   }));
 
+  // --- esqueci minha senha: link por e-mail (uso único, 1 hora); a resposta é a mesma exista ou não o e-mail
+  const RESPOSTA_ESQUECI = 'Se o e-mail estiver cadastrado, você vai receber em instantes um link para criar uma senha nova (vale por 1 hora).';
+  router.post('/sup/senha/esqueci', rota(async (req, res) => {
+    const email = String(req.body?.email || '').trim();
+    if (!/^\S+@\S+$/.test(email)) return res.status(400).json({ error: 'Informe o seu e-mail.' });
+    const u = await repo.usuarios.porEmail(email);
+    const ultimo = u && await repo.senhaReset.ultimo(u.id);
+    // só para usuário ativo, e no máximo um e-mail por minuto (clique repetido)
+    if (u && Number(u.ativo) && !(ultimo && Date.now() - new Date(ultimo).getTime() < intervaloReenvioMs)) {
+      const token = crypto.randomBytes(32).toString('base64url');
+      await repo.senhaReset.criar(hashToken(token), u.id);
+      const link = `${origemPortal(req)}/?redefinir=${token}`;
+      const env = await enviar({ para: u.email, assunto: 'Portal Grupo Sete · criar uma senha nova',
+        html: `<div style="font-family:Arial,Helvetica,sans-serif;color:#1d2b1d;max-width:520px;margin:0 auto;padding:24px">
+<div style="font-size:13px;color:#6b776b">Portal Grupo Sete</div>
+<h2 style="margin:6px 0 14px">Criar uma senha nova</h2>
+<p>Olá, ${esc(u.nome)}. Recebemos um pedido para trocar a sua senha do portal.</p>
+<p style="margin:22px 0"><a href="${esc(link)}" style="background:#3c8f25;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Criar senha nova</a></p>
+<p style="font-size:13px;color:#6b776b">O link vale por 1 hora e só pode ser usado uma vez. Se não foi você que pediu, ignore este e-mail: a sua senha continua a mesma.</p>
+</div>`,
+        texto: `Olá, ${u.nome}. Para criar uma senha nova no Portal Grupo Sete, abra: ${link}\nO link vale por 1 hora. Se não foi você, ignore este e-mail.` }, logger);
+      if (!env.ok) logger.error(`[senha] e-mail de redefinição não saiu para ${u.email}: ${env.erro || ''}`);
+    }
+    return res.json({ ok: true, mensagem: RESPOSTA_ESQUECI });
+  }));
+  router.post('/sup/senha/redefinir', rota(async (req, res) => {
+    const { token, nova } = req.body || {};
+    const invalido = () => res.status(400).json({ error: 'Este link não vale mais (já foi usado ou passou de 1 hora). Peça outro em "Esqueci minha senha".' });
+    if (!token) return invalido();
+    const hash = hashToken(token);
+    const t = await repo.senhaReset.obter(hash);
+    if (!t || t.usado_em || !(t.expira_em > new Date().toISOString())) return invalido();
+    if (String(nova || '').length < 6) return res.status(400).json({ error: 'A nova senha precisa de 6 caracteres ou mais.' });
+    const u = await repo.usuarios.porId(t.usuario_id);
+    if (!u || !Number(u.ativo)) return invalido();
+    await repo.senhaReset.usar(hash);
+    await repo.usuarios.atualizar(u.id, { senha_hash: hashSenha(nova) });
+    // senha nova: derruba as sessões abertas e os outros links; entra já com a senha nova
+    await repo.sessoes.apagarDoUsuario(u.id);
+    await repo.senhaReset.apagarDoUsuario(u.id);
+    await abrirSessao(req, res, u.id);
+    return res.json({ ok: true });
+  }));
+
   // --- usuários (admin)
   const papeisValidos = (lista) => [].concat(lista || []).map(String).filter((p) => p in F.PAPEIS).join(',');
   /** Usuários por id (para os vínculos de aprovação). */

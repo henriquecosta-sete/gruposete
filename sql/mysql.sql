@@ -622,6 +622,14 @@ CREATE TABLE IF NOT EXISTS sup_sessoes (
   criado_em          VARCHAR(30),
   expira_em          VARCHAR(30)
 ) DEFAULT CHARSET = utf8mb4;
+-- Redefinir senha ("Esqueci minha senha"): link de uso único por e-mail, vale 1 hora
+CREATE TABLE IF NOT EXISTS sup_senha_reset (
+  token_hash         VARCHAR(80)   PRIMARY KEY,
+  usuario_id         VARCHAR(40)   NOT NULL,
+  criado_em          VARCHAR(30),
+  expira_em          VARCHAR(30),
+  usado_em           VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
 -- Aprovação por e-mail: um link por aprovador e solicitação/pedido (só o hash do token fica no banco).
 -- Uso único, vence em 7 dias; a decisão é conferida de novo (papel, alçada, etapa) ao usar.
 CREATE TABLE IF NOT EXISTS sup_aprovacao_email (

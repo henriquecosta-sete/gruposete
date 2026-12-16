@@ -46,6 +46,16 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     apagarDoUsuario: (usuarioId) => q('DELETE FROM sup_sessoes WHERE usuario_id = ?', [usuarioId]),
   };
 
+  // --- redefinir senha (link de uso único por e-mail)
+  const senhaReset = {
+    criar: (tokenHash, usuarioId, minutos = 60) => inserir('sup_senha_reset', { token_hash: tokenHash, usuario_id: usuarioId, criado_em: agora(),
+      expira_em: new Date(Date.now() + minutos * 60000).toISOString(), usado_em: null }),
+    obter: (tokenHash) => um('SELECT * FROM sup_senha_reset WHERE token_hash = ?', [tokenHash]),
+    ultimo: async (usuarioId) => (await um('SELECT MAX(criado_em) AS em FROM sup_senha_reset WHERE usuario_id = ?', [usuarioId]))?.em || null,
+    usar: (tokenHash) => q('UPDATE sup_senha_reset SET usado_em = ? WHERE token_hash = ? AND usado_em IS NULL', [agora(), tokenHash]),
+    apagarDoUsuario: (usuarioId) => q('DELETE FROM sup_senha_reset WHERE usuario_id = ?', [usuarioId]),
+  };
+
   // --- aprovação por e-mail (links de uso único)
   const aprovacaoEmail = {
     criar: (tokenHash, tipo, alvoId, usuarioId, dias = 7) => inserir('sup_aprovacao_email', { token_hash: tokenHash, tipo, alvo_id: alvoId, usuario_id: usuarioId,
@@ -379,7 +389,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { ...n, itens: await q('SELECT codigo, descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, usuarios, sessoes, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  return { q, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota };
 }
 
 module.exports = { criarRepoSuprimentos };

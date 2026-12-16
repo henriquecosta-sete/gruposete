@@ -911,3 +911,11 @@ ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS aprovador_sol_id VARCHAR(40);
 ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS aprovador_ped_id VARCHAR(40);
 ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS superior_id VARCHAR(40);
 ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS aprovador_atual_id VARCHAR(40);
+-- Redefinir senha ("Esqueci minha senha"): link de uso único por e-mail, vale 1 hora (só o hash do token fica no banco)
+CREATE TABLE IF NOT EXISTS sup_senha_reset (
+  token_hash         VARCHAR(80)   PRIMARY KEY,
+  usuario_id         VARCHAR(40)   NOT NULL,
+  criado_em          VARCHAR(30),
+  expira_em          VARCHAR(30),
+  usado_em           VARCHAR(30)
+);

@@ -5,6 +5,7 @@ import { TELAS } from './telas';
 import { Entrar } from './suprimentos/Suprimentos';
 import { sup, postar } from './suprimentos/base';
 import Sino from './Sino';
+import { RedefinirSenha, TrocarSenha } from './Senha';
 
 /** /status; null se o portal pede login (401: site publicado, sem sessão). */
 async function carregarStatus() {
@@ -24,6 +25,9 @@ export default function Portal() {
   const [login, setLogin] = useState(null); // { configurar } quando o portal pede login
   const [sessao, setSessao] = useState(null); // usuário logado (login do portal / Suprimentos)
   const [tela, setTela] = useState(() => naUrl().get('tela') || TELAS[0].id);
+  const [redefinir, setRedefinir] = useState(() => naUrl().get('redefinir') || ''); // link do e-mail "Esqueci minha senha"
+  const [menu, setMenu] = useState(false);
+  const [trocar, setTrocar] = useState(false);
 
   const carregar = () => {
     carregarStatus().then(async (st) => {
@@ -78,13 +82,31 @@ export default function Portal() {
         {sessao && (
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 14, fontSize: 14, color: COR.suave }}>
             {status?.pode_ver_suprimentos && <Sino />}
-            <span>{sessao.nome}</span>
+            <div style={{ position: 'relative' }}>
+              <button type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu} title="Minha conta"
+                style={{ border: 'none', background: 'none', fontSize: 14, color: COR.suave, cursor: 'pointer', fontFamily: FONTE, padding: '6px 4px' }}>
+                {sessao.nome} ▾
+              </button>
+              {menu && (
+                <>
+                  <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => setMenu(false)} />
+                  <div style={{ position: 'absolute', right: 0, top: '100%', marginTop: 6, zIndex: 41, background: '#fff', border: `1px solid ${COR.borda}`,
+                    borderRadius: 10, boxShadow: '0 10px 30px rgba(0,0,0,0.12)', minWidth: 180, padding: 6 }}>
+                    <button type="button" onClick={() => { setMenu(false); setTrocar(true); }}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '8px 10px', borderRadius: 6,
+                        fontSize: 14, color: COR.texto, cursor: 'pointer', fontFamily: FONTE }}>Trocar senha</button>
+                  </div>
+                </>
+              )}
+            </div>
             <button type="button" onClick={sair} style={{ border: `1px solid ${COR.borda}`, background: '#fff', borderRadius: 8,
               padding: '6px 12px', fontSize: 13, fontWeight: 600, color: COR.texto, cursor: 'pointer', fontFamily: FONTE }}>Sair</button>
           </div>
         )}
       </header>
-      {login ? <main><Entrar configurar={login.configurar} aoEntrar={carregar} titulo="Entrar no Portal Grupo Sete" /></main>
+      {trocar && <TrocarSenha aoFechar={() => setTrocar(false)} />}
+      {redefinir ? <main><RedefinirSenha token={redefinir} aoConcluir={() => { window.history.replaceState(null, '', '/'); setRedefinir(''); carregar(); }} /></main>
+        : login ? <main><Entrar configurar={login.configurar} aoEntrar={carregar} titulo="Entrar no Portal Grupo Sete" /></main>
         : <main>{Tela ? <Tela key={atual.id} /> : status && !liberadas.length && (
           <div style={{ maxWidth: 520, margin: '60px auto', textAlign: 'center', color: COR.suave, fontSize: 15 }}>
             Seu usuário ainda não tem acesso a nenhuma tela. Peça ao administrador para marcar os seus papéis na

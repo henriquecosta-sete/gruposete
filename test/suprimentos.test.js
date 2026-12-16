@@ -306,6 +306,31 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('apr', 'POST', '/entrar', { email: 'apr@x.com', senha: '123456' })).status, 200);
     assert.equal((await chamar('sol', 'GET', '/usuarios')).status, 403);
 
+    // esqueci minha senha: mesma resposta exista ou não o e-mail; link de uso único que derruba as sessões e já entra
+    const nEmails = emails.length;
+    assert.equal((await chamar('x', 'POST', '/senha/esqueci', { email: 'ninguem@x.com' })).status, 200);
+    assert.equal(emails.length, nEmails);
+    const esq = await chamar('x', 'POST', '/senha/esqueci', { email: 'SOL@x.com' });
+    assert.equal(esq.status, 200);
+    assert.match(esq.corpo.mensagem, /Se o e-mail estiver cadastrado/);
+    assert.equal((await chamar('x', 'POST', '/senha/esqueci', { email: 'sol@x.com' })).status, 200); // clique repetido: 1 e-mail só
+    const emailSenha = emails.slice(nEmails);
+    assert.equal(emailSenha.length, 1);
+    assert.equal(emailSenha[0].para, 'sol@x.com');
+    const tokSenha = emailSenha[0].html.match(/\?redefinir=([\w-]+)/)[1];
+    assert.equal((await chamar('x', 'POST', '/senha/redefinir', { token: 'invalido', nova: 'nova123' })).status, 400);
+    assert.equal((await chamar('x', 'POST', '/senha/redefinir', { token: tokSenha, nova: '123' })).status, 400); // curta
+    const sessaoVelha = cookies.sol;
+    assert.equal((await chamar('sol', 'POST', '/senha/redefinir', { token: tokSenha, nova: 'nova123' })).status, 200);
+    assert.equal((await chamar('sol', 'GET', '/sessao')).corpo.usuario.email, 'sol@x.com'); // entrou com a sessão nova
+    cookies.velha = sessaoVelha;
+    assert.equal((await chamar('velha', 'GET', '/sessao')).corpo.usuario, null); // a sessão antiga caiu
+    assert.equal((await chamar('x', 'POST', '/senha/redefinir', { token: tokSenha, nova: 'outra123' })).status, 400); // uso único
+    assert.equal((await chamar('x', 'POST', '/entrar', { email: 'sol@x.com', senha: '123456' })).status, 401);
+    // trocar senha (logado, com a atual): volta para a de antes
+    assert.equal((await chamar('sol', 'POST', '/senha', { atual: 'errada', nova: '123456' })).status, 400);
+    assert.equal((await chamar('sol', 'POST', '/senha', { atual: 'nova123', nova: '123456' })).status, 200);
+
     // aplicação direta com imobilizado (máquina do cadastro da SSCrop): modelo, chassi e ano vêm do cadastro
     await query(`INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema, imobilizado, chassi, ano_fabricacao, marca, tipo_maquina)
       VALUES (197708, 'PLANTADEIRA MOMENTUM 30F', 0, 1, 'M', 'IMOB0036', 'MOM3581900', 2020, 'FENDT', 'I')`);

@@ -7,6 +7,7 @@ import Detalhe from './Detalhe';
 import PedidosAprovados from './PedidosAprovados';
 import Logistica from './Logistica';
 import JanelaPedidoDireto from './PedidoDireto';
+import { EsqueciSenha } from '../Senha';
 
 /**
  * Suprimentos: o fluxo de compras. Solicitação (itens da SSCrop) → aprovação → cotação (planilha/PDF para os
@@ -20,10 +21,12 @@ const ORDEM_PRIORIDADE = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
 export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' }) {
   const [f, setF] = useState({ nome: '', email: '', senha: '' });
   const [erro, setErro] = useState('');
+  const [esqueci, setEsqueci] = useState(false);
   const enviar = async (e) => {
     e.preventDefault(); setErro('');
     try { await postar(configurar ? '/configurar' : '/entrar', f); aoEntrar(); } catch (x) { setErro(x.message); }
   };
+  if (esqueci) return <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0' }}><EsqueciSenha emailInicial={f.email} aoVoltar={() => setEsqueci(false)} /></div>;
   return (
     <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0' }}>
       <form onSubmit={enviar} style={{ ...s.painel, width: 400, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -34,6 +37,7 @@ export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' 
         <label style={rotulo}>E-mail<input style={entrada} type="email" autoComplete="username" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
         <label style={rotulo}>Senha<input style={entrada} type="password" autoComplete={configurar ? 'new-password' : 'current-password'} value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} /></label>
         <button type="submit" style={s.botao}>{configurar ? 'Criar administrador' : 'Entrar'}</button>
+        {!configurar && <button type="button" onClick={() => setEsqueci(true)} style={{ border: 'none', background: 'none', color: COR.suave, fontSize: 13, cursor: 'pointer', textDecoration: 'underline', fontFamily: 'inherit' }}>Esqueci minha senha</button>}
       </form>
     </div>
   );
@@ -100,7 +104,6 @@ export default function Suprimentos() {
     window.history.replaceState(null, '', `${window.location.pathname}?${u}`);
   }, [aba, aberta]);
 
-  const sair = async () => { await postar('/sair'); setPainel(null); carregarSessao(); };
   const pode = (papel) => eu && (eu.papeis.includes(papel) || eu.papeis.includes('admin'));
 
   const cards = useMemo(() => {
@@ -131,8 +134,6 @@ export default function Suprimentos() {
         {pode('comprador') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
         <button type="button" style={estiloAba(aba === 'aprovados')} onClick={() => { setAba('aprovados'); setAberta(null); setEditando(null); }}>Pedidos aprovados · NF{semNf ? ` (${semNf} sem NF)` : ''}</button>
         <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio{nLog ? ` (${nLog})` : ''}</button>
-        <span style={{ marginLeft: 'auto', fontSize: 13, color: COR.suave }}>{eu.nome} · {eu.papeis.map((p) => cad?.papeis?.[p] || p).join(', ')}{eu.alcada != null ? ` · alçada ${fmtMoeda(eu.alcada)}` : ''}</span>
-        <button type="button" style={botaoPeq} onClick={sair}>Sair</button>
       </div>
 
       {aba === 'logistica' && <Logistica eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
