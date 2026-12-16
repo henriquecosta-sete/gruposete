@@ -627,8 +627,21 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('adm', 'POST', `/responsaveis-compra/${rc.id}`, { ativo: false })).status, 200);
     assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'X', itens: [{ descricao: 'y', quantidade: 1, preco_unitario: 1 }] })).status, 400);
     assert.equal((await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos.find((x) => x.id === pm.corpo.id).responsavel, 'José da Oficina');
-    // a logística (recebimento e envio) continua só com os pedidos do fluxo
-    assert.ok(!(await chamar('adm', 'GET', '/logistica')).corpo.pedidos.some((x) => x.id === pm.corpo.id));
+    // recebimento e envio: o pedido direto é entregue na fazenda; quem recebeu dá ciência (sem CD nem romaneio)
+    let lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pm.corpo.id);
+    assert.deepEqual([lg.direto, lg.no_destino, lg.solicitacao, lg.situacao, lg.destino], [true, true, null, 'a_receber', 'Pedido direto · entregue na fazenda']);
+    const pc1 = await chamar('cp1', 'POST', '/responsaveis-compra', { nome: 'Maria' });
+    const pdc = await chamar('cp1', 'POST', '/pedidos-diretos', { responsavel_id: pc1.corpo.id, fornecedor: 'Casa do Parafuso', fazenda_id: 1, itens: [{ descricao: 'Parafuso', quantidade: 10, preco_unitario: 1 }] });
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403);
+    assert.equal((await chamar('cp2', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403); // não lançou
+    assert.equal((await chamar('cp1', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 6 }] })).status, 200); // quem lançou
+    lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pdc.corpo.id);
+    assert.deepEqual([lg.situacao, lg.saldos[0].entregue, lg.saldos[0].a_receber, lg.saldos[0].no_almox, lg.recebimentos[0].recebedor], ['parcial', 6, 4, 0, 'cp1']);
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 3, divergencia: 'falta' }] })).status, 400); // divergência sem descrição
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 4 }] })).status, 200);
+    lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pdc.corpo.id);
+    assert.deepEqual([lg.situacao, lg.saldos[0].entregue], ['entregue', 10]);
+    assert.equal((await chamar('adm', 'POST', '/envios', { itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 1 }] })).status, 400); // romaneio só de solicitação
   } finally {
     srv.close();
     await db.close();

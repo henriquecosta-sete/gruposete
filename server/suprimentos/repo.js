@@ -268,7 +268,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     atualizar: (id, p) => atualizar('sup_pedidos', id, p),
     /** Pedidos diretos (compra feita fora do fluxo), com o responsável pela compra, quem lançou e a nota. */
     diretos: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
-        p.direto, p.responsavel_id, p.fazenda_id, p.observacao, r.nome AS responsavel, a.nome AS aprovador,
+        p.direto, p.responsavel_id, p.fazenda_id, p.observacao, p.aprovado_por, r.nome AS responsavel, a.nome AS aprovador,
         n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor
       FROM sup_pedidos p LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
       LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave

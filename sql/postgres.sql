@@ -903,3 +903,5 @@ CREATE TABLE IF NOT EXISTS sup_responsaveis_compra (
   ativo              SMALLINT      NOT NULL DEFAULT 1,
   criado_em          VARCHAR(30)
 );
+-- Pedido direto entregue na fazenda: a ciência de quem recebeu é um recebimento no destino, sem solicitação
+ALTER TABLE sup_recebimentos ALTER COLUMN solicitacao_id DROP NOT NULL;

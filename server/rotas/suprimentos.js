@@ -1359,6 +1359,11 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   /** Destino da mercadoria: ponto de estoque da fazenda (estoque) ou a máquina/fazenda (aplicação direta). Tudo chega
    *  antes no CD da cidade, então todo destino recebe por romaneio (noDestino fica sempre falso). */
   function destinoDe(sol, cad) {
+    if (sol.direto) {
+      // pedido direto: o fornecedor entrega na própria fazenda; o recebimento é a entrega (quem recebeu dá ciência)
+      const faz = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));
+      return { texto: ['Pedido direto', `entregue na fazenda${faz ? ` ${faz.nome}` : ''}`].join(' · '), noDestino: true };
+    }
     const ponto = (cad.pontos_estoque || []).find((x) => String(x.id) === String(sol.ponto_estoque_id));
     const fazenda = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));
     if (sol.tipo === 'estoque') {
@@ -1369,7 +1374,7 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   }
   /** Pedidos aprovados com itens, saldos (recebido, no CD, enviado, entregue), recebimentos e destino. */
   async function montarLogistica(filtroSolicitacao = null) {
-    let peds = await repo.pedidos.aprovados();
+    let peds = [...await repo.pedidos.aprovados(), ...(filtroSolicitacao ? [] : await repo.pedidos.diretos())];
     if (filtroSolicitacao) peds = peds.filter((p) => p.solicitacao_id === filtroSolicitacao);
     const ids = peds.map((p) => p.id);
     const [cad, itens, recs, envItens] = await Promise.all([repo.cadastros(), repo.pedidos.itensDe(ids), repo.recebimentos.lista(ids), repo.envios.itens(ids)]);
@@ -1380,7 +1385,7 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       const saldos = F.saldosPedido(its, recItens.filter((x) => x.pedido_id === p.id),
         envItens.filter((x) => x.pedido_id === p.id).map((x) => ({ ...x, entregue: x.status === 'entregue' })), { noDestino: dest.noDestino });
       const rs = recs.filter((x) => x.pedido_id === p.id).map((x) => ({ ...x, codigo: F.numeroFmt('RC', x.numero), itens: recItens.filter((i) => i.recebimento_id === x.id) }));
-      return { ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: F.numeroFmt('SC', p.sol_numero), destino: dest.texto, no_destino: dest.noDestino,
+      return { ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: p.sol_numero ? F.numeroFmt('SC', p.sol_numero) : null, direto: Boolean(p.direto), destino: dest.texto, no_destino: dest.noDestino,
         saldos, situacao: F.situacaoLogistica(saldos), recebimentos: rs };
     });
     return { pedidos, cad };
@@ -1402,6 +1407,10 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const { pedidos } = await montarLogistica();
     const p = pedidos.find((x) => x.id === req.params.id);
     if (!p) return res.status(404).json({ error: 'Pedido aprovado não encontrado.' });
+    // no pedido direto, a ciência do recebimento na fazenda é do almoxarife ou de quem lançou o pedido
+    if (!(F.tem(req.sup, 'almoxarife') || (p.direto && p.aprovado_por === req.sup.id))) {
+      return res.status(403).json({ error: p.direto ? 'Quem dá ciência do recebimento é o almoxarife ou quem lançou o pedido direto.' : 'Seu usuário não tem permissão para isso.' });
+    }
     const b = req.body || {};
     const linhas = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ ordem: Number(i.ordem), quantidade: numBr(i.quantidade) || 0,
       divergencia: i.divergencia in F.DIVERGENCIAS ? i.divergencia : 'ok', observacao: txt(i.observacao, 500) }))
@@ -1425,15 +1434,16 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       }
     }
     const div = linhas.filter((l) => l.divergencia !== 'ok');
-    await repo.historico.add(p.solicitacao_id, 'recebimento', `Recebido no CD: pedido ${p.codigo} (${p.fornecedor}), ${linhas.filter((l) => l.quantidade > 0).length} item(ns)`
+    if (p.solicitacao_id) await repo.historico.add(p.solicitacao_id, 'recebimento', `Recebido no CD: pedido ${p.codigo} (${p.fornecedor}), ${linhas.filter((l) => l.quantidade > 0).length} item(ns)`
       + `${div.length ? ` · ${div.length} divergência(s): ${div.map((l) => F.DIVERGENCIAS[l.divergencia]).join(', ')}` : ''}`, req.sup, b.observacao);
     return res.json({ ok: true, id });
-  }, 'almoxarife'));
+  }));
 
   /** Romaneio: envio do CD ao destino (itens recebidos de uma solicitação). */
   router.post('/sup/envios', logado(async (req, res) => {
     const b = req.body || {};
-    const { pedidos } = await montarLogistica(String(b.solicitacao_id || ''));
+    if (!b.solicitacao_id) return res.status(400).json({ error: 'Informe a solicitação do romaneio.' });
+    const { pedidos } = await montarLogistica(String(b.solicitacao_id));
     if (!pedidos.length) return res.status(404).json({ error: 'Solicitação sem pedidos aprovados.' });
     const linhas = [];
     for (const i of Array.isArray(b.itens) ? b.itens : []) {

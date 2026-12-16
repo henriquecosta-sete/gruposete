@@ -40,8 +40,11 @@ function JanelaRecebimento({ p, divergencias, aoFechar, aoSalvar }) {
     } catch (x) { setErro(x.message); setSalvando(false); }
   };
   return (
-    <Janela titulo={`Conferir recebimento · ${p.codigo}`} subtitulo={`${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`} largura={980} aoFechar={aoFechar}>
-      <div style={{ ...s.aviso, marginBottom: 10 }}>Informe o que chegou de cada item. Recebeu só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.</div>
+    <Janela titulo={p.direto ? `Ciência do recebimento · ${p.codigo}` : `Conferir recebimento · ${p.codigo}`}
+      subtitulo={p.direto ? `${p.fornecedor} · ${p.destino}${p.responsavel ? ` · comprou: ${p.responsavel}` : ''}` : `${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`} largura={980} aoFechar={aoFechar}>
+      <div style={{ ...s.aviso, marginBottom: 10 }}>{p.direto
+        ? 'Pedido direto, entregue na fazenda: quem recebeu confirma aqui o que chegou de cada item. Veio só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.'
+        : 'Informe o que chegou de cada item. Recebeu só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.'}</div>
       {erro && <div style={s.erro}>{erro}</div>}
       <table style={s.tabela}>
         <thead><tr>
@@ -78,7 +81,7 @@ function JanelaRecebimento({ p, divergencias, aoFechar, aoSalvar }) {
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
         <button type="button" style={s.botaoSec} onClick={() => setLinhas((ls) => ls.map((l) => ({ ...l, quantidade: '' })))}>Zerar quantidades</button>
         <button type="button" style={s.botaoSec} onClick={aoFechar}>Cancelar</button>
-        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Salvando…' : 'Confirmar recebimento'}</button>
+        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Salvando…' : p.direto ? 'Dar ciência do recebimento' : 'Confirmar recebimento'}</button>
       </div>
     </Janela>
   );
@@ -270,6 +273,8 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
   const [romaneio, setRomaneio] = useState(null);
   const [aviso, setAviso] = useState(null);
   const almox = eu.papeis.includes('almoxarife') || eu.papeis.includes('admin');
+  // pedido direto (entregue na fazenda): a ciência é do almoxarife ou de quem lançou o pedido
+  const podeReceber = (p) => almox || (p.direto && p.aprovado_por === eu.id);
 
   const carregar = () => sup('/logistica').then(setDados).catch((e) => setErro(e.message));
   useEffect(() => { carregar(); }, []);
@@ -294,6 +299,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
   const envios = dados?.envios || [];
   const transito = envios.filter((e) => e.status === 'em_transito');
   const entregues = envios.filter((e) => e.status === 'entregue');
+  const diretosRecebidos = pedidos.filter((p) => p.direto && p.recebimentos.length);
   const nDiverg = pedidos.reduce((n, p) => n + p.recebimentos.reduce((m, r) => m + r.itens.filter((i) => i.divergencia !== 'ok').length, 0), 0)
     + (dados?.envios || []).reduce((n, e) => n + (e.itens || []).filter((i) => i.divergencia && i.divergencia !== 'ok').length, 0);
 
@@ -332,7 +338,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
         <Kpi rotulo="Romaneios em trânsito" valor={transito.length} icone="relogio" nota={`${transito.filter((e) => diasDesde(e.enviado_em) > 2).length} há mais de 2 dias`} corNota="#9a5800" />
         <Kpi rotulo="Divergências (CD e chegada)" valor={nDiverg} icone="sino" nota="falta, avaria, item errado ou sobra" corNota={nDiverg ? COR.vermelho : undefined} />
       </div>
-      <Painel titulo="Recebimento e envio" subtitulo="O pedido aprovado chega no CD (conferência por item), e de lá segue ao destino num romaneio, com confirmação de chegada."
+      <Painel titulo="Recebimento e envio" subtitulo="O pedido aprovado chega no CD (conferência por item), e de lá segue ao destino num romaneio, com confirmação de chegada. O pedido direto é entregue na fazenda: quem recebeu dá ciência."
         acoes={(
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
@@ -347,7 +353,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
             <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => setAviso(null)}>×</button>
           </div>
         )}
-        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>Quem confere o recebimento no CD e gera os romaneios é o almoxarife. Você pode acompanhar e confirmar a chegada do que pediu.</div>}
+        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>Quem confere o recebimento no CD e gera os romaneios é o almoxarife. Você pode acompanhar, confirmar a chegada do que pediu e dar ciência do recebimento dos pedidos diretos que lançou.</div>}
 
         {aba === 'receber' && (aReceber.filter((p) => casa(p.codigo, p.solicitacao, p.fornecedor, p.destino)).length === 0
           ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhum pedido aguardando recebimento.</div>
@@ -360,7 +366,9 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
                   const atrasado = prev && prev < new Date();
                   return (
                     <tr key={p.id}>
-                      <td style={tdM}><b>{p.codigo}</b><div style={{ fontSize: 12, color: COR.suave }}>{linkSol(p.solicitacao_id, p.solicitacao)} · {p.solicitante}</div></td>
+                      <td style={tdM}><b>{p.codigo}</b>{p.direto
+                        ? <div style={{ fontSize: 12, color: COR.suave }}><Etiqueta texto="Pedido direto" cor="#6b3fa0" fundo="#f1e8fb" />{p.responsavel && <div>comprou: {p.responsavel}</div>}</div>
+                        : <div style={{ fontSize: 12, color: COR.suave }}>{linkSol(p.solicitacao_id, p.solicitacao)} · {p.solicitante}</div>}</td>
                       <td style={tdM}>{p.fornecedor}{p.nota_numero && <div style={{ fontSize: 12, color: COR.suave }}>NF {p.nota_numero}</div>}</td>
                       <td style={tdM}>{p.destino}</td>
                       <td style={{ ...tdM, color: atrasado ? COR.vermelho : COR.texto, fontWeight: atrasado ? 700 : 400 }}>{prev ? fmtData(prev.toISOString()) : '–'}{atrasado ? ' · atrasado' : ''}</td>
@@ -368,7 +376,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><BarraAndamento pct={pct(p)} largura={100} /><span style={{ fontSize: 12.5 }}>{fmtNum(pct(p), 0)}%</span></div>
                         <Recebimentos p={p} divergencias={dados.divergencias} />
                       </td>
-                      <td style={{ ...tdM, textAlign: 'right' }}>{almox && <button type="button" style={botaoPeqVerde} onClick={() => setConferir(p)}>Conferir recebimento</button>}</td>
+                      <td style={{ ...tdM, textAlign: 'right' }}>{podeReceber(p) && <button type="button" style={botaoPeqVerde} onClick={() => setConferir(p)}>{p.direto ? 'Dar ciência do recebimento' : 'Conferir recebimento'}</button>}</td>
                     </tr>
                   );
                 })}
@@ -417,6 +425,24 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
                   <tbody>{entregues.filter((e) => casa(e.codigo, e.destino, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).map(linhaEnvio)}</tbody>
                 </table>
               )}
+            {diretosRecebidos.filter((p) => casa(p.codigo, p.fornecedor, p.destino, p.responsavel)).length > 0 && (
+              <>
+                <div style={{ fontWeight: 700, margin: '18px 0 6px' }}>Pedidos diretos recebidos na fazenda</div>
+                <table style={s.tabela}>
+                  <thead><tr><th style={s.th}>Pedido</th><th style={s.th}>Fornecedor</th><th style={s.th}>Destino</th><th style={s.th}>Ciência de quem recebeu</th></tr></thead>
+                  <tbody>
+                    {diretosRecebidos.filter((p) => casa(p.codigo, p.fornecedor, p.destino, p.responsavel)).map((p) => (
+                      <tr key={p.id}>
+                        <td style={tdM}><b>{p.codigo}</b><div style={{ fontSize: 12, color: COR.suave }}>{p.responsavel ? `comprou: ${p.responsavel}` : ''}</div></td>
+                        <td style={tdM}>{p.fornecedor}{p.nota_numero && <div style={{ fontSize: 12, color: COR.suave }}>NF {p.nota_numero}</div>}</td>
+                        <td style={tdM}>{p.destino}{temSaldo(p, 'a_receber') && <div style={{ fontSize: 12, color: '#9a5800', fontWeight: 700 }}>recebido em parte</div>}</td>
+                        <td style={tdM}><Recebimentos p={p} divergencias={dados.divergencias} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
           </>
         )}
       </Painel>

@@ -147,7 +147,10 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    registrada quando a nota chega. Escolhe a nota do receptor da SSCrop (fornecedor, valor e itens vêm dela; fica
    faturado) ou, se ela ainda não chegou, digita fornecedor e itens (fica aprovado; a nota é ligada depois). Campo
    **Responsável pela Compra** cadastrável (nome novo é cadastrado ali mesmo; dá para corrigir ou tirar da lista).
-   Não passa por aprovação (fica registrado quem lançou), não entra na logística, e uma nota só fica em um pedido.
+   Não passa por aprovação (fica registrado quem lançou), e uma nota só fica em um pedido. Em **Recebimento e
+   envio** ele aparece como entregue na fazenda escolhida (sem CD nem romaneio): o almoxarife ou quem lançou o
+   pedido dá **ciência do recebimento** por item (parcial vale, com divergência descrita); os recebidos ficam na aba
+   Entregues, em "Pedidos diretos recebidos na fazenda".
    Com todos os pedidos ativos aprovados, a solicitação fica **concluída** (a impressão do pedido só sai aprovada,
    com o nome de quem aprovou).
 

@@ -809,7 +809,7 @@ CREATE TABLE IF NOT EXISTS sup_recebimentos (
   id                 VARCHAR(40)   PRIMARY KEY,
   numero             INTEGER       NOT NULL,
   pedido_id          VARCHAR(40)   NOT NULL,
-  solicitacao_id     VARCHAR(40)   NOT NULL,
+  solicitacao_id     VARCHAR(40),
   recebido_por       VARCHAR(40),
   recebido_em        VARCHAR(30)   NOT NULL,
   nota_numero        VARCHAR(40),
