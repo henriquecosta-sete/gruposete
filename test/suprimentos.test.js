@@ -200,6 +200,14 @@ test('cotação em PDF do fornecedor: linhas com preço, condições e vínculo 
   assert.equal(F.chaveFornecedor({ nome: 'Peças Já' }), 'nome:PECAS JA');
 });
 
+test('tela Suprimentos: pelo papel da tela ou por qualquer papel do fluxo', () => {
+  assert.equal(F.veSuprimentos({ papeis: 'suprimentos' }), true); // só consulta
+  assert.equal(F.veSuprimentos({ papeis: 'lavouras,comprador' }), true);
+  assert.equal(F.veSuprimentos({ papeis: 'admin' }), true);
+  assert.equal(F.veSuprimentos({ papeis: 'lavouras,financeiro' }), false);
+  assert.ok(F.PAPEIS.suprimentos && !F.PAPEIS_SUPRIMENTOS.includes('suprimentos')); // aparece em "Telas do portal"
+});
+
 test('etapas do painel', () => {
   assert.equal(F.etapaDe({ status: 'rascunho' }), 'rascunho');
   assert.equal(F.etapaDe({ status: 'em_aprovacao' }), 'aprovacao');

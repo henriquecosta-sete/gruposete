@@ -17,9 +17,10 @@ const PAPEIS = {
   lavouras: 'Lavouras (ver e apontar a colheita)',
   comercial: 'Comercial (contratos)',
   financeiro: 'Financeiro (compras e financeiro)',
+  suprimentos: 'Suprimentos (fluxo de compras)',
   admin: 'Administrador',
 };
-/** Papéis do fluxo de compras: quem tem algum deles vê a tela Suprimentos. */
+/** Papéis do fluxo de compras: quem tem algum deles vê a tela Suprimentos (e quem tem só o papel 'suprimentos', para consultar). */
 const PAPEIS_SUPRIMENTOS = ['solicitante', 'aprovador', 'comprador', 'gestor_compras', 'aprovador_pedido', 'almoxarife', 'admin'];
 /** Como a solicitação aprovada chega ao comprador: pela categoria dos itens ou para quem abrir a cotação primeiro. */
 const MODOS_DISTRIBUICAO = { primeiro: 'Quem abrir a cotação primeiro', categoria: 'Pela categoria dos itens' };
@@ -39,6 +40,8 @@ const ETAPAS = [
   { id: 'concluida', titulo: 'Concluída' },
 ];
 
+/** Vê a tela Suprimentos: o papel da tela ou qualquer papel do fluxo de compras. */
+const veSuprimentos = (u) => { const p = papeisDe(u); return p.has('suprimentos') || PAPEIS_SUPRIMENTOS.some((x) => p.has(x)); };
 const papeisDe = (u) => new Set(String((u && u.papeis) || '').split(',').map((x) => x.trim()).filter(Boolean));
 const tem = (u, papel) => { const p = papeisDe(u); return p.has(papel) || p.has('admin'); };
 
@@ -368,4 +371,4 @@ function situacaoLogistica(saldos) {
 
 const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
 
-module.exports = { chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

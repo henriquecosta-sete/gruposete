@@ -27,7 +27,7 @@ function Cadastro({ eu }) {
     ['Acesso total', Object.entries(dados.papeis).filter(([k]) => k === 'admin')],
   ];
   return (
-    <Painel titulo="Usuários do portal" subtitulo="Os papéis liberam as telas (Lavouras, Contratos, Compras e Financeiro) e as etapas do fluxo de compras. O administrador vê tudo e é o único que sincroniza. Alçada: valor máximo (R$) de pedido que a pessoa aprova; vazio = sem limite."
+    <Painel titulo="Usuários do portal" subtitulo="Os papéis liberam as telas (Lavouras, Contratos, Compras, Financeiro e Suprimentos) e as etapas do fluxo de compras. O administrador vê tudo e é o único que sincroniza. Alçada: valor máximo (R$) de pedido que a pessoa aprova; vazio = sem limite."
       acoes={<button type="button" style={s.botao} onClick={() => setEdit({ nome: '', email: '', senha: '', papeis: ['solicitante'], alcada: '', ativo: true })}>Novo usuário</button>}>
       {erro && <div style={s.erro}>{erro}</div>}
       {edit && (
@@ -42,11 +42,17 @@ function Cadastro({ eu }) {
             {grupos.map(([nome, lista]) => (
               <div key={nome} style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: COR.suave, textTransform: 'uppercase', letterSpacing: 0.5, width: 230 }}>{nome}</span>
-                {lista.map(([k, v]) => (
-                  <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14 }}>
-                    <input type="checkbox" checked={edit.papeis.includes(k)} onChange={(e) => setEdit({ ...edit, papeis: e.target.checked ? [...edit.papeis, k] : edit.papeis.filter((x) => x !== k) })} />{v}
-                  </label>
-                ))}
+                {lista.map(([k, v]) => {
+                  // a tela Suprimentos já vem com qualquer papel do fluxo de compras
+                  const peloFluxo = k === 'suprimentos' && edit.papeis.some((p) => doFluxo.has(p));
+                  return (
+                    <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14, color: peloFluxo ? COR.suave : undefined }} title={peloFluxo ? 'Incluído pelos papéis do fluxo de compras marcados abaixo' : undefined}>
+                      <input type="checkbox" checked={peloFluxo || edit.papeis.includes(k)} disabled={peloFluxo}
+                        onChange={(e) => setEdit({ ...edit, papeis: e.target.checked ? [...edit.papeis, k] : edit.papeis.filter((x) => x !== k) })} />
+                      {v}{peloFluxo && <span style={{ fontSize: 12 }}>(incluído pelos papéis do fluxo)</span>}
+                    </label>
+                  );
+                })}
               </div>
             ))}
             {edit.id && <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14 }}><input type="checkbox" checked={edit.ativo} onChange={(e) => setEdit({ ...edit, ativo: e.target.checked })} />Ativo</label>}
