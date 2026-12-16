@@ -447,7 +447,10 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const okOutlook = await outlookPost('Bearer apr@x.com', corpoOk);
     assert.equal(okOutlook.status, 200);
     assert.equal(okOutlook.headers.get('card-update-in-body'), 'true');
-    assert.match((await okOutlook.json()).body[1].text, /aprovado por apr@x.com/);
+    const decidido = await okOutlook.json();
+    assert.match(decidido.body[0].items[0].text, /aprovado por apr@x.com/); // faixa da decisão em cima do quadro
+    assert.equal(decidido.hideOriginalBody, true);
+    assert.ok(JSON.stringify(decidido.body).includes('Total'));
     delete process.env.OUTLOOK_ORIGINATOR;
     delete process.env.OUTLOOK_CARTAO;
     // o histórico diz de onde veio cada decisão

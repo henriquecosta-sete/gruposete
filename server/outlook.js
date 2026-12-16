@@ -90,26 +90,84 @@ function criarValidadorOutlook({ buscarChaves = buscadorDeChaves(), buscarChaves
 }
 
 const txt = (t, extra = {}) => ({ type: 'TextBlock', text: String(t == null ? '' : t), wrap: true, ...extra });
+const rotulo = (t) => txt(String(t).toUpperCase(), { size: 'Small', weight: 'Bolder', isSubtle: true, spacing: 'None' });
+// prioridade em cor (o cartão não tem etiqueta arredondada): urgente vermelho, alta laranja, normal azul
+const COR_PRIORIDADE = { urgente: 'Attention', alta: 'Warning', normal: 'Accent', baixa: 'Default' };
+const col = (width, items, extra = {}) => ({ type: 'Column', width, items, ...extra });
 
 /**
- * Cartão do e-mail no Outlook: só a decisão. O Outlook mostra o cartão em cima e, logo abaixo, o próprio e-mail
- * (hideOriginalBody: false), com o quadro "Solicitação · itens" exatamente como nos outros leitores de e-mail.
- * Ações: Aprovar (na hora) e Reprovar, que abre o campo do motivo (obrigatório) e o botão de confirmar.
- * r: resumoAprovacao; acaoUrl: POST do portal.
+ * O quadro "Solicitação · itens" do e-mail em forma de cartão, pensado para o celular: cabeçalho, campos em 2 colunas
+ * (Fornecedor e Equipamento ocupam a linha), observação, itens (#, item com código e observação, quantidade/total) e
+ * total. nome: quem recebe ("Olá, …"); aviso: faixa no alto (depois da decisão).
  */
-function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {} }) {
+function quadroCartao(r, { nome = '', aviso = null, max = 25 } = {}) {
+  const campo = (d) => col('stretch', [
+    rotulo(d.rotulo),
+    txt(d.valor, { weight: 'Bolder', spacing: 'None', ...(d.pill ? { color: COR_PRIORIDADE[d.pill] || 'Default' } : {}) }),
+    ...(d.extra ? [txt(d.extra, { size: 'Small', isSubtle: true, spacing: 'None' })] : []),
+  ]);
+  const linhas = [];
+  let par = [];
+  for (const d of r.dados) {
+    if (d.largo) { if (par.length) linhas.push(par); linhas.push([d]); par = []; continue; }
+    par.push(d);
+    if (par.length === 2) { linhas.push(par); par = []; }
+  }
+  if (par.length) linhas.push(par);
+  const grade = linhas.map((ds, i) => ({ type: 'ColumnSet', spacing: i ? 'Medium' : 'None',
+    columns: [...ds.map(campo), ...(ds.length === 1 && !ds[0].largo ? [col('stretch', [])] : [])] }));
+  const cab = r.colunas || [{ t: '#' }, { t: 'Item' }, { t: 'Quantidade' }];
+  const itens = r.linhas.slice(0, max).map((l) => {
+    const it = l[1] || {};
+    return { type: 'ColumnSet', separator: true, spacing: 'Small', columns: [
+      col('20px', [txt(l[0], { isSubtle: true })]),
+      col('stretch', [
+        ...(it.codigo ? [txt(it.codigo, { size: 'Small', isSubtle: true, spacing: 'None' })] : []),
+        txt(it.texto, { weight: 'Bolder', spacing: 'None' }),
+        ...(it.obs ? [txt(it.obs, { size: 'Small', isSubtle: true, spacing: 'None' })] : []),
+      ]),
+      col('auto', [txt(l[l.length - 1], { horizontalAlignment: 'Right', wrap: false })]),
+    ] };
+  });
+  return [
+    ...(aviso ? [{ type: 'Container', style: aviso.estilo, bleed: true, items: [txt(aviso.texto, { weight: 'Bolder' })] }] : []),
+    // no celular o número não quebra no meio: o que é vai na linha de cima, o número grande embaixo
+    txt(`Portal Grupo Sete · ${r.tipo === 'pedido' ? 'aprovação do pedido' : 'aprovação da solicitação'}`, { isSubtle: true, size: 'Small', spacing: aviso ? 'Medium' : 'None' }),
+    txt(r.codigo || r.titulo, { weight: 'Bolder', size: 'ExtraLarge', spacing: 'None', wrap: false }),
+    ...(nome && !aviso ? [txt(`Olá, ${nome}. Este item aguarda a sua aprovação.`, { spacing: 'Small' })] : []),
+    // o quadro: cabeçalho verde claro, campos no cinza, itens embaixo
+    { type: 'Container', style: 'good', spacing: 'Medium', items: [
+      txt(r.secao, { weight: 'Bolder', size: 'Medium' }),
+      txt(r.sub, { isSubtle: true, spacing: 'None' }),
+    ] },
+    { type: 'Container', style: 'emphasis', spacing: 'Small', items: grade },
+    ...(r.observacao ? [txt(`**Observação:** ${r.observacao}`, { isSubtle: true, spacing: 'Medium' })] : []),
+    { type: 'ColumnSet', spacing: 'Medium', columns: [col('20px', [rotulo(cab[0].t)]), col('stretch', [rotulo(cab[1].t)]),
+      col('auto', [{ ...rotulo(cab[2].t), horizontalAlignment: 'Right' }])] },
+    ...itens,
+    ...(r.total ? [{ type: 'ColumnSet', separator: true, spacing: 'Small', columns: [
+      col('stretch', [txt('Total', { weight: 'Bolder', horizontalAlignment: 'Right' })]),
+      col('auto', [txt(r.total, { weight: 'Bolder', horizontalAlignment: 'Right', wrap: false })])] }] : []),
+    ...(r.linhas.length > max ? [txt(`… e mais ${r.linhas.length - max} item(ns): veja no portal.`, { isSubtle: true, size: 'Small' })] : []),
+  ];
+}
+
+/**
+ * Cartão do e-mail no Outlook: o quadro do e-mail e, embaixo, Aprovar (na hora) e Reprovar (lista dos motivos prontos
+ * e complemento). hideOriginalBody: no Outlook aparece só o cartão; quem não vê cartões (outros leitores, ou quem o
+ * provedor ainda não libera) vê o e-mail normal, com os botões que abrem a página do link.
+ * r: resumoAprovacao; acaoUrl: POST do portal; nome: quem recebe.
+ */
+function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {}, nome = '' }) {
   const http = (acao, titulo, extra, estilo) => ({
     type: 'Action.Http', title: titulo, method: 'POST', url: acaoUrl, ...(estilo ? { style: estilo } : {}),
     headers: [{ name: 'Content-Type', value: 'application/json' }],
     body: JSON.stringify({ token, acao, ...extra }),
   });
   return {
-    type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
-    originator, hideOriginalBody: false,
-    body: [
-      txt(`${r.titulo}${r.total ? ` · ${r.total}` : ''}`, { weight: 'Bolder', size: 'Medium' }),
-      txt('Aprove ou reprove aqui mesmo, sem sair do Outlook. Os detalhes estão logo abaixo.', { isSubtle: true, spacing: 'None' }),
-    ],
+    type: 'AdaptiveCard', version: '1.2', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+    originator, hideOriginalBody: true,
+    body: quadroCartao(r, { nome }),
     actions: [
       http('aprovar', 'Aprovar', { comentario: '' }, 'positive'),
       { type: 'Action.ShowCard', title: 'Reprovar', style: 'destructive', card: {
@@ -118,7 +176,7 @@ function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {
           txt('Motivo da reprovação', { weight: 'Bolder' }),
           { type: 'Input.ChoiceSet', id: 'motivo', style: 'expanded', value: Object.values(motivos)[0] || '',
             choices: Object.values(motivos).map((t) => ({ title: t, value: t })) },
-          { type: 'Input.Text', id: 'obs', placeholder: 'Complemento (opcional; obrigatório se nenhum motivo servir)', isMultiline: true },
+          { type: 'Input.Text', id: 'obs', placeholder: 'Complemento (opcional)', isMultiline: true },
         ],
         actions: [http('reprovar', 'Confirmar reprovação', { comentario: '{{motivo.value}}', obs: '{{obs.value}}' }, 'destructive')],
       } },
@@ -127,11 +185,11 @@ function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {
   };
 }
 
-/** Cartão depois da decisão (o Outlook troca o cartão do e-mail por este). */
-const cartaoDecidido = (originator, texto) => ({
-  type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', originator, hideOriginalBody: false,
-  body: [{ type: 'TextBlock', text: 'Portal Grupo Sete · fluxo de compras', isSubtle: true, size: 'Small' },
-    { type: 'TextBlock', text: texto, weight: 'Bolder', wrap: true }],
+/** Cartão depois da decisão (o Outlook troca o do e-mail por este): a faixa com a decisão e o quadro, sem botões. */
+const cartaoDecidido = (originator, texto, r = null, estilo = 'good') => ({
+  type: 'AdaptiveCard', version: '1.2', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', originator, hideOriginalBody: true,
+  body: r ? quadroCartao(r, { aviso: { texto, estilo } })
+    : [txt('Portal Grupo Sete · fluxo de compras', { isSubtle: true, size: 'Small' }), txt(texto, { weight: 'Bolder' })],
 });
 
 /** Bloco para o <head> do e-mail (o Outlook lê o cartão daqui). JSON escapado para não fechar o <script>. */
