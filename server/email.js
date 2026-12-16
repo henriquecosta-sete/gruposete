@@ -12,18 +12,29 @@ const path = require('node:path');
 
 let transporte = null;
 const configurado = () => Boolean(process.env.SMTP_HOST);
+/**
+ * Conta de envio: aceita os nomes em português (SMTP_USUARIO, SMTP_SENHA, SMTP_PORTA, SMTP_REMETENTE) e os em inglês
+ * (SMTP_USER, SMTP_PASS, SMTP_PORT, SMTP_FROM); com os dois, valem os em inglês. Com SMTP_USER, o remetente é a própria
+ * conta (o Microsoft 365 recusa enviar "como" outro endereço), salvo SMTP_FROM.
+ */
+const conta = () => {
+  const e = process.env;
+  const usuario = e.SMTP_USER || e.SMTP_USUARIO || '';
+  const remetente = e.SMTP_USER ? (e.SMTP_FROM || { name: 'Portal Grupo Sete', address: e.SMTP_USER }) : (e.SMTP_REMETENTE || e.SMTP_USUARIO);
+  return { usuario, senha: e.SMTP_USER ? e.SMTP_PASS : e.SMTP_SENHA, porta: Number(e.SMTP_PORT || e.SMTP_PORTA) || 465, remetente };
+};
 
 function obterTransporte() {
   if (!transporte) {
     // eslint-disable-next-line global-require
     const nodemailer = require('nodemailer');
-    const porta = Number(process.env.SMTP_PORTA) || 465;
+    const { usuario, senha, porta } = conta();
     transporte = nodemailer.createTransport({
       host: process.env.SMTP_HOST, port: porta, secure: porta === 465,
       // fora da Vercel, mantém a conexão aberta entre envios (o login no servidor leva ~1 s);
       // na Vercel a função dorme entre requisições e a conexão parada cairia
       pool: !process.env.VERCEL, maxConnections: 3,
-      auth: process.env.SMTP_USUARIO ? { user: process.env.SMTP_USUARIO, pass: process.env.SMTP_SENHA } : undefined,
+      auth: usuario ? { user: usuario, pass: senha } : undefined,
     });
   }
   return transporte;
@@ -52,7 +63,7 @@ async function enviarEmail({ para, assunto, html, texto }, logger = console) {
     return { ok: true, modo: 'teste' };
   }
   try {
-    await obterTransporte().sendMail({ from: process.env.SMTP_REMETENTE || process.env.SMTP_USUARIO, to: destino, subject: titulo, html, text: texto });
+    await obterTransporte().sendMail({ from: conta().remetente, to: destino, subject: titulo, html, text: texto });
     logger.log(`[e-mail] enviado para ${destino}: ${titulo}`);
     return { ok: true, modo: 'smtp' };
   } catch (e) {
