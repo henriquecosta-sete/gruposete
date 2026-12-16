@@ -1187,6 +1187,13 @@ if (AUTO) aprovarAoAbrir();
       const r = await decidirPedido(p, req.sup, acao, comentario, 'portal', F.descreverDispositivo(req.get('user-agent')));
       return r.error ? res.status(r.status).json({ error: r.error }) : res.json({ ok: true });
     }
+    // pedido direto lançado por engano: cancela (a nota fica livre para outro pedido); não há solicitação a mexer
+    if (acao === 'cancelar' && Number(p.direto) && ['aprovado', 'faturado'].includes(p.status) && F.tem(req.sup, 'comprador')) {
+      if (!txt(comentario)) return res.status(400).json({ error: 'Informe o motivo do cancelamento.' });
+      await repo.pedidos.atualizar(p.id, { status: 'cancelado', motivo: txt(comentario, 1000) });
+      logger.info?.(`[sscrop] suprimentos: pedido direto ${cod} cancelado por ${req.sup.email}`);
+      return res.json({ ok: true });
+    }
     if (acao === 'cancelar' && ['em_aprovacao', 'aprovado'].includes(p.status) && F.tem(req.sup, 'comprador')) {
       await repo.pedidos.atualizar(p.id, { status: 'cancelado', motivo: txt(comentario, 1000) });
       const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
@@ -1205,7 +1212,10 @@ if (AUTO) aprovarAoAbrir();
       return res.status(403).type('html').send(pagina('Pedido não aprovado', `<h1>Pedido ${F.numeroFmt('PC', p.numero)} ainda não aprovado</h1>
 <div class="sub">A versão para impressão só sai depois da aprovação do pedido no sistema.</div>`));
     }
-    const [itens, s] = await Promise.all([repo.pedidos.itens(p.id), repo.solicitacoes.obter(p.solicitacao_id)]);
+    const [itens, s0, resp] = await Promise.all([repo.pedidos.itens(p.id), p.solicitacao_id ? repo.solicitacoes.obter(p.solicitacao_id) : null,
+      p.responsavel_id ? repo.responsaveis.obter(p.responsavel_id) : null]);
+    // pedido direto: sem solicitação (a fazenda e o responsável pela compra ficam no próprio pedido)
+    const s = s0 || { fazenda_id: p.fazenda_id };
     const fat = await repo.faturamento(s.fazenda_id);
     const maqPed = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
     const [ap, comp] = await Promise.all([repo.usuarios.porId(p.aprovado_por), p.criado_por ? repo.usuarios.porId(p.criado_por) : null]);
@@ -1215,7 +1225,8 @@ if (AUTO) aprovarAoAbrir();
     const bloco = (titulo, nome, detalhe) => `<div class="assin"><div class="assin-t">${titulo}</div>
 <div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
     res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `${cabecalhoFaturamento(fat)}<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
-<div class="sub">${fat ? '' : 'Grupo Sete · '}fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · referência ${F.numeroFmt('SC', s.numero)}</div>
+<div class="sub">${fat ? '' : 'Grupo Sete · '}fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · ${s0 ? `referência ${F.numeroFmt('SC', s.numero)}` : `pedido direto${resp ? ` · responsável pela compra: <b>${esc(resp.nome)}</b>` : ''}`}</div>
+${!s0 && p.observacao ? `<div class="sub">${esc(p.observacao)}</div>` : ''}
 ${quadroMaquina(maqPed)}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th class="n">Preço unitário</th><th class="n">Total</th></tr></thead><tbody>${linhas}
 ${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
@@ -1230,9 +1241,89 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
 
   /** Pedidos aprovados com a situação da NF (lista à parte do fluxo). */
   router.get('/sup/pedidos-aprovados', logado(async (req, res) => {
-    const lista = (await repo.pedidos.aprovados()).map((p) => ({ ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: F.numeroFmt('SC', p.sol_numero) }));
+    const [doFluxo, diretos] = await Promise.all([repo.pedidos.aprovados(), repo.pedidos.diretos()]);
+    const lista = [...doFluxo.map((p) => ({ ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: F.numeroFmt('SC', p.sol_numero) })),
+      ...diretos.map((p) => ({ ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: null, direto: true }))]
+      .sort((a, b) => String(b.aprovado_em || '').localeCompare(String(a.aprovado_em || '')));
     res.json({ pedidos: lista });
   }));
+
+  // --- pedido direto: compra feita fora do fluxo (sem solicitação/cotação); só a nota chega para o lançamento
+  /** Responsáveis pela compra: o campo é cadastrável (quem não está na lista é cadastrado ali mesmo). */
+  router.get('/sup/responsaveis-compra', logado(async (req, res) => res.json({ responsaveis: await repo.responsaveis.listar() }), 'comprador'));
+  router.post('/sup/responsaveis-compra', logado(async (req, res) => {
+    const nome = txt(req.body?.nome, 160);
+    if (!nome) return res.status(400).json({ error: 'Informe o nome do responsável pela compra.' });
+    const igual = (await repo.responsaveis.listar()).find((x) => F.normTxt(x.nome) === F.normTxt(nome));
+    if (igual) {
+      if (!Number(igual.ativo)) await repo.responsaveis.atualizar(igual.id, { ativo: 1 });
+      return res.json({ ok: true, id: igual.id, nome: igual.nome });
+    }
+    const id = await repo.responsaveis.criar(nome);
+    return res.json({ ok: true, id, nome });
+  }, 'comprador'));
+  /** Corrige o nome ou desativa (some da lista; os pedidos antigos continuam com o nome). */
+  router.post('/sup/responsaveis-compra/:id', logado(async (req, res) => {
+    const r0 = await repo.responsaveis.obter(req.params.id);
+    if (!r0) return res.status(404).json({ error: 'Responsável não encontrado.' });
+    const mud = {};
+    if (req.body?.nome !== undefined) { const nome = txt(req.body.nome, 160); if (!nome) return res.status(400).json({ error: 'Informe o nome.' }); mud.nome = nome; }
+    if (req.body?.ativo !== undefined) mud.ativo = req.body.ativo ? 1 : 0;
+    if (Object.keys(mud).length) await repo.responsaveis.atualizar(r0.id, mud);
+    return res.json({ ok: true });
+  }, 'comprador'));
+  /** Notas do receptor da SSCrop para escolher no pedido direto, com o pedido que já estiver com cada uma. */
+  router.get('/sup/notas-busca', logado(async (req, res) => {
+    const t = txt(req.query.q, 80);
+    if (!t || t.length < 3) return res.json({ notas: [] });
+    const notas = await repo.buscarNotas(t);
+    const comPedido = await Promise.all(notas.map((n) => repo.pedidos.daNota(n.chave)));
+    return res.json({ notas: notas.map((n, k) => ({ ...n, pedido: comPedido[k] ? F.numeroFmt('PC', comPedido[k].numero) : null })) });
+  }, 'comprador'));
+  /** A nota com os itens (para conferir antes de lançar o pedido direto). */
+  router.get('/sup/notas/:chave', logado(async (req, res) => {
+    const n = await repo.nota(String(req.params.chave));
+    return n ? res.json(n) : res.status(404).json({ error: 'Nota não encontrada.' });
+  }, 'comprador'));
+  /**
+   * Cria o pedido direto: da nota escolhida (fornecedor, valor e itens vêm dela; fica faturado) ou digitado antes da
+   * nota chegar (fica aprovado e a nota é ligada depois em "Buscar nota fiscal"). Não passa por aprovação: a compra já
+   * foi feita; quem lançou fica registrado.
+   */
+  router.post('/sup/pedidos-diretos', logado(async (req, res) => {
+    const b = req.body || {};
+    const resp = b.responsavel_id ? await repo.responsaveis.obter(String(b.responsavel_id)) : null;
+    if (!resp || !Number(resp.ativo)) return res.status(400).json({ error: 'Escolha (ou cadastre) o responsável pela compra.' });
+    const fazendaId = b.fazenda_id ? Number(b.fazenda_id) || null : null;
+    const agoraIso = new Date().toISOString();
+    const base = { direto: 1, responsavel_id: resp.id, fazenda_id: fazendaId, observacao: txt(b.observacao, 1000), moeda: 'R$',
+      criado_por: req.sup.id, aprovado_por: req.sup.id, aprovado_em: agoraIso };
+    let pedido; let itens;
+    if (b.nota_chave) {
+      const n = await repo.nota(String(b.nota_chave));
+      if (!n) return res.status(404).json({ error: 'Nota não encontrada no receptor de notas.' });
+      const ja = await repo.pedidos.daNota(n.chave);
+      if (ja) return res.status(409).json({ error: `Esta nota já está no pedido ${F.numeroFmt('PC', ja.numero)}.` });
+      const valor = Number(n.valor_total) || 0;
+      itens = (n.itens || []).map((i) => ({ codigo: txt(i.codigo, 40), descricao: txt(i.descricao) || 'Item da nota', unidade: txt(i.unidade, 20),
+        quantidade: Number(i.quantidade) || 1, preco_unitario: Number(i.valor_unitario) || (Number(i.valor_total) || 0) / (Number(i.quantidade) || 1) }));
+      if (!itens.length) itens = [{ descricao: `Nota ${n.numero || ''} de ${n.fornecedor || ''}`.trim(), quantidade: 1, preco_unitario: valor }];
+      pedido = { ...base, fornecedor: n.fornecedor, documento: n.fornecedor_doc, valor_total: F.arred(valor), valor_brl: F.arred(valor), status: 'faturado',
+        nota_chave: n.chave, nota_em: agoraIso };
+    } else {
+      const fornecedor = txt(b.fornecedor);
+      if (!fornecedor) return res.status(400).json({ error: 'Escolha a nota fiscal ou informe o fornecedor.' });
+      itens = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ descricao: txt(i.descricao), unidade: txt(i.unidade, 20), quantidade: numBr(i.quantidade), preco_unitario: numBr(i.preco_unitario) }))
+        .filter((i) => i.descricao && i.quantidade > 0 && i.preco_unitario >= 0);
+      if (!itens.length) return res.status(400).json({ error: 'Informe pelo menos um item (descrição, quantidade e valor).' });
+      const valor = itens.reduce((t, i) => t + i.quantidade * i.preco_unitario, 0);
+      pedido = { ...base, fornecedor, documento: txt(b.documento, 20), valor_total: F.arred(valor), valor_brl: F.arred(valor), status: 'aprovado' };
+    }
+    const id = await repo.pedidos.criar(pedido, itens);
+    const p = await repo.pedidos.obter(id);
+    logger.info?.(`[sscrop] suprimentos: pedido direto ${F.numeroFmt('PC', p.numero)} lançado por ${req.sup.email}`);
+    return res.json({ ok: true, id, codigo: F.numeroFmt('PC', p.numero) });
+  }, 'comprador'));
 
   router.get('/sup/pedidos/:id/notas', logado(async (req, res) => {
     const p = await repo.pedidos.obter(req.params.id);
@@ -1252,11 +1343,13 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     if (chave) {
       const n = await repo.nota(chave);
       if (!n) return res.status(404).json({ error: 'Nota não encontrada no receptor de notas.' });
+      const ja = await repo.pedidos.daNota(chave);
+      if (ja && ja.id !== p.id) return res.status(409).json({ error: `Esta nota já está no pedido ${F.numeroFmt('PC', ja.numero)}.` });
       await repo.pedidos.atualizar(p.id, { nota_chave: chave, nota_em: new Date().toISOString(), status: 'faturado' });
-      await repo.historico.add(p.solicitacao_id, 'concluida', `NF ${n.numero || ''} de ${n.fornecedor} anexada ao pedido ${cod}`, req.sup);
+      if (p.solicitacao_id) await repo.historico.add(p.solicitacao_id, 'concluida', `NF ${n.numero || ''} de ${n.fornecedor} anexada ao pedido ${cod}`, req.sup);
     } else {
       await repo.pedidos.atualizar(p.id, { nota_chave: null, nota_em: null, status: 'aprovado' });
-      await repo.historico.add(p.solicitacao_id, 'concluida', `NF retirada do pedido ${cod}`, req.sup);
+      if (p.solicitacao_id) await repo.historico.add(p.solicitacao_id, 'concluida', `NF retirada do pedido ${cod}`, req.sup);
     }
     // a NF não mexe no fluxo (a solicitação já terminou na aprovação do pedido)
     return res.json({ ok: true });

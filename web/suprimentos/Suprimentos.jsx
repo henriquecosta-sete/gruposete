@@ -132,7 +132,7 @@ export default function Suprimentos() {
       </div>
 
       {aba === 'logistica' && <Logistica eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
-      {aba === 'aprovados' && <PedidosAprovados eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
+      {aba === 'aprovados' && <PedidosAprovados eu={eu} cadastros={cad} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {(aba === 'nova' || editando) && (
         <Formulario cadastros={cad} inicial={editando} aoCancelar={() => { setEditando(null); setAba('fluxo'); }}
           aoSalvar={(id) => { setEditando(null); setAba('fluxo'); setAberta(id); setRecarga((r) => r + 1); }} />

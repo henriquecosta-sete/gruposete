@@ -266,6 +266,34 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       return id;
     },
     atualizar: (id, p) => atualizar('sup_pedidos', id, p),
+    /** Pedidos diretos (compra feita fora do fluxo), com o responsável pela compra, quem lançou e a nota. */
+    diretos: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
+        p.direto, p.responsavel_id, p.fazenda_id, p.observacao, r.nome AS responsavel, a.nome AS aprovador,
+        n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor
+      FROM sup_pedidos p LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
+      LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
+      WHERE p.direto = 1 AND p.status IN ('aprovado', 'faturado') ORDER BY p.aprovado_em DESC`),
+    /** Pedido (não reprovado/cancelado) que já está com esta nota. */
+    daNota: (chave) => um("SELECT id, numero FROM sup_pedidos WHERE nota_chave = ? AND status NOT IN ('reprovado', 'cancelado')", [chave]),
+  };
+  /** Responsáveis pela compra (pedido direto): cadastrados no próprio campo. */
+  const responsaveis = {
+    listar: () => q('SELECT id, nome, ativo FROM sup_responsaveis_compra ORDER BY nome'),
+    obter: (id) => um('SELECT id, nome, ativo FROM sup_responsaveis_compra WHERE id = ?', [id]),
+    criar: async (nome) => { const id = novoId(); await inserir('sup_responsaveis_compra', { id, nome, ativo: 1, criado_em: agora() }); return id; },
+    atualizar: (id, r) => atualizar('sup_responsaveis_compra', id, r),
+  };
+  /** Notas do receptor da SSCrop para o pedido direto: por número, fornecedor ou CNPJ (as mais recentes primeiro). */
+  const buscarNotas = (texto) => {
+    const t = String(texto || '').trim().toLowerCase();
+    const dig = t.replace(/\D/g, '');
+    const cond = ['LOWER(fornecedor) LIKE ?']; const params = [`%${t}%`];
+    if (dig.length >= 3) {
+      cond.push('numero LIKE ?'); params.push(`%${dig}%`);
+      cond.push("REPLACE(REPLACE(REPLACE(fornecedor_doc, '.', ''), '/', ''), '-', '') LIKE ?"); params.push(`%${dig}%`);
+    }
+    return q(`SELECT chave, tipo, numero, serie, emissao, fornecedor, fornecedor_doc, valor_total FROM sscrop_notas_compra
+      WHERE excluido_em IS NULL AND (${cond.join(' OR ')}) ORDER BY emissao DESC LIMIT 25`, params);
   };
 
   // --- fase 2: recebimento (no almoxarifado) e envio ao destino
@@ -348,10 +376,10 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
   const nota = async (chave) => {
     const n = await um('SELECT chave, tipo, numero, serie, chave_acesso, emissao, fornecedor, fornecedor_doc, valor_total, status FROM sscrop_notas_compra WHERE chave = ?', [chave]);
     if (!n) return null;
-    return { ...n, itens: await q('SELECT descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
+    return { ...n, itens: await q('SELECT codigo, descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, usuarios, sessoes, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  return { q, usuarios, sessoes, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota };
 }
 
 module.exports = { criarRepoSuprimentos };

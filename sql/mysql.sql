@@ -639,6 +639,13 @@ CREATE TABLE IF NOT EXISTS sup_comprador_categorias (
   categoria_id       BIGINT        PRIMARY KEY,
   usuario_id         VARCHAR(40)   NOT NULL
 ) DEFAULT CHARSET = utf8mb4;
+-- Responsáveis pela compra (pedido direto): nomes cadastrados no próprio campo.
+CREATE TABLE IF NOT EXISTS sup_responsaveis_compra (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  nome               VARCHAR(160)  NOT NULL,
+  ativo              SMALLINT      NOT NULL DEFAULT 1,
+  criado_em          VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
 -- De-para do fornecedor: item da cotação dele (código / descrição do PDF) → nosso item. Chave: raiz do CNPJ ou nome.
 CREATE TABLE IF NOT EXISTS sup_depara_fornecedor (
   id                 VARCHAR(40)   PRIMARY KEY,
@@ -736,7 +743,7 @@ CREATE TABLE IF NOT EXISTS sup_cotacao_precos (
 CREATE TABLE IF NOT EXISTS sup_pedidos (
   id                 VARCHAR(40)   PRIMARY KEY,
   numero             INTEGER       NOT NULL,
-  solicitacao_id     VARCHAR(40)   NOT NULL,
+  solicitacao_id     VARCHAR(40),
   cotacao_id         VARCHAR(40),
   fornecedor_id      VARCHAR(40),
   fornecedor         VARCHAR(255),
@@ -755,7 +762,11 @@ CREATE TABLE IF NOT EXISTS sup_pedidos (
   aprovado_em        VARCHAR(30),
   motivo             VARCHAR(1000),
   nota_chave         VARCHAR(40),
-  nota_em            VARCHAR(30)
+  nota_em            VARCHAR(30),
+  direto             SMALLINT      NOT NULL DEFAULT 0,
+  responsavel_id     VARCHAR(40),
+  fazenda_id         BIGINT,
+  observacao         VARCHAR(1000)
 ) DEFAULT CHARSET = utf8mb4;
 CREATE TABLE IF NOT EXISTS sup_pedido_itens (
   pedido_id          VARCHAR(40)   NOT NULL,

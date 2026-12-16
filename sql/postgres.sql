@@ -890,3 +890,16 @@ CREATE TABLE IF NOT EXISTS sup_depara_fornecedor (
   atualizado_em      VARCHAR(30)
 );
 CREATE INDEX IF NOT EXISTS sup_depara_fornecedor_chave ON sup_depara_fornecedor (fornecedor_chave);
+-- Pedido direto: compra feita fora do fluxo (sem solicitação nem cotação), registrada para o lançamento da nota.
+-- O responsável pela compra vem de um cadastro próprio (nomes cadastrados no próprio campo).
+ALTER TABLE sup_pedidos ALTER COLUMN solicitacao_id DROP NOT NULL;
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS direto SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS responsavel_id VARCHAR(40);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_id BIGINT;
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS observacao VARCHAR(1000);
+CREATE TABLE IF NOT EXISTS sup_responsaveis_compra (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  nome               VARCHAR(160)  NOT NULL,
+  ativo              SMALLINT      NOT NULL DEFAULT 1,
+  criado_em          VARCHAR(30)
+);
