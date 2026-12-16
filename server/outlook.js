@@ -153,8 +153,8 @@ function quadroCartao(r, { nome = '', aviso = null, max = 25 } = {}) {
 }
 
 /**
- * Cartão do e-mail no Outlook: o quadro do e-mail e, embaixo, Aprovar (na hora) e Reprovar (lista dos motivos prontos
- * e complemento). hideOriginalBody: no Outlook aparece só o cartão; quem não vê cartões (outros leitores, ou quem o
+ * Cartão do e-mail no Outlook: o quadro do e-mail e, embaixo, o motivo (lista pronta e complemento) e os botões
+ * Aprovar e Reprovar (na hora). hideOriginalBody: no Outlook aparece só o cartão; quem não vê cartões (outros leitores, ou quem o
  * provedor ainda não libera) vê o e-mail normal, com os botões que abrem a página do link.
  * r: resumoAprovacao; acaoUrl: POST do portal; nome: quem recebe.
  */
@@ -167,19 +167,17 @@ function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {
   return {
     type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     originator, hideOriginalBody: true,
-    body: quadroCartao(r, { nome }),
+    // motivo à vista (o Outlook não abriu o painel escondido do Action.ShowCard): Reprovar envia direto
+    body: [...quadroCartao(r, { nome }),
+      { type: 'Container', spacing: 'Medium', separator: true, items: [
+        txt('Se for reprovar, informe o motivo:', { weight: 'Bolder', size: 'Small' }),
+        { type: 'Input.ChoiceSet', id: 'motivo', style: 'compact', placeholder: 'Escolha o motivo',
+          choices: Object.values(motivos).map((t) => ({ title: t, value: t })) },
+        { type: 'Input.Text', id: 'obs', placeholder: 'Ou escreva o motivo / complemento (opcional)', isMultiline: true },
+      ] }],
     actions: [
       http('aprovar', 'Aprovar', { comentario: '' }, 'positive'),
-      { type: 'Action.ShowCard', title: 'Reprovar', style: 'destructive', card: {
-        type: 'AdaptiveCard',
-        body: [
-          txt('Motivo da reprovação', { weight: 'Bolder' }),
-          { type: 'Input.ChoiceSet', id: 'motivo', style: 'expanded', value: Object.values(motivos)[0] || '',
-            choices: Object.values(motivos).map((t) => ({ title: t, value: t })) },
-          { type: 'Input.Text', id: 'obs', placeholder: 'Complemento (opcional)', isMultiline: true },
-        ],
-        actions: [http('reprovar', 'Confirmar reprovação', { comentario: '{{motivo.value}}', obs: '{{obs.value}}' }, 'destructive')],
-      } },
+      http('reprovar', 'Reprovar', { comentario: '{{motivo.value}}', obs: '{{obs.value}}' }, 'destructive'),
       ...(portalUrl ? [{ type: 'Action.OpenUrl', title: 'Abrir no portal', url: portalUrl }] : []),
     ],
   };

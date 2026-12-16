@@ -97,10 +97,13 @@ test('Outlook: token da Microsoft conferido (assinatura, emissor, endereço, val
   const c = cartaoAprovacao(r, { originator: 'orig', acaoUrl: 'https://p/x', token: 'tok' });
   assert.equal(c.actions[0].type, 'Action.Http');
   assert.equal(c.actions[0].style, 'positive');
-  // Reprovar abre o motivo (obrigatório) e o botão de confirmar
-  assert.equal(c.actions[1].type, 'Action.ShowCard');
-  assert.deepEqual(JSON.parse(c.actions[1].card.actions[0].body), { token: 'tok', acao: 'reprovar', comentario: '{{motivo.value}}', obs: '{{obs.value}}' });
-  assert.equal(c.actions[1].card.body[1].type, 'Input.ChoiceSet');
+  // Reprovar envia direto o motivo, que fica à vista no cartão (sem painel escondido)
+  assert.equal(c.actions[1].type, 'Action.Http');
+  assert.deepEqual(JSON.parse(c.actions[1].body), { token: 'tok', acao: 'reprovar', comentario: '{{motivo.value}}', obs: '{{obs.value}}' });
+  const campos = c.body.at(-1).items;
+  assert.equal(campos[1].type, 'Input.ChoiceSet');
+  assert.equal(campos[2].id, 'obs');
+  assert.ok(!JSON.stringify(c).includes('ShowCard'));
   assert.ok(!scriptDoCartao(c).slice(0, -9).includes('</script>'));
 });
 
@@ -442,7 +445,8 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await outlookPost('', corpoOk)).status, 401);
     assert.equal((await outlookPost('Bearer adm@x.com', corpoOk)).status, 403); // o link é do apr
     const semMotivo = await outlookPost('Bearer apr@x.com', { ...corpoOk, acao: 'reprovar', comentario: '' });
-    assert.equal(semMotivo.status, 400);
+    assert.equal(semMotivo.status, 200); // 200 com o aviso: o Outlook só mostra a mensagem assim; nada é decidido
+    assert.equal(semMotivo.headers.get('card-update-in-body'), null);
     assert.match(semMotivo.headers.get('card-action-status'), /motivo/);
     const okOutlook = await outlookPost('Bearer apr@x.com', corpoOk);
     assert.equal(okOutlook.status, 200);

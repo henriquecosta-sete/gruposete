@@ -1187,7 +1187,7 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     if (String(l.u.email || '').toLowerCase() !== quem.email) return respostaOutlook(res, 403, 'Este e-mail de aprovacao e de outra pessoa.');
     // reprovar: o motivo escolhido na lista e o complemento escrito (opcional)
     const com = [txt(comentario, 500), txt(obs, 500)].filter(Boolean).join(' · ');
-    if (acao === 'reprovar' && !com) return respostaOutlook(res, 400, 'Escolha ou escreva o motivo da reprovacao.');
+    if (acao === 'reprovar' && !com) return respostaOutlook(res, 200, 'Escolha ou escreva o motivo da reprovacao e clique em Reprovar de novo.'); // 200: o Outlook só mostra o aviso assim
     const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'Outlook') : await decidirPedido(l.r.p, l.u, acao, com, 'Outlook');
     if (r.error) return respostaOutlook(res, r.status, r.error);
     await repo.aprovacaoEmail.usar(l.t.token_hash);
