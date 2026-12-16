@@ -200,13 +200,19 @@ mesmo item é travado por 1 minuto (clique duplo).
 **Aprovar dentro do Outlook** (`server/outlook.js`): com `OUTLOOK_ORIGINATOR` no ambiente, o e-mail leva também um
 cartão (Adaptive Card, "mensagem acionável") com o resumo, um campo de comentário e os botões Aprovar e Reprovar, que
 funcionam dentro do Outlook (computador, web e celular) sem abrir página. O clique chega em `POST /sup/email-outlook`
-com um token assinado pela Microsoft (conferido: assinatura pelas chaves públicas da Microsoft, emissor, endereço do
-portal e validade) e o token do link no corpo; quem clicou tem de ser o dono do link, e valem as mesmas regras do
-portal. O Outlook troca o cartão por "✓ SC-… aprovada por … em …". Outros leitores de e-mail continuam com os links
-para a página de confirmação. Para ligar: registrar o portal no Actionable Email Developer Dashboard
-(https://outlook.office.com/connectors/oam/publish) com o e-mail remetente e a URL https://gruposete.vercel.app. O
-escopo "Test users" funciona logo, só para a caixa de quem registrou; o escopo "Organization" precisa da aprovação
-do administrador do Microsoft 365. O "Provider Id" vai em `OUTLOOK_ORIGINATOR` na Vercel. Só funciona pelo site
+com um token assinado pela Microsoft. Desde 06/2026 é um token do Microsoft Entra (Token Type AAD-OBO) emitido para
+o aplicativo do Entra ligado ao provedor: conferidos assinatura (chaves públicas da Microsoft), organização
+(`OUTLOOK_TENANT_ID`), público (`OUTLOOK_APP_ID` ou `OUTLOOK_APP_ID_URI`), que quem pediu é o serviço de ações da
+Microsoft e a validade; o formato antigo (emissor substrate.office.com) continua aceito. O token do link vai no
+corpo; quem clicou tem de ser o dono do link, e valem as mesmas regras do portal. Token recusado fica no log com o
+motivo e os dados do token (sem o token). O Outlook troca o cartão por "✓ SC-… aprovada por … em …". Outros
+leitores de e-mail continuam com os links para a página de confirmação. Para ligar: (1) no Microsoft Entra, criar o
+aplicativo (Registros de aplicativo › Novo registro, só esta organização); (2) no portal de provedores
+(https://aka.ms/ActionableMessagesPortal), novo provedor com Token Type AAD-OBO, o ID do aplicativo, o e-mail
+remetente, o domínio https://gruposete.vercel.app e o escopo ("Test users" vale logo para os e-mails listados;
+"Organization" precisa da aprovação do administrador); (3) no aplicativo, "Expor uma API": o App ID URI gerado, um
+escopo e o cliente `48af08dc-f6d2-435f-b2a7-069abd99c086` autorizado; (4) na Vercel, `OUTLOOK_ORIGINATOR` (Provider
+Id), `OUTLOOK_TENANT_ID`, `OUTLOOK_APP_ID` e `OUTLOOK_APP_ID_URI`. Só funciona pelo site
 publicado: a Microsoft não chama `localhost`.
 
 Arquivos: `server/rotas/suprimentos.js` (rotas em `/sup`, JSON de até 15 MB só nelas, para os arquivos em base64),

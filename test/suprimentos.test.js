@@ -81,6 +81,17 @@ test('Outlook: token da Microsoft conferido (assinatura, emissor, endereço, val
   await assert.rejects(validar(assinar({ ...ok, iss: 'https://falso/' }), 'https://portal.exemplo'), /emissor/);
   await assert.rejects(validar(assinar({ ...ok, exp: 1 }), 'https://portal.exemplo'), /vencido/);
   await assert.rejects(validar('', 'https://portal.exemplo'), /sem token/);
+  // modelo atual: token do Microsoft Entra para o nosso aplicativo (AAD-OBO)
+  const T = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb';
+  const vE = criarValidadorOutlook({ buscarChaves: async () => [], buscarChavesEntra: async () => [jwk], entra: () => ({ tenant: T, publicos: ['app-id-1', 'api://auth-am-x/app-id-1'] }) });
+  const okE = { iss: `https://login.microsoftonline.com/${T}/v2.0`, tid: T, aud: 'app-id-1', azp: '48af08dc-f6d2-435f-b2a7-069abd99c086', preferred_username: 'Apr@X.com', exp: Math.floor(Date.now() / 1000) + 600 };
+  assert.deepEqual(await vE(assinar(okE), 'https://portal.exemplo'), { email: 'apr@x.com' });
+  assert.deepEqual(await vE(assinar({ ...okE, iss: `https://sts.windows.net/${T}/`, aud: 'api://auth-am-x/app-id-1', azp: undefined, appid: '48af08dc-f6d2-435f-b2a7-069abd99c086', preferred_username: undefined, upn: 'apr@x.com' })), { email: 'apr@x.com' });
+  await assert.rejects(vE(assinar({ ...okE, aud: 'outro-app' })), /outro aplicativo \(iss=/);
+  await assert.rejects(vE(assinar({ ...okE, tid: 'cccccccc-1111-2222-3333-dddddddddddd', iss: 'https://login.microsoftonline.com/cccccccc-1111-2222-3333-dddddddddddd/v2.0' })), /outra organização/);
+  await assert.rejects(vE(assinar({ ...okE, azp: 'app-qualquer' })), /pedido por outro aplicativo/);
+  await assert.rejects(vE(assinar(okE, outra)), /assinatura/);
+  await assert.rejects(criarValidadorOutlook({ buscarChavesEntra: async () => [jwk], entra: () => ({ tenant: '', publicos: [] }) })(assinar(okE)), /não configurado/);
   // cartão: ações com o token do link; JSON não fecha o <script> do e-mail
   const r = { titulo: 'Aprovação </script>', secao: 'S', sub: '1 item', dados: [{ rotulo: 'Tipo', valor: 'Estoque' }], linhas: [[1, { codigo: '9', texto: 'Óleo' }, '2 L']] };
   const c = cartaoAprovacao(r, { originator: 'orig', acaoUrl: 'https://p/x', token: 'tok' });
