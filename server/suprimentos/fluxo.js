@@ -57,6 +57,7 @@ const RECURSOS = {
   contratos: { nome: 'Contratos', acoes: ['ver'] },
   compras: { nome: 'Compras', acoes: ['ver'] },
   financeiro: { nome: 'Financeiro', acoes: ['ver', 'editar'], ajuda: 'Editar: reclassificar a safra.' },
+  auditoria: { nome: 'Auditoria', acoes: ['ver'], ajuda: 'Recebimentos de insumos × notas fiscais do fornecedor.' },
 };
 /** Partes que fazem parte da tela Suprimentos (qualquer uma delas abre a tela). */
 const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'pedido_direto', 'pedidos_aprovados', 'recebimento'];

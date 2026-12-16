@@ -94,6 +94,13 @@ const MAPAS = {
     };
   },
   unidade: (r) => ({ id: int(r.id), nome: txt(r.unit_name, 120), sigla: txt(r.short_name, 20) }),
+  // Recebimento de insumo: o item da compra, a data, o ponto de estoque e o documento (nº da NF) da entrada.
+  recebimentoInsumo: (r) => ({ id: int(r.id), item_id: int(r.debt_credit_item_id), data: data(r.date_receipt), ponto_estoque_id: int(r.stock_point_id),
+    quantidade: dec(r.quantity), quantidade_origem: dec(r.quantity_origin), doc_tipo_id: int(r.doc_type_id), doc_numero: txt(r.doc_number, 120),
+    placa: txt(r.licence_plate, 20), frete: dec(r.freight_value), valor_nf: dec(r.nfe_value) }),
+  // Item do lançamento (o que o recebimento de insumo aponta): tipo (insumo), quantidade comprada e o já recebido.
+  itemCompra: (i, lancamentoId) => ({ id: int(i.id), lancamento_id: int(i.debt_credit_id ?? lancamentoId), tipo_id: int(i.debt_credit_type_id),
+    quantidade: dec(i.quantity), valor: dec(i.total_price), recebido: dec(i.total_agro_input_receipts) }),
   pontoEstoque: (r) => ({ id: int(r.id), nome: txt(r.stock_point_name), usado_em: txt(r.used_in, 4), proprio: r.own_stock_point === false ? 0 : 1,
     ativo: r.active === false ? 0 : 1 }),
   // Financeiro (tela Financeiro): o lançamento (despesa D ou receita C) e cada parcela, com a baixa e a conciliação.
@@ -303,14 +310,17 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
       // Financeiro: todos os lançamentos e as parcelas; parcela que sumiu de um lançamento atualizado fica excluída.
       const lancs = pagina.filter((r) => r && r.id != null);
       await repo.gravar('sscrop_lancamentos', lancs.map(MAPAS.lancamento), marca);
+      await repo.gravar('sscrop_itens_compra', lancs.flatMap((r) => (Array.isArray(r.debt_credit_items) ? r.debt_credit_items : []).map((i) => MAPAS.itemCompra(i, r.id))), marca);
       await repo.gravar('sscrop_lancamentos_parcelas', lancs.flatMap((r) => (Array.isArray(r.debt_credit_installments) ? r.debt_credit_installments : [])
         .map((p) => MAPAS.parcela({ ...p, debt_credit_id: p.debt_credit_id ?? r.id }))), marca);
       const ids = lancs.map((r) => Number(r.id)).filter(Number.isInteger);
       if (ids.length) await repo.marcarExcluidos('sscrop_lancamentos_parcelas', marca, { sql: `lancamento_id IN (${ids.join(',')})`, params: [] });
+      if (ids.length) await repo.marcarExcluidos('sscrop_itens_compra', marca, { sql: `lancamento_id IN (${ids.join(',')})`, params: [] });
     }
     if (!desde) {
       await repo.marcarExcluidos('sscrop_lancamentos', marca);
       await repo.marcarExcluidos('sscrop_lancamentos_parcelas', marca);
+      await repo.marcarExcluidos('sscrop_itens_compra', marca);
       await repo.marcarExcluidos('sscrop_vendas_corretora', marca);
       await repo.marcarExcluidos('sscrop_vendas_financeiro', marca);
       await repo.marcarExcluidos('sscrop_despesas_notas', marca);
@@ -414,6 +424,8 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
       // Sem sale_contract_finalized a SSCrop devolve só os ativos; "all" traz também os finalizados.
       r.push(await executar('contratos', () => cargaCompleta('/sale_contracts', 'sscrop_contratos_venda', MAPAS.contrato, marca,
         { sale_contract_finalized: 'all' })));
+      // Recebimentos de insumos (tela Auditoria): ~3 mil, 200 por página, sem filtro: vem tudo.
+      r.push(await executar('recebimentos de insumos', () => cargaCompleta('/agro_input_receipts', 'sscrop_recebimentos_insumos', MAPAS.recebimentoInsumo, marca)));
       // Dólar futuro (B3) e PTAX (BCB), para os contratos em US$. Se falhar, ficam as cotações da última vez.
       r.push(await executar('dolar', async () => {
         const n = await repo.gravar('sscrop_dolar', await cambio(), marca);

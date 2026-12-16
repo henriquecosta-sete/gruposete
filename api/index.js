@@ -46,6 +46,7 @@ async function montar() {
     podeVerContratos: pode('contratos', 'ver'),
     podeVerCompras: pode('compras', 'ver'),
     podeVerFinanceiro: pode('financeiro', 'ver'),
+    podeVerAuditoria: pode('auditoria', 'ver'),
     podeReclassificarSafra: pode('financeiro', 'editar'),
     podeAdministrar: tem('admin'),
     podeVerSuprimentos: (u) => Boolean(u && F.veSuprimentos(u)),

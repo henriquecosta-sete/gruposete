@@ -900,3 +900,33 @@ CREATE TABLE IF NOT EXISTS sup_faturamento (
   localizacao        VARCHAR(120),
   atualizado_em      VARCHAR(30)
 ) DEFAULT CHARSET = utf8mb4;
+
+-- Recebimentos de insumos da SSCrop (/agro_input_receipts): entrada física no estoque de um item de compra, com o nº
+-- da nota em doc_numero. Tela Auditoria: cruza com as notas de compra do fornecedor (o da compra, pelo CNPJ).
+-- (O relatório /reports/agro_input_receipts traz os nomes, mas a paginação dele repete linhas e perde ~20%.)
+CREATE TABLE IF NOT EXISTS sscrop_recebimentos_insumos (
+  id                   BIGINT        PRIMARY KEY,
+  item_id              BIGINT,
+  data                 VARCHAR(10),
+  ponto_estoque_id     BIGINT,
+  quantidade           DECIMAL(18,4),
+  quantidade_origem    DECIMAL(18,4),
+  doc_tipo_id          BIGINT,
+  doc_numero           VARCHAR(120),
+  placa                VARCHAR(20),
+  frete                DECIMAL(18,4),
+  valor_nf             DECIMAL(18,4),
+  sincronizado_em      VARCHAR(30),
+  excluido_em          VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
+-- Itens dos lançamentos (despesas/receitas) da SSCrop: o item da compra que o recebimento de insumo aponta.
+CREATE TABLE IF NOT EXISTS sscrop_itens_compra (
+  id                   BIGINT        PRIMARY KEY,
+  lancamento_id        BIGINT,
+  tipo_id              BIGINT,
+  quantidade           DECIMAL(18,4),
+  valor                DECIMAL(18,4),
+  recebido             DECIMAL(18,4),
+  sincronizado_em      VARCHAR(30),
+  excluido_em          VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;

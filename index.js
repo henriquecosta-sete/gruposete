@@ -18,6 +18,7 @@
  *     podeVerContratos: (usuario) => usuario.perfil === 'comercial',       // opcional: quem vê os contratos de venda
  *     podeVerCompras: (usuario) => usuario.perfil === 'financeiro',        // opcional: quem vê as notas de compra
  *     podeVerFinanceiro: (usuario) => usuario.perfil === 'financeiro',     // opcional: quem vê o financeiro (padrão: = compras)
+ *     podeVerAuditoria: (usuario) => usuario.perfil === 'financeiro',      // opcional: quem vê a auditoria (padrão: = compras)
  *     podeReclassificarSafra: (usuario) => usuario.admin === true,         // opcional: quem reclassifica a safra (padrão: = financeiro)
  *     podeVerLavouras: (usuario) => true,                                  // opcional: quem vê Lavouras (padrão: todos)
  *     podeVerSuprimentos: (usuario) => true,                               // opcional: quem vê o menu Suprimentos (padrão: todos)
@@ -40,6 +41,7 @@ const { rotasContratos } = require('./server/rotas/contratos');
 const { rotasCompras } = require('./server/rotas/compras');
 const { rotasFinanceiro } = require('./server/rotas/financeiro');
 const { rotasSuprimentos } = require('./server/rotas/suprimentos');
+const { rotasAuditoria } = require('./server/rotas/auditoria');
 
 function criarModuloSscrop(opcoes = {}) {
   const cfg = lerConfig(opcoes);
@@ -54,6 +56,8 @@ function criarModuloSscrop(opcoes = {}) {
   const podeVerCompras = typeof opcoes.podeVerCompras === 'function' ? opcoes.podeVerCompras : podeSincronizar;
   // Quem vê o financeiro (pagamentos, recebimentos e contas bancárias). Padrão: quem vê as notas de compra.
   const podeVerFinanceiro = typeof opcoes.podeVerFinanceiro === 'function' ? opcoes.podeVerFinanceiro : podeVerCompras;
+  // Quem vê a Auditoria (recebimentos de insumos × notas). Padrão: quem vê as notas de compra.
+  const podeVerAuditoria = typeof opcoes.podeVerAuditoria === 'function' ? opcoes.podeVerAuditoria : podeVerCompras;
   // quem reclassifica a safra dos lançamentos no portal (padrão: quem vê o financeiro)
   const podeReclassificarSafra = typeof opcoes.podeReclassificarSafra === 'function' ? opcoes.podeReclassificarSafra : podeVerFinanceiro;
   // Quem vê as telas Lavouras e Suprimentos (padrão: todos; o site publicado restringe pelos papéis do usuário).
@@ -115,6 +119,7 @@ function criarModuloSscrop(opcoes = {}) {
   rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos });
   rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
   rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });
+  rotasAuditoria(router, { repo, rota, podeVerAuditoria });
   rotasSuprimentos(router, { query: opcoes.query, dialeto: opcoes.dialeto || 'postgres', rota, logger, atualizarNotas: () => sync.notasRecentes() });
 
   router.get('/status', rota(async (req, res) => {
@@ -130,6 +135,7 @@ function criarModuloSscrop(opcoes = {}) {
       pode_ver_compras: Boolean(await podeVerCompras(req.sscropUsuario)),
       pode_reclassificar_safra: Boolean(await podeReclassificarSafra(req.sscropUsuario)),
       pode_ver_financeiro: Boolean(await podeVerFinanceiro(req.sscropUsuario)),
+      pode_ver_auditoria: Boolean(await podeVerAuditoria(req.sscropUsuario)),
       execucoes: await repo.ultimasExecucoes(),
     });
   }));

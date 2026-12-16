@@ -261,6 +261,26 @@ Arquivos: `server/rotas/suprimentos.js` (rotas em `/sup`, JSON de até 15 MB só
 estadual, endereço, contato) vêm da tabela `sup_faturamento` (uma linha por fazenda da SSCrop). Sem linha para a fazenda,
 o pedido sai sem esse bloco. Os dados ficam só no banco, fora do código.
 
+## Auditoria (recebimentos de insumos × notas fiscais)
+
+Aba **Auditoria** (perfil de acesso: Auditoria · Ver). Escolhe o fornecedor pelo CNPJ e cruza, nota a nota, as notas
+fiscais de compra dele (receptor da SSCrop) com os **recebimentos de insumos** lançados na SSCrop
+(`/agro_input_receipts`: entrada física no estoque de um item de compra, com o nº da NF no documento).
+
+- O fornecedor do recebimento é a pessoa do lançamento de despesa (o item da compra), pelo CNPJ: o nome do emitente no
+  receptor pode ser outro que o da pessoa na SSCrop (ex.: notas da Mosaic Potássio, pessoa "STRATOS LTDA", mesmo CNPJ).
+- Situação de cada nota: recebida, quantidade diferente (mostra a diferença em kg e %), recebimento conjunto (um
+  recebimento com várias NFs) ou sem recebimento. Tonelada (TO) da nota vira kg. Recebimentos do fornecedor que não
+  citam nenhuma nota dele aparecem em "Recebido sem nota".
+- Notas cujo CFOP não é compra (remessa por conta e ordem x.923, bonificação x.910...) aparecem separadas e não
+  entram nos totais.
+- "Compras de insumo lançadas na SSCrop": quantidade comprada em cada item de insumo do fornecedor (ex.: o contrato) ×
+  o já recebido e o saldo a receber.
+- Planilha (CSV) com o cruzamento.
+- Dados: `sscrop_recebimentos_insumos` (carga inteira a cada sincronização, ~20 s) e `sscrop_itens_compra` (itens dos
+  lançamentos, vêm com `/debt_credits`; no dia a dia só os lançamentos alterados). O relatório
+  `/reports/agro_input_receipts` não é usado: a paginação dele repete linhas e perde ~20% dos recebimentos.
+
 ## Financeiro (lançamentos baixados e conciliados)
 
 Tela `?tela=financeiro` (permissão `pode_ver_financeiro`, que por padrão segue a de Compras). Mostra **uma linha por parcela baixada** (paga ou recebida) dos lançamentos da SSCrop (`/debt_credits`), com o documento, as datas (lançamento, vencimento, baixa e conciliação), a conta bancária, a pessoa, o valor pago em R$, os itens (categoria › tipo de despesa/receita, com o valor rateado na parcela) e a observação.

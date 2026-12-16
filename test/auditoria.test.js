@@ -1,0 +1,93 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const { cruzarInsumos, numerosDoc, quantidadeEstoque } = require('../server/auditoria');
+const { rotasAuditoria } = require('../server/rotas/auditoria');
+const { criarRepo } = require('../server/repo');
+
+test('nº das notas no documento do recebimento e tonelada em kg', () => {
+  assert.deepEqual(numerosDoc('14872/14873'), ['14872', '14873']);
+  assert.deepEqual(numerosDoc('NF 000123'), ['123']);
+  assert.deepEqual(numerosDoc(''), []);
+  assert.deepEqual(quantidadeEstoque('47.329', 'TO'), { qtd: 47329, un: 'kg' });
+  assert.deepEqual(quantidadeEstoque('10', 'UN'), { qtd: 10, un: 'un' });
+});
+
+test('cruzamento nota a nota: recebida, diferente, sem recebimento, remessa e recebido sem nota', () => {
+  const notas = [
+    { chave: 'a', numero: '81554', emissao: '2026-10-02', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '118433.25' },
+    { chave: 'b', numero: '82687', emissao: '2026-10-24', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '121506.12' },
+    { chave: 'c', numero: '82473', emissao: '2026-10-20', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '122331.90' },
+    { chave: 'd', numero: '68736', emissao: '2025-11-14', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '100740.68' },
+  ];
+  const itens = [
+    { nota_chave: 'a', descricao: 'KCL', cfop: '6101', unidade: 'TO', quantidade: '47.329' },
+    { nota_chave: 'b', descricao: 'KCL', cfop: '6101', unidade: 'TO', quantidade: '48.557' },
+    { nota_chave: 'c', descricao: 'KCL', cfop: '6101', unidade: 'TO', quantidade: '48.887' },
+    { nota_chave: 'd', descricao: 'FERT', cfop: '6923', unidade: 'TO', quantidade: '49.586' },
+  ];
+  const recebimentos = [
+    { id: 1, data: '2026-10-08', doc_recebimento: '81554', quantidade: '47329.0' },
+    { id: 2, data: '2026-10-29', doc_recebimento: '082687', quantidade: '48720.0' },
+    { id: 3, data: '2026-11-20', doc_recebimento: '99999', quantidade: '1000.0' },
+  ];
+  const r = cruzarInsumos({ notas, itens, recebimentos });
+  const sit = Object.fromEntries(r.linhas.map((l) => [l.numero, l.situacao]));
+  assert.deepEqual(sit, { 81554: 'ok', 82687: 'diferenca', 82473: 'sem_recebimento', 68736: 'sem_recebimento' });
+  assert.equal(r.linhas.find((l) => l.numero === '82687').diferenca, 163);
+  assert.equal(r.linhas.find((l) => l.numero === '68736').compra, false); // remessa por conta e ordem
+  assert.deepEqual(r.sem_nota.map((x) => x.id), [3]);
+  assert.equal(r.totais.notas, 3); // só compra
+  assert.equal(r.totais.pendentes, 1);
+  assert.equal(r.totais.quantidade_pendente, 48887);
+  assert.equal(r.totais.recebido, 47329 + 48720);
+  assert.equal(r.totais.outras, 1);
+  assert.equal(r.totais.unidade, 'kg');
+});
+
+test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra), contratado × recebido', async () => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  await query(`INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, destinatario, valor_total) VALUES
+    ('n1', 'nfe', '81554', '2026-10-02', 'Mosaic Potassio', '31.009.644/0001-74', 'Tomas', 118433.25),
+    ('n2', 'nfe', '82473', '2026-10-20', 'Mosaic Potassio', '31.009.644/0001-74', 'Tomas', 122331.90),
+    ('n3', 'nfe', '500', '2026-10-20', 'Outro Ltda', '11.111.111/0001-11', 'Tomas', 10)`);
+  await query(`INSERT INTO sscrop_notas_itens (chave, nota_chave, n_item, descricao, cfop, unidade, quantidade) VALUES
+    ('n1-1', 'n1', 1, 'KCL', '6101', 'TO', 47.329), ('n2-1', 'n2', 1, 'KCL', '6101', 'TO', 48.887), ('n3-1', 'n3', 1, 'X', '5102', 'UN', 1)`);
+  await query("INSERT INTO sscrop_pessoas (id, nome, documento) VALUES (9, 'STRATOS LTDA', '31.009.644/0001-74'), (8, 'Outro Ltda', '11.111.111/0001-11')");
+  await query("INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema) VALUES (63453, 'Cloreto de Potássio em Pó', 0, 1, 'I'), (70, 'Outro', 0, 1, 'I')");
+  await query(`INSERT INTO sscrop_lancamentos (id, tipo_dc, data, pessoa_id, doc_numero, cotacao) VALUES
+    (1949066, 'D', '2026-06-01', 9, 'contrato de compra', 5.78), (5, 'D', '2026-06-01', 8, 'x', null)`);
+  await query('INSERT INTO sscrop_itens_compra (id, lancamento_id, tipo_id, quantidade, valor) VALUES (77, 1949066, 63453, 1000000, 480000), (78, 5, 70, 10, 10)');
+  await query(`INSERT INTO sscrop_recebimentos_insumos (id, item_id, data, doc_numero, quantidade) VALUES
+    (1, 77, '2026-10-08', '81554', 47329), (2, 78, '2026-10-09', '81554', 5), (3, 77, '2026-11-20', '99999', 1000)`);
+  const app = express();
+  const router = express.Router();
+  const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
+  let libera = true;
+  app.use((req, res, next) => { req.sscropUsuario = { id: 'x' }; next(); });
+  rotasAuditoria(router, { repo: criarRepo({ query, dialeto: 'postgres' }), rota, podeVerAuditoria: () => libera });
+  app.use(router);
+  const srv = app.listen(0);
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const f = await (await fetch(`${url}/auditoria/insumos/fornecedores`)).json();
+    assert.equal(f.fornecedores[0].doc, '31009644000174'); // com recebimento primeiro
+    assert.equal(f.fornecedores[0].nome_sscrop, 'STRATOS LTDA');
+    assert.equal(f.fornecedores[0].recebimentos, 2);
+    const r = await (await fetch(`${url}/auditoria/insumos?doc=31.009.644/0001-74`)).json();
+    assert.deepEqual(r.linhas.map((l) => [l.numero, l.situacao]), [['81554', 'ok'], ['82473', 'sem_recebimento']]);
+    assert.deepEqual(r.sem_nota.map((x) => x.id), [3]); // o recebimento do outro fornecedor com o mesmo nº não entra
+    assert.equal(r.fornecedor.nome_sscrop, 'STRATOS LTDA');
+    assert.equal(r.linhas[0].recebimentos[0].insumo, 'Cloreto de Potássio em Pó');
+    assert.deepEqual(r.compras.map((c) => [c.insumo, c.comprado, c.recebido, c.saldo, c.moeda]), [['Cloreto de Potássio em Pó', 1000000, 48329, 951671, 'US$']]);
+    assert.equal((await fetch(`${url}/auditoria/insumos?doc=1`)).status, 400);
+    libera = false;
+    assert.equal((await fetch(`${url}/auditoria/insumos?doc=31009644000174`)).status, 403);
+  } finally { srv.close(); }
+});
