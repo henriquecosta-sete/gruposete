@@ -97,28 +97,30 @@ const txt = (t, extra = {}) => ({ type: 'TextBlock', text: String(t == null ? ''
  * Ações: Aprovar (na hora) e Reprovar, que abre o campo do motivo (obrigatório) e o botão de confirmar.
  * r: resumoAprovacao; acaoUrl: POST do portal.
  */
-function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl }) {
-  const http = (acao, titulo, comentario, estilo) => ({
+function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {} }) {
+  const http = (acao, titulo, extra, estilo) => ({
     type: 'Action.Http', title: titulo, method: 'POST', url: acaoUrl, ...(estilo ? { style: estilo } : {}),
     headers: [{ name: 'Content-Type', value: 'application/json' }],
-    body: JSON.stringify({ token, acao, comentario }),
+    body: JSON.stringify({ token, acao, ...extra }),
   });
   return {
     type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     originator, hideOriginalBody: false,
     body: [
       txt(`${r.titulo}${r.total ? ` · ${r.total}` : ''}`, { weight: 'Bolder', size: 'Medium' }),
-      txt('Decida aqui mesmo no Outlook. Os detalhes estão logo abaixo.', { isSubtle: true, spacing: 'None' }),
+      txt('Aprove ou reprove aqui mesmo, sem sair do Outlook. Os detalhes estão logo abaixo.', { isSubtle: true, spacing: 'None' }),
     ],
     actions: [
-      http('aprovar', 'Aprovar', '', 'positive'),
+      http('aprovar', 'Aprovar', { comentario: '' }, 'positive'),
       { type: 'Action.ShowCard', title: 'Reprovar', style: 'destructive', card: {
         type: 'AdaptiveCard',
         body: [
-          txt('Motivo da reprovação (obrigatório)', { weight: 'Bolder' }),
-          { type: 'Input.Text', id: 'motivo', placeholder: 'Escreva por que está reprovando', isMultiline: true, isRequired: true, errorMessage: 'Escreva o motivo da reprovação.' },
+          txt('Motivo da reprovação', { weight: 'Bolder' }),
+          { type: 'Input.ChoiceSet', id: 'motivo', style: 'expanded', value: Object.values(motivos)[0] || '',
+            choices: Object.values(motivos).map((t) => ({ title: t, value: t })) },
+          { type: 'Input.Text', id: 'obs', placeholder: 'Complemento (opcional; obrigatório se nenhum motivo servir)', isMultiline: true },
         ],
-        actions: [http('reprovar', 'Confirmar reprovação', '{{motivo.value}}', 'destructive')],
+        actions: [http('reprovar', 'Confirmar reprovação', { comentario: '{{motivo.value}}', obs: '{{obs.value}}' }, 'destructive')],
       } },
       ...(portalUrl ? [{ type: 'Action.OpenUrl', title: 'Abrir no portal', url: portalUrl }] : []),
     ],

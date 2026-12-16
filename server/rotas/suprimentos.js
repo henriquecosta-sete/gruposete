@@ -1008,15 +1008,15 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
         ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
         : r.p.valor_brl != null && F.podeAprovarPedido(u, r.p.valor_brl)));
       const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
-      // Outlook: cartão com Aprovar/Reprovar em cima do e-mail (portal registrado na Microsoft). Desligado: o e-mail já
-      // tem os botões; liga com OUTLOOK_CARTAO=sim (a rota do clique continua pronta)
-      const originator = process.env.OUTLOOK_CARTAO === 'sim' ? process.env.OUTLOOK_ORIGINATOR : null;
+      // Outlook: cartão com Aprovar/Reprovar em cima do e-mail (portal registrado na Microsoft): decide sem sair do
+      // Outlook (os botões do e-mail abrem o navegador). OUTLOOK_CARTAO=nao desliga
+      const originator = process.env.OUTLOOK_CARTAO === 'nao' ? null : process.env.OUTLOOK_ORIGINATOR;
       const solId = tipo === 'solicitacao' ? alvoId : r.p.solicitacao_id;
       const envios = await Promise.all(quem.map(async (u) => {
         const token = crypto.randomBytes(32).toString('base64url');
         const hash = hashToken(token);
         await repo.aprovacaoEmail.criar(hash, tipo, alvoId, u.id);
-        const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token,
+        const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token, motivos: F.MOTIVOS_REPROVACAO,
           acaoUrl: `${origemPortal(req)}${req.baseUrl}/sup/email-outlook`, portalUrl: `${origemPortal(req)}/?tela=suprimentos&sol=${solId}` })) : '';
         const env = await enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token, cartao),
           texto: `${r.titulo}\nAbra para aprovar ou reprovar: ${base}${token}` }, logger);
@@ -1116,12 +1116,13 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
       logger.error(`[outlook] token recusado: ${e.message}`);
       return respostaOutlook(res, 401, 'Nao foi possivel confirmar o seu usuario no Outlook. Use o link do e-mail.');
     }
-    const { token, acao, comentario } = req.body || {};
+    const { token, acao, comentario, obs } = req.body || {};
     const l = await lerLinkAprovacao(token);
     if (l.erro) return respostaOutlook(res, 409, l.erro);
     if (String(l.u.email || '').toLowerCase() !== quem.email) return respostaOutlook(res, 403, 'Este e-mail de aprovacao e de outra pessoa.');
-    const com = txt(comentario, 1000);
-    if (acao === 'reprovar' && !com) return respostaOutlook(res, 400, 'Escreva o motivo da reprovacao.');
+    // reprovar: o motivo escolhido na lista e o complemento escrito (opcional)
+    const com = [txt(comentario, 500), txt(obs, 500)].filter(Boolean).join(' · ');
+    if (acao === 'reprovar' && !com) return respostaOutlook(res, 400, 'Escolha ou escreva o motivo da reprovacao.');
     const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'Outlook') : await decidirPedido(l.r.p, l.u, acao, com, 'Outlook');
     if (r.error) return respostaOutlook(res, r.status, r.error);
     await repo.aprovacaoEmail.usar(l.t.token_hash);

@@ -99,8 +99,8 @@ test('Outlook: token da Microsoft conferido (assinatura, emissor, endereço, val
   assert.equal(c.actions[0].style, 'positive');
   // Reprovar abre o motivo (obrigatório) e o botão de confirmar
   assert.equal(c.actions[1].type, 'Action.ShowCard');
-  assert.deepEqual(JSON.parse(c.actions[1].card.actions[0].body), { token: 'tok', acao: 'reprovar', comentario: '{{motivo.value}}' });
-  assert.equal(c.actions[1].card.body[1].isRequired, true);
+  assert.deepEqual(JSON.parse(c.actions[1].card.actions[0].body), { token: 'tok', acao: 'reprovar', comentario: '{{motivo.value}}', obs: '{{obs.value}}' });
+  assert.equal(c.actions[1].card.body[1].type, 'Input.ChoiceSet');
   assert.ok(!scriptDoCartao(c).slice(0, -9).includes('</script>'));
 });
 
