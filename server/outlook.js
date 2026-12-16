@@ -165,7 +165,7 @@ function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {
     body: JSON.stringify({ token, acao, ...extra }),
   });
   return {
-    type: 'AdaptiveCard', version: '1.2', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+    type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     originator, hideOriginalBody: true,
     body: quadroCartao(r, { nome }),
     actions: [
@@ -187,7 +187,7 @@ function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {
 
 /** Cartão depois da decisão (o Outlook troca o do e-mail por este): a faixa com a decisão e o quadro, sem botões. */
 const cartaoDecidido = (originator, texto, r = null, estilo = 'good') => ({
-  type: 'AdaptiveCard', version: '1.2', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', originator, hideOriginalBody: true,
+  type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', originator, hideOriginalBody: true,
   body: r ? quadroCartao(r, { aviso: { texto, estilo } })
     : [txt('Portal Grupo Sete · fluxo de compras', { isSubtle: true, size: 'Small' }), txt(texto, { weight: 'Bolder' })],
 });
