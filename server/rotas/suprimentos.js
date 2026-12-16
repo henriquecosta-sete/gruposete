@@ -349,7 +349,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs } : null;
     const [anexos, compradores] = await Promise.all([repo.anexos.listar('solicitacao', [id]), acoes.trocar_comprador ? compradoresAtivos() : null]);
     return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero), origem_numero: s.origem_numero ? F.numeroFmt('SC', s.origem_numero) : null,
-      aprovador: pessoa(aprovadorSol), aprovador_pedido: pessoa(porId.get(s.solicitante_id)?.aprovador_ped_id) }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
+      // aprovador (texto) segue sendo quem decidiu; os vinculados ao solicitante vêm à parte
+      aprovador_vinculado: pessoa(aprovadorSol), aprovador_pedido_vinculado: pessoa(porId.get(s.solicitante_id)?.aprovador_ped_id) }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
       anexos, compradores };
   }
   router.get('/sup/solicitacoes/:id', logado(async (req, res) => {
@@ -879,7 +880,7 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
         error: d.solicitacao.status === 'em_aprovacao' ? 'Seu usuário não pode aprovar esta solicitação.' : 'Esta solicitação não está mais em aprovação.' };
     }
     if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
-    const apr = d.solicitacao.aprovador;
+    const apr = d.solicitacao.aprovador_vinculado;
     const lugar = apr && apr.id !== u.id ? ` (no lugar de ${apr.nome})` : '';
     if (acao === 'aprovar') {
       await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });

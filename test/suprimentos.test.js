@@ -472,7 +472,11 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${ap.corpo.id}/excluir`, { confirmacao: 'sc-00001' })).status, 200);
     assert.equal((await chamar('sol', 'GET', `/solicitacoes/${ap.corpo.id}`)).status, 404);
     // pedidos aprovados: a solicitação já está concluída; a NF é anexada à parte
-    assert.equal((await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo.solicitacao.status, 'concluida');
+    const fim = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo.solicitacao;
+    assert.equal(fim.status, 'concluida');
+    // aprovador é o nome de quem decidiu (texto, a tela mostra direto); o vinculado vem em outro campo
+    assert.equal(typeof fim.aprovador, 'string');
+    assert.equal(fim.aprovador_vinculado?.nome !== undefined, true);
     const aprov = (await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos;
     assert.equal(aprov.length, 2);
     assert.ok(aprov.every((p) => !p.nota_chave));

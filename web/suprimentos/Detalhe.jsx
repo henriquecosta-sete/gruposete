@@ -50,7 +50,7 @@ function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
     sol.tipo === 'aplicacao' && ['Equipamento', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
     ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
     ['Solicitante', sol.solicitante || '–'],
-    sol.aprovador && ['Aprovador', sol.aprovador.nome],
+    sol.aprovador_vinculado && ['Aprovador', sol.aprovador_vinculado.nome],
     trocaComprador ? ['Comprador', trocaComprador] : sol.comprador && ['Comprador', sol.comprador],
     sol.origem_numero && ['Origem', `Recotação de itens da ${sol.origem_numero}`],
   ].filter(Boolean);
