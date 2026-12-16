@@ -1179,7 +1179,8 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     let quem;
     try { quem = await validarOutlook(req.get('authorization'), origemPortal(req)); } catch (e) {
       logger.error(`[outlook] token recusado: ${e.message}`);
-      return respostaOutlook(res, 401, 'Nao foi possivel confirmar o seu usuario no Outlook. Use o link do e-mail.');
+      // o motivo curto (sem os dados do token) aparece no Outlook, para saber o que acertar
+      return respostaOutlook(res, 401, `Nao foi possivel confirmar o seu usuario no Outlook (${String(e.message).split(' (')[0]}). Use o link do e-mail.`);
     }
     const { token, acao, comentario, obs } = req.body || {};
     const l = await lerLinkAprovacao(token);

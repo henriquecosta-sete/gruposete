@@ -37,10 +37,12 @@ const b64url = (t) => Buffer.from(String(t).replace(/-/g, '+').replace(/_/g, '/'
 const semBarra = (t) => String(t || '').replace(/\/+$/, '').toLowerCase();
 
 /** Configuração do aplicativo do Entra (variáveis de ambiente, lidas a cada clique). */
-const entraDoAmbiente = () => ({
-  tenant: process.env.OUTLOOK_TENANT_ID || '',
-  publicos: [process.env.OUTLOOK_APP_ID, process.env.OUTLOOK_APP_ID_URI].filter(Boolean),
-});
+// O App ID URI do provedor é sempre api://auth-am-<Provider Id>/<App ID>: montado do OUTLOOK_ORIGINATOR, ele acompanha
+// a troca de provedor mesmo que OUTLOOK_APP_ID_URI tenha ficado com o valor antigo (que também segue aceito)
+const entraDoAmbiente = () => {
+  const { OUTLOOK_TENANT_ID: tenant = '', OUTLOOK_APP_ID: app, OUTLOOK_APP_ID_URI: uri, OUTLOOK_ORIGINATOR: orig } = process.env;
+  return { tenant, publicos: [app, uri, app && orig ? `api://auth-am-${orig}/${app}` : ''].filter(Boolean) };
+};
 
 /**
  * Confere o token do Outlook e devolve { email } de quem clicou (ou lança Error com o motivo e os dados do token,
