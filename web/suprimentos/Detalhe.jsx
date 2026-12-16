@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { COR, s, fmtData, fmtHora, fmtNum, fmtMoeda } from '../comum';
 import { Painel } from '../ui';
 import { DadosMaquina } from './Formulario';
@@ -207,9 +207,12 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
     try { preencher(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { anexo_id: anexoId })); } catch (x) { setErro(x.message); } finally { setSalvando(false); }
   };
   const planilhas = d.cotacao.anexos.filter((x) => x.entidade_id === f.id && /\.xlsx$/i.test(x.nome));
+  const pdfs = d.cotacao.anexos.filter((x) => x.entidade_id === f.id && !/\.xlsx$/i.test(x.nome));
   const salvar = async () => {
     setErro(''); setSalvando(true);
     try {
+      const algum = d.itens.some((i) => precos[i.ordem].situacao === 'nao_tem' || String(precos[i.ordem].preco).trim());
+      if (!algum && arquivo && !window.confirm('Nenhum preço digitado: o arquivo fica anexado, mas o fornecedor continua sem resposta no mapa até os preços serem digitados. Anexar assim mesmo?')) { setSalvando(false); return; }
       await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, {
         arquivo: arquivo || undefined, condicoes: cond,
         precos: d.itens.map((i) => ({ ordem: i.ordem, preco_unitario: precos[i.ordem].situacao === 'nao_tem' ? '' : precos[i.ordem].preco, marca: precos[i.ordem].marca, situacao: precos[i.ordem].situacao || '' }))
@@ -225,6 +228,12 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
       <label style={{ ...s.botao, display: 'inline-block', cursor: 'pointer', marginBottom: 14 }}>{salvando ? 'Lendo…' : 'Enviar arquivo da cotação (planilha ou PDF)'}
         <input type="file" hidden accept=".xlsx,.pdf,.png,.jpg,.jpeg,.doc,.docx,.xls" onChange={enviarPlanilha} />
       </label>
+      {pdfs.length > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '-4px 0 14px' }}>
+          <span style={s.aviso}>Arquivo do fornecedor (abra ao lado e digite os preços abaixo):</span>
+          {pdfs.map((x) => <a key={x.id} href={urlSup(`/anexos/${x.id}`)} target="_blank" rel="noreferrer" style={{ ...botaoPeq, textDecoration: 'none' }}>📎 {x.nome}</a>)}
+        </div>
+      )}
       {planilhas.length > 0 && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '-4px 0 14px' }}>
           <span style={s.aviso}>Planilhas já anexadas:</span>
@@ -513,11 +522,29 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
 
 function Cotacao({ d, eu, aoMudar, setErro, idx }) {
   const c = d.cotacao;
-  const comprador = eu.papeis.includes('comprador') || eu.papeis.includes('admin');
+  const comprador = Boolean(d.acoes.comprar); // o comprador da solicitação (ou gestor/administrador)
   const fechada = c.status === 'fechada';
   const [novo, setNovo] = useState({ nome: '', documento: '', email: '' });
   const [sugestoes, setSugestoes] = useState([]);
   const [listaForn, setListaForn] = useState(false);
+  // a lista de sugestões flutua por cima da página (posição fixa pelo campo): o quadro da seção não a corta
+  const campoForn = useRef(null);
+  const [posLista, setPosLista] = useState(null);
+  const mostraLista = listaForn && novo.nome.trim().length >= 3 && sugestoes.length > 0;
+  useEffect(() => {
+    if (!mostraLista) return undefined;
+    const medir = () => {
+      const r = campoForn.current?.getBoundingClientRect();
+      if (!r) return;
+      const abaixo = window.innerHeight - r.bottom - 12;
+      const alto = Math.min(320, Math.max(abaixo, r.top - 12));
+      setPosLista({ left: r.left, width: r.width, ...(abaixo >= Math.min(220, r.top - 12) ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }), maxHeight: alto });
+    };
+    medir();
+    window.addEventListener('scroll', medir, true);
+    window.addEventListener('resize', medir);
+    return () => { window.removeEventListener('scroll', medir, true); window.removeEventListener('resize', medir); };
+  }, [mostraLista]);
   const [resp, setResp] = useState(null);
   useEffect(() => {
     if (novo.nome.trim().length < 3) { setSugestoes([]); return undefined; }
@@ -557,7 +584,14 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
                     {f.email && <a style={{ ...botaoPeq, textDecoration: 'none' }} href={`mailto:${f.email}?subject=${encodeURIComponent(`Cotação ${c.codigo} - Grupo Sete`)}&body=${encodeURIComponent('Olá,\n\nSegue em anexo a planilha da cotação. Por favor, preencha os preços e as condições e devolva este arquivo.\n\nObrigado.')}`}>E-mail</a>}
                   </div>
                 </td>
-                <td style={tdM}>{Number(f.respondeu) ? <Etiqueta texto={`Respondeu ${fmtData(f.respondido_em)}`} cor={COR.verdeForte} fundo={COR.verdeClaro} /> : <Etiqueta texto="Aguardando" cor="#9a5800" fundo="#fff1dc" />}</td>
+                <td style={tdM}>{Number(f.respondeu) ? <Etiqueta texto={`Respondeu ${fmtData(f.respondido_em)}`} cor={COR.verdeForte} fundo={COR.verdeClaro} />
+                  // arquivo (PDF) recebido, mas os preços ainda não foram digitados: não entra no mapa até digitar
+                  : anexosDe(f.id).length ? (
+                    <button type="button" disabled={!comprador || fechada} onClick={() => setResp(f)} title="O PDF fica anexado; os preços entram no mapa quando forem digitados em Registrar resposta"
+                      style={{ border: 'none', padding: 0, background: 'none', cursor: comprador && !fechada ? 'pointer' : 'default', fontFamily: 'inherit' }}>
+                      <Etiqueta texto="Arquivo recebido · falta digitar os preços" cor="#2853a8" fundo="#e6efff" />
+                    </button>)
+                    : <Etiqueta texto="Aguardando" cor="#9a5800" fundo="#fff1dc" />}</td>
                 <td style={tdM}><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{anexosDe(f.id).map((a) => <a key={a.id} href={urlSup(`/anexos/${a.id}`)} style={{ fontSize: 13, color: '#2853a8' }}>📎 {a.nome}</a>)}</div></td>
                 <td style={{ ...tdM, textAlign: 'right', whiteSpace: 'nowrap' }}>
                   {comprador && !fechada && <><button type="button" style={botaoPeqVerde} onClick={() => setResp(f)}>Registrar resposta</button> <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => remover(f)}>Retirar</button></>}
@@ -569,13 +603,13 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
         </table>
         {comprador && !fechada && (
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <div style={{ ...rotulo, flex: 2, minWidth: 260, position: 'relative' }}>Fornecedor
+            <div ref={campoForn} style={{ ...rotulo, flex: 2, minWidth: 260, position: 'relative' }}>Fornecedor
               <CampoBusca value={novo.nome} placeholder="Buscar fornecedor: nome ou CNPJ (das notas de compra)"
                 onFocus={() => setListaForn(true)} onBlur={() => setTimeout(() => setListaForn(false), 200)}
                 onChange={(e) => { setNovo((n) => ({ ...n, nome: e.target.value })); setListaForn(true); }} />
-              {listaForn && novo.nome.trim().length >= 3 && sugestoes.length > 0 && (
-                <div style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, top: 'calc(100% + 6px)', background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12,
-                  boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 300, overflowY: 'auto', textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
+              {mostraLista && posLista && (
+                <div style={{ position: 'fixed', zIndex: 1000, ...posLista, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12,
+                  boxShadow: '0 12px 30px rgba(0,0,0,0.16)', overflowY: 'auto', textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
                   {sugestoes.map((f, k) => (
                     <button key={`${f.nome}|${f.documento}`} type="button" onMouseDown={() => { setNovo((n) => ({ ...n, nome: f.nome, documento: f.documento || n.documento })); setListaForn(false); }}
                       style={{ display: 'flex', alignItems: 'center', width: '100%', textAlign: 'left', gap: 12, padding: '9px 14px', border: 'none', borderBottom: `1px solid ${COR.linha}`,
