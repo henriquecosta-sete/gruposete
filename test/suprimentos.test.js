@@ -252,6 +252,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
   rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { if (falharEmail) return { ok: false, erro: 'SMTP fora.' }; emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
     validarOutlook: async (auth) => { const m = /^Bearer (\S+@\S+)$/.exec(auth || ''); if (!m) throw new Error('sem token'); return { email: m[1] }; } });
   process.env.OUTLOOK_ORIGINATOR = 'teste-originator';
+  process.env.OUTLOOK_CARTAO = 'sim';
   const linkDe = (para, texto) => { const m = emails.filter((e) => e.para === para && e.assunto.includes(texto)).pop(); return m && new URL(m.html.match(/href="([^"?]+)\?acao=aprovar"/)[1]).pathname.replace('/api/sup', ''); };
   app.use('/api', router);
   const srv = app.listen(0);
@@ -408,6 +409,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(okOutlook.headers.get('card-update-in-body'), 'true');
     assert.match((await okOutlook.json()).body[1].text, /aprovado por apr@x.com/);
     delete process.env.OUTLOOK_ORIGINATOR;
+    delete process.env.OUTLOOK_CARTAO;
     // o histórico diz de onde veio cada decisão
     const hist = (await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo.historico.map((h) => h.acao);
     assert.ok(hist.includes('Solicitação aprovada pelo e-mail no celular (iPhone · Safari)'));

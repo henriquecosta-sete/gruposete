@@ -1005,8 +1005,9 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
         ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
         : r.p.valor_brl != null && F.podeAprovarPedido(u, r.p.valor_brl)));
       const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
-      // Outlook: cartão com Aprovar/Reprovar dentro do e-mail (só com o portal registrado na Microsoft)
-      const originator = process.env.OUTLOOK_ORIGINATOR;
+      // Outlook: cartão com Aprovar/Reprovar em cima do e-mail (portal registrado na Microsoft). Desligado: o e-mail já
+      // tem os botões; liga com OUTLOOK_CARTAO=sim (a rota do clique continua pronta)
+      const originator = process.env.OUTLOOK_CARTAO === 'sim' ? process.env.OUTLOOK_ORIGINATOR : null;
       const solId = tipo === 'solicitacao' ? alvoId : r.p.solicitacao_id;
       const envios = await Promise.all(quem.map(async (u) => {
         const token = crypto.randomBytes(32).toString('base64url');

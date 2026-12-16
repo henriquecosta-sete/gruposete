@@ -197,7 +197,8 @@ aprovação, para quem pediu ou o administrador; no pedido em aprovação, para 
 aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovacao`, `/sup/pedidos/:id/reenviar-aprovacao`). Reenviar o
 mesmo item é travado por 1 minuto (clique duplo).
 
-**Aprovar dentro do Outlook** (`server/outlook.js`): com `OUTLOOK_ORIGINATOR` no ambiente, o e-mail leva também um
+**Aprovar dentro do Outlook** (`server/outlook.js`, **desligado**: o e-mail fica só com os botões dele): com `OUTLOOK_ORIGINATOR` e
+`OUTLOOK_CARTAO=sim` no ambiente, o e-mail leva também um
 cartão (Adaptive Card, "mensagem acionável") só com a decisão, em cima do próprio e-mail (que continua visível, com o
 quadro exatamente como nos outros leitores): Aprovar (na hora) e Reprovar (abre o campo do motivo, obrigatório, e
 "Confirmar reprovação"), que funcionam dentro do Outlook (computador, web e celular) sem abrir página. O clique chega em `POST /sup/email-outlook`
