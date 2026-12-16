@@ -198,9 +198,9 @@ aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovac
 mesmo item é travado por 1 minuto (clique duplo).
 
 **Aprovar dentro do Outlook** (`server/outlook.js`): com `OUTLOOK_ORIGINATOR` no ambiente, o e-mail leva também um
-cartão (Adaptive Card, "mensagem acionável") com o mesmo quadro do e-mail (campos em grade, itens com código e
-observação, total) e os botões Aprovar (na hora) e Reprovar (abre o campo do motivo, obrigatório, e "Confirmar
-reprovação"), que funcionam dentro do Outlook (computador, web e celular) sem abrir página. O clique chega em `POST /sup/email-outlook`
+cartão (Adaptive Card, "mensagem acionável") só com a decisão, em cima do próprio e-mail (que continua visível, com o
+quadro exatamente como nos outros leitores): Aprovar (na hora) e Reprovar (abre o campo do motivo, obrigatório, e
+"Confirmar reprovação"), que funcionam dentro do Outlook (computador, web e celular) sem abrir página. O clique chega em `POST /sup/email-outlook`
 com um token assinado pela Microsoft. Desde 06/2026 é um token do Microsoft Entra (Token Type AAD-OBO) emitido para
 o aplicativo do Entra ligado ao provedor: conferidos assinatura (chaves públicas da Microsoft), organização
 (`OUTLOOK_TENANT_ID`), público (`OUTLOOK_APP_ID` ou `OUTLOOK_APP_ID_URI`), que quem pediu é o serviço de ações da

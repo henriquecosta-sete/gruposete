@@ -1012,7 +1012,7 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
         const token = crypto.randomBytes(32).toString('base64url');
         const hash = hashToken(token);
         await repo.aprovacaoEmail.criar(hash, tipo, alvoId, u.id);
-        const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token, nome: u.nome,
+        const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token,
           acaoUrl: `${origemPortal(req)}${req.baseUrl}/sup/email-outlook`, portalUrl: `${origemPortal(req)}/?tela=suprimentos&sol=${solId}` })) : '';
         const env = await enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token, cartao),
           texto: `${r.titulo}\nAbra para aprovar ou reprovar: ${base}${token}` }, logger);
