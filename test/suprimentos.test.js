@@ -96,7 +96,11 @@ test('Outlook: token da Microsoft conferido (assinatura, emissor, endereço, val
   const r = { titulo: 'Aprovação </script>', secao: 'S', sub: '1 item', dados: [{ rotulo: 'Tipo', valor: 'Estoque' }], linhas: [[1, { codigo: '9', texto: 'Óleo' }, '2 L']] };
   const c = cartaoAprovacao(r, { originator: 'orig', acaoUrl: 'https://p/x', token: 'tok' });
   assert.equal(c.actions[0].type, 'Action.Http');
-  assert.equal(JSON.parse(c.actions[1].body).acao, 'reprovar');
+  assert.equal(c.actions[0].style, 'positive');
+  // Reprovar abre o motivo (obrigatório) e o botão de confirmar
+  assert.equal(c.actions[1].type, 'Action.ShowCard');
+  assert.deepEqual(JSON.parse(c.actions[1].card.actions[0].body), { token: 'tok', acao: 'reprovar', comentario: '{{motivo.value}}' });
+  assert.equal(c.actions[1].card.body[1].isRequired, true);
   assert.ok(!scriptDoCartao(c).slice(0, -9).includes('</script>'));
 });
 

@@ -89,26 +89,52 @@ function criarValidadorOutlook({ buscarChaves = buscadorDeChaves(), buscarChaves
   };
 }
 
-/** Cartão do e-mail: o resumo (campos e itens) e as ações. r: resumoAprovacao; acaoUrl: POST do portal. */
-function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, max = 25 }) {
-  const fatos = r.dados.map((d) => ({ title: d.rotulo, value: [d.valor, d.extra].filter(Boolean).join(' · ') }));
+// cor da prioridade no cartão (as cores do Outlook: attention = vermelho, warning = laranja, accent = azul)
+const COR_PRIORIDADE = { urgente: 'attention', alta: 'warning', normal: 'accent', baixa: 'default' };
+const txt = (t, extra = {}) => ({ type: 'TextBlock', text: String(t == null ? '' : t), wrap: true, ...extra });
+const rotulo = (t) => txt(String(t).toUpperCase(), { size: 'Small', weight: 'Bolder', isSubtle: true, spacing: 'None' });
+
+/**
+ * Cartão do e-mail no Outlook, com o mesmo quadro do e-mail ("Solicitação · itens"): título, campos em grade (2 por
+ * linha; os largos ocupam a linha), observação, itens (#, item com código e observação, quantidade/total) e total.
+ * Ações: Aprovar (na hora) e Reprovar, que abre o campo do motivo (obrigatório) e o botão de confirmar.
+ * r: resumoAprovacao; acaoUrl: POST do portal; nome: quem recebe.
+ */
+function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, nome = '', max = 25 }) {
+  const campo = (d) => ({ type: 'Column', width: 'stretch', items: [
+    rotulo(d.rotulo),
+    txt(d.valor, { weight: 'Bolder', spacing: 'None', ...(d.pill ? { color: COR_PRIORIDADE[d.pill] || 'default' } : {}) }),
+    ...(d.extra ? [txt(d.extra, { size: 'Small', isSubtle: true, spacing: 'None' })] : []),
+  ] });
+  // grade de campos: 2 por linha; campo largo (fornecedor, equipamento) sozinho na linha
+  const linhasCampos = [];
+  let par = [];
+  for (const d of r.dados) {
+    if (d.largo) { if (par.length) linhasCampos.push(par); linhasCampos.push([d]); par = []; continue; }
+    par.push(d);
+    if (par.length === 2) { linhasCampos.push(par); par = []; }
+  }
+  if (par.length) linhasCampos.push(par);
+  const grade = linhasCampos.map((ds, i) => ({ type: 'ColumnSet', spacing: i ? 'Medium' : 'Small',
+    columns: [...ds.map(campo), ...(ds.length === 1 && !ds[0].largo ? [{ type: 'Column', width: 'stretch', items: [] }] : [])] }));
+  const col = (w, items, dir) => ({ type: 'Column', width: w, items, ...(dir ? { horizontalAlignment: 'Right' } : {}) });
+  const cab = r.colunas || [{ t: '#' }, { t: 'Item' }, { t: 'Quantidade', dir: true }];
+  const cabecalho = { type: 'ColumnSet', spacing: 'Medium', columns: [
+    col('30px', [rotulo(cab[0].t)]), col('stretch', [rotulo(cab[1].t)]), col('auto', [{ ...rotulo(cab[2].t), horizontalAlignment: 'Right' }], true)] };
   const itens = r.linhas.slice(0, max).map((l) => {
     const it = l[1] || {};
-    return {
-      type: 'ColumnSet', separator: true, spacing: 'Small',
-      columns: [
-        { type: 'Column', width: 'auto', items: [{ type: 'TextBlock', text: String(l[0]), isSubtle: true }] },
-        { type: 'Column', width: 'stretch', items: [
-          ...(it.codigo ? [{ type: 'TextBlock', text: String(it.codigo), isSubtle: true, size: 'Small', spacing: 'None' }] : []),
-          { type: 'TextBlock', text: String(it.texto || ''), weight: 'Bolder', wrap: true, spacing: 'None' },
-          ...(it.obs ? [{ type: 'TextBlock', text: String(it.obs), isSubtle: true, size: 'Small', wrap: true, spacing: 'None' }] : []),
-        ] },
-        { type: 'Column', width: 'auto', items: [{ type: 'TextBlock', text: String(l[l.length - 1]), horizontalAlignment: 'Right' }] },
-      ],
-    };
+    return { type: 'ColumnSet', separator: true, spacing: 'Small', columns: [
+      col('30px', [txt(l[0], { isSubtle: true })]),
+      col('stretch', [
+        ...(it.codigo ? [txt(it.codigo, { size: 'Small', isSubtle: true, spacing: 'None' })] : []),
+        txt(it.texto, { weight: 'Bolder', spacing: 'None' }),
+        ...(it.obs ? [txt(it.obs, { size: 'Small', isSubtle: true, spacing: 'None' })] : []),
+      ]),
+      col('auto', [txt(l[l.length - 1], { horizontalAlignment: 'Right', wrap: false })], true),
+    ] };
   });
-  const http = (acao, titulo, comentario) => ({
-    type: 'Action.Http', title: titulo, method: 'POST', url: acaoUrl,
+  const http = (acao, titulo, comentario, estilo) => ({
+    type: 'Action.Http', title: titulo, method: 'POST', url: acaoUrl, ...(estilo ? { style: estilo } : {}),
     headers: [{ name: 'Content-Type', value: 'application/json' }],
     body: JSON.stringify({ token, acao, comentario }),
   });
@@ -116,19 +142,32 @@ function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, max = 25 })
     type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     originator, hideOriginalBody: true,
     body: [
-      { type: 'TextBlock', text: 'Portal Grupo Sete · fluxo de compras', isSubtle: true, size: 'Small' },
-      { type: 'TextBlock', text: r.titulo, weight: 'Bolder', size: 'Large', wrap: true, spacing: 'None' },
-      { type: 'TextBlock', text: `${r.secao} · ${r.sub}`, isSubtle: true, spacing: 'None', wrap: true },
-      { type: 'FactSet', facts: fatos },
-      ...(r.observacao ? [{ type: 'TextBlock', text: `Observação: ${r.observacao}`, wrap: true, isSubtle: true }] : []),
+      txt('Portal Grupo Sete · fluxo de compras', { isSubtle: true, size: 'Small' }),
+      txt(r.titulo, { weight: 'Bolder', size: 'Large', spacing: 'None' }),
+      ...(nome ? [txt(`Olá, ${nome}. Este item aguarda a sua aprovação.`, { spacing: 'Small' })] : []),
+      { type: 'Container', style: 'emphasis', spacing: 'Medium', items: [
+        txt(r.secao, { weight: 'Bolder', size: 'Medium' }),
+        txt(r.sub, { isSubtle: true, spacing: 'None' }),
+      ] },
+      { type: 'Container', style: 'emphasis', spacing: 'Small', items: grade },
+      ...(r.observacao ? [txt(`**Observação:** ${r.observacao}`, { isSubtle: true, spacing: 'Medium' })] : []),
+      cabecalho,
       ...itens,
-      ...(r.total ? [{ type: 'TextBlock', text: `Total: ${r.total}`, weight: 'Bolder', horizontalAlignment: 'Right' }] : []),
-      ...(r.linhas.length > max ? [{ type: 'TextBlock', text: `… e mais ${r.linhas.length - max} item(ns): veja no portal.`, isSubtle: true, size: 'Small' }] : []),
-      { type: 'Input.Text', id: 'comentario', placeholder: 'Comentário (obrigatório para reprovar)', isMultiline: true },
+      ...(r.total ? [{ type: 'ColumnSet', separator: true, spacing: 'Small', columns: [
+        col('stretch', [txt('Total', { weight: 'Bolder', horizontalAlignment: 'Right' })]),
+        col('auto', [txt(r.total, { weight: 'Bolder', horizontalAlignment: 'Right', wrap: false })], true)] }] : []),
+      ...(r.linhas.length > max ? [txt(`… e mais ${r.linhas.length - max} item(ns): veja no portal.`, { isSubtle: true, size: 'Small' })] : []),
     ],
     actions: [
-      http('aprovar', 'Aprovar', '{{comentario.value}}'),
-      http('reprovar', 'Reprovar', '{{comentario.value}}'),
+      http('aprovar', 'Aprovar', '', 'positive'),
+      { type: 'Action.ShowCard', title: 'Reprovar', style: 'destructive', card: {
+        type: 'AdaptiveCard',
+        body: [
+          txt('Motivo da reprovação (obrigatório)', { weight: 'Bolder' }),
+          { type: 'Input.Text', id: 'motivo', placeholder: 'Escreva por que está reprovando', isMultiline: true, isRequired: true, errorMessage: 'Escreva o motivo da reprovação.' },
+        ],
+        actions: [http('reprovar', 'Confirmar reprovação', '{{motivo.value}}', 'destructive')],
+      } },
       ...(portalUrl ? [{ type: 'Action.OpenUrl', title: 'Abrir no portal', url: portalUrl }] : []),
     ],
   };

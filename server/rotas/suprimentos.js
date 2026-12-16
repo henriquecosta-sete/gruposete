@@ -1012,7 +1012,7 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
         const token = crypto.randomBytes(32).toString('base64url');
         const hash = hashToken(token);
         await repo.aprovacaoEmail.criar(hash, tipo, alvoId, u.id);
-        const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token,
+        const cartao = originator ? outlook.scriptDoCartao(outlook.cartaoAprovacao(r, { originator, token, nome: u.nome,
           acaoUrl: `${origemPortal(req)}${req.baseUrl}/sup/email-outlook`, portalUrl: `${origemPortal(req)}/?tela=suprimentos&sol=${solId}` })) : '';
         const env = await enviar({ para: u.email, assunto: `${r.titulo}${r.total ? ` · ${r.total}` : ''}`, html: htmlEmail(r, u, base + token, cartao),
           texto: `${r.titulo}\nAbra para aprovar ou reprovar: ${base}${token}` }, logger);
@@ -1117,13 +1117,14 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     if (l.erro) return respostaOutlook(res, 409, l.erro);
     if (String(l.u.email || '').toLowerCase() !== quem.email) return respostaOutlook(res, 403, 'Este e-mail de aprovacao e de outra pessoa.');
     const com = txt(comentario, 1000);
+    if (acao === 'reprovar' && !com) return respostaOutlook(res, 400, 'Escreva o motivo da reprovacao.');
     const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'Outlook') : await decidirPedido(l.r.p, l.u, acao, com, 'Outlook');
     if (r.error) return respostaOutlook(res, r.status, r.error);
     await repo.aprovacaoEmail.usar(l.t.token_hash);
     const feito = acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada');
     const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
     return respostaOutlook(res, 200, `${l.r.codigo} ${feito}.`,
-      outlook.cartaoDecidido(process.env.OUTLOOK_ORIGINATOR, `${acao === 'aprovar' ? '✓' : '✗'} ${l.r.codigo} ${feito} por ${l.u.nome} em ${quando}.${com ? ` Comentário: ${com}` : ''}`));
+      outlook.cartaoDecidido(process.env.OUTLOOK_ORIGINATOR, `${acao === 'aprovar' ? '✓' : '✗'} ${l.r.codigo} ${feito} por ${l.u.nome} em ${quando}.${com ? ` ${acao === 'reprovar' ? 'Motivo' : 'Comentário'}: ${com}` : ''}`));
   }));
 
   router.get('/sup/email/:token', rota(async (req, res) => {
