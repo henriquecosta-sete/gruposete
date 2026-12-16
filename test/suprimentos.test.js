@@ -288,7 +288,10 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
   const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
   const emails = []; // aprovação por e-mail: captura em vez de enviar
   let falharEmail = false;
-  rotasSuprimentos(router, { query, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { if (falharEmail) return { ok: false, erro: 'SMTP fora.' }; emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
+  let atualizacoesNotas = 0; // nota que chega no receptor depois da sincronização do dia
+  const atualizarNotas = async () => { atualizacoesNotas += 1; await query(`INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, valor_total)
+    VALUES ('NF-NOVA', 'nfe', '665906', '2026-12-16', 'Agrosul Maquinas', '11.222.333/0001-44', 99) ON CONFLICT (chave) DO NOTHING`); };
+  rotasSuprimentos(router, { query, atualizarNotas, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { if (falharEmail) return { ok: false, erro: 'SMTP fora.' }; emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
     validarOutlook: async (auth) => { const m = /^Bearer (\S+@\S+)$/.exec(auth || ''); if (!m) throw new Error('sem token'); return { email: m[1] }; } });
   process.env.OUTLOOK_ORIGINATOR = 'teste-originator';
   process.env.OUTLOOK_CARTAO = 'sim';
@@ -761,10 +764,21 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.deepEqual((await chamar('adm', 'GET', '/responsaveis-compra')).corpo.responsaveis.map((x) => x.nome), ['José da Oficina']);
     const achadas = (await chamar('adm', 'GET', '/notas-busca?q=9001')).corpo.notas;
     assert.deepEqual(achadas.map((n) => [n.chave, n.pedido]), [['NF9', null]]);
-    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9' })).status, 400); // sem responsável
-    const pd = await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9', responsavel_id: rc.id, observacao: 'Trator parado na lavoura' });
+    assert.equal(atualizacoesNotas, 0); // achou no banco: não vai à SSCrop
+    assert.deepEqual((await chamar('adm', 'GET', '/notas-busca?q=665906')).corpo.notas.map((n) => n.chave), ['NF-NOVA']); // puxou as recentes
+    assert.equal((await chamar('adm', 'GET', '/notas-busca?q=naoexiste')).corpo.notas.length, 0);
+    assert.equal(atualizacoesNotas, 1); // no máximo a cada 2 min
+    const D = { tipo: 'estoque', ponto_estoque_id: 1 }; // destino do pedido direto
+    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9', ...D })).status, 400); // sem responsável
+    assert.match((await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9', responsavel_id: rc.id })).corpo.error, /destino/); // sem destino
+    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9', responsavel_id: rc.id, tipo: 'aplicacao' })).status, 400); // sem máquina
+    const pd = await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9', responsavel_id: rc.id, observacao: 'Trator parado na lavoura', tipo: 'aplicacao', imobilizado_id: 197708 });
     assert.equal(pd.status, 200);
-    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9', responsavel_id: rc.id })).status, 409); // nota já usada
+    // clicar no pedido direto: cabeçalho, destino (máquina) e itens da nota
+    const dpd = (await chamar('adm', 'GET', `/pedidos/${pd.corpo.id}/detalhe`)).corpo;
+    assert.deepEqual([dpd.pedido.tipo, dpd.pedido.imobilizado_codigo, dpd.itens[0].descricao, dpd.pode_editar], ['aplicacao', 'IMOB0036', 'BATERIA 150AH', true]);
+    assert.match(dpd.pedido.destino, /Aplicação direta · IMOB0036/);
+    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { nota_chave: 'NF9', responsavel_id: rc.id, ...D })).status, 409); // nota já usada
     assert.equal((await chamar('adm', 'GET', '/notas-busca?q=9001')).corpo.notas[0].pedido, pd.corpo.codigo);
     let apr = (await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos;
     const vd = apr.find((x) => x.id === pd.corpo.id);
@@ -773,8 +787,8 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.match(impD, /pedido direto · responsável pela compra: <b>José da Oficina<\/b>/);
     assert.match(impD, /BATERIA 150AH/);
     // digitado antes da nota chegar: fica aprovado, sem NF; a nota é ligada depois
-    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'Borracharia Silva', itens: [] })).status, 400);
-    const pm = await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'Borracharia Silva', itens: [{ descricao: 'Conserto de pneu', quantidade: '2', preco_unitario: '60,00' }] });
+    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'Borracharia Silva', itens: [], ...D })).status, 400);
+    const pm = await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'Borracharia Silva', itens: [{ descricao: 'Conserto de pneu', quantidade: '2', preco_unitario: '60,00' }], ...D });
     apr = (await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos;
     assert.deepEqual([apr.find((x) => x.id === pm.corpo.id).status, Number(apr.find((x) => x.id === pm.corpo.id).valor_total)], ['aprovado', 120]);
     assert.equal((await chamar('adm', 'POST', `/pedidos/${pm.corpo.id}/nota`, { nota_chave: 'NF9' })).status, 409); // a NF9 já está no outro pedido direto
@@ -785,13 +799,17 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.ok(!(await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos.some((x) => x.id === pd.corpo.id));
     // desativar o responsável: some da lista, o pedido continua com o nome
     assert.equal((await chamar('adm', 'POST', `/responsaveis-compra/${rc.id}`, { ativo: false })).status, 200);
-    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'X', itens: [{ descricao: 'y', quantidade: 1, preco_unitario: 1 }] })).status, 400);
+    assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'X', itens: [{ descricao: 'y', quantidade: 1, preco_unitario: 1 }], ...D })).status, 400);
     assert.equal((await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos.find((x) => x.id === pm.corpo.id).responsavel, 'José da Oficina');
     // recebimento e envio: o pedido direto é entregue na fazenda; quem recebeu dá ciência (sem CD nem romaneio)
     let lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pm.corpo.id);
-    assert.deepEqual([lg.direto, lg.no_destino, lg.solicitacao, lg.situacao, lg.destino], [true, true, null, 'a_receber', 'Pedido direto · entregue na fazenda']);
+    assert.deepEqual([lg.direto, lg.no_destino, lg.solicitacao, lg.situacao, lg.destino], [true, true, null, 'a_receber', 'Pedido direto · Estoque · entregue na fazenda']);
+    // acertar o destino do pedido direto (ex.: lançado antes do campo existir)
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${pm.corpo.id}/destino`, { tipo: 'aplicacao', imobilizado_id: 197708 })).status, 403);
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${pm.corpo.id}/destino`, { tipo: 'aplicacao', imobilizado_id: 197708 })).status, 200);
+    assert.match((await chamar('adm', 'GET', `/pedidos/${pm.corpo.id}/detalhe`)).corpo.pedido.destino, /Aplicação direta · IMOB0036/);
     const pc1 = await chamar('cp1', 'POST', '/responsaveis-compra', { nome: 'Maria' });
-    const pdc = await chamar('cp1', 'POST', '/pedidos-diretos', { responsavel_id: pc1.corpo.id, fornecedor: 'Casa do Parafuso', fazenda_id: 1, itens: [{ descricao: 'Parafuso', quantidade: 10, preco_unitario: 1 }] });
+    const pdc = await chamar('cp1', 'POST', '/pedidos-diretos', { responsavel_id: pc1.corpo.id, fornecedor: 'Casa do Parafuso', fazenda_id: 1, itens: [{ descricao: 'Parafuso', quantidade: 10, preco_unitario: 1 }], ...D });
     assert.equal((await chamar('sol', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403);
     assert.equal((await chamar('cp2', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403); // não lançou
     assert.equal((await chamar('cp1', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 6 }] })).status, 200); // quem lançou

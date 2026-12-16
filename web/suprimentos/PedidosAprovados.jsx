@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Painel } from '../ui';
-import { sup, postar, urlSup, temPerm, Etiqueta, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
+import { sup, postar, urlSup, temPerm, TIPO_NOME, Etiqueta, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
 import { JanelaNotas } from './Detalhe';
+import { JanelaDetalheDireto } from './PedidoDireto';
+
 
 const R = (v) => fmtMoeda(v, 'R$');
 
@@ -11,11 +13,12 @@ const R = (v) => fmtMoeda(v, 'R$');
  * aqui (o fluxo da solicitação já terminou na aprovação do pedido).
  */
 /** avisoInicial: pedido direto recém-lançado (a janela fica no topo de Suprimentos, ao lado de "+ Nova solicitação"). */
-export default function PedidosAprovados({ eu, aoAbrir, aoMudar, avisoInicial = '' }) {
+export default function PedidosAprovados({ cadastros, eu, aoAbrir, aoMudar, avisoInicial = '' }) {
   const [lista, setLista] = useState(null);
   const [filtro, setFiltro] = useState(avisoInicial ? 'todos' : 'sem');
   const [busca, setBusca] = useState('');
   const [janela, setJanela] = useState(null); // { p, notas }
+  const [direto, setDireto] = useState(null); // id do pedido direto aberto
   const [aviso, setAviso] = useState(avisoInicial);
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
@@ -72,11 +75,14 @@ export default function PedidosAprovados({ eu, aoAbrir, aoMudar, avisoInicial = 
               const dif = p.nota_chave ? Number(p.nota_valor) - Number(p.valor_brl || p.valor_total) : 0;
               return (
                 <tr key={p.id}>
-                  <td style={tdM}><b>{p.codigo}</b>{p.prioridade && <div style={{ marginTop: 4 }}><EtiquetaPrioridade p={p.prioridade} /></div>}</td>
+                  <td style={tdM}>{p.direto
+                    ? <button type="button" title="Ver o pedido direto" onClick={() => setDireto(p.id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, textDecoration: 'underline', whiteSpace: 'nowrap' }}>{p.codigo}</button>
+                    : <b>{p.codigo}</b>}{p.prioridade && <div style={{ marginTop: 4 }}><EtiquetaPrioridade p={p.prioridade} /></div>}</td>
                   <td style={tdM}>
                     {p.direto ? (
                       <>
-                        <Etiqueta texto="Pedido direto" cor="#2853a8" fundo="#e6efff" />
+                        <button type="button" onClick={() => setDireto(p.id)} style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer' }}><Etiqueta texto="Pedido direto" cor="#2853a8" fundo="#e6efff" /></button>
+                        <div style={{ fontSize: 12, marginTop: 4, color: p.tipo ? COR.suave : '#9a5800', fontWeight: p.tipo ? 400 : 700 }}>{p.tipo === 'aplicacao' ? `🚜 ${p.imobilizado_codigo || ''} · ${p.imobilizado_descricao || ''}` : p.tipo ? TIPO_NOME[p.tipo] : 'Destino não informado'}</div>
                         <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>Responsável pela compra: <b style={{ color: COR.texto }}>{p.responsavel || '–'}</b></div>
                         {p.observacao && <div style={{ fontSize: 12, color: COR.suave }}>{p.observacao}</div>}
                       </>
@@ -110,6 +116,7 @@ export default function PedidosAprovados({ eu, aoAbrir, aoMudar, avisoInicial = 
           </tbody>
         </table>
       )}
+      {direto && <JanelaDetalheDireto id={direto} cadastros={cadastros} aoFechar={() => setDireto(null)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {janela && <JanelaNotas p={janela.p} notas={janela.notas} aoFechar={() => setJanela(null)} aoLigar={(chave) => ligar(janela.p, chave)} />}
     </Painel>
   );

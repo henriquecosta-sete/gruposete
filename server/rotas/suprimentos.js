@@ -106,7 +106,7 @@ function lerRespostaCotacao(buf) {
 }
 
 function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console, enviarEmail: enviar = enviarEmail, intervaloReenvioMs = 60000,
-  validarOutlook = outlook.criarValidadorOutlook() }) {
+  validarOutlook = outlook.criarValidadorOutlook(), atualizarNotas = null }) {
   const logger = { log: (...a) => log.log?.(...a), info: (...a) => log.info?.(...a), error: (...a) => log.error?.(...a) };
   const repo = criarRepoSuprimentos({ query, dialeto });
 
@@ -1437,10 +1437,17 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     return res.json({ ok: true });
   }, ['pedidos_aprovados.editar', 'pedido_direto.incluir']));
   /** Notas do receptor da SSCrop para escolher no pedido direto, com o pedido que já estiver com cada uma. */
+  let ultimaAtualizacaoNotas = 0;
   router.get('/sup/notas-busca', logado(async (req, res) => {
     const t = txt(req.query.q, 80);
     if (!t || t.length < 3) return res.json({ notas: [] });
-    const notas = await repo.buscarNotas(t);
+    let notas = await repo.buscarNotas(t);
+    // Nada achado: a nota pode ter chegado no receptor depois da sincronização do dia. Puxa as recentes da SSCrop
+    // (no máximo a cada 2 min) e procura de novo.
+    if (!notas.length && atualizarNotas && Date.now() - ultimaAtualizacaoNotas > 120000) {
+      ultimaAtualizacaoNotas = Date.now();
+      try { await atualizarNotas(); notas = await repo.buscarNotas(t); } catch (e) { logger.error(`[suprimentos] notas recentes: ${e.message}`); }
+    }
     const comPedido = await Promise.all(notas.map((n) => repo.pedidos.daNota(n.chave)));
     return res.json({ notas: notas.map((n, k) => ({ ...n, pedido: comPedido[k] ? F.numeroFmt('PC', comPedido[k].numero) : null })) });
   }, ['pedidos_aprovados.editar', 'pedido_direto.incluir']));
@@ -1454,13 +1461,29 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
    * nota chegar (fica aprovado e a nota é ligada depois em "Buscar nota fiscal"). Não passa por aprovação: a compra já
    * foi feita; quem lançou fica registrado.
    */
+  /** Destino do pedido direto (como na solicitação): estoque com o ponto, ou aplicação direta com a máquina. → { dados } ou { erro }. */
+  async function destinoDireto(b) {
+    if (b.tipo === 'estoque') {
+      const pto = Number(b.ponto_estoque_id) || null;
+      if (!pto) return { erro: 'Escolha o ponto de estoque para onde vai a compra.' };
+      return { dados: { tipo: 'estoque', ponto_estoque_id: pto, imobilizado_id: null, imobilizado_codigo: null, imobilizado_descricao: null } };
+    }
+    if (b.tipo === 'aplicacao') {
+      const m = b.imobilizado_id ? await repo.maquina(Number(b.imobilizado_id)) : null;
+      if (!m) return { erro: 'Escolha a máquina (imobilizado) onde a compra será aplicada.' };
+      return { dados: { tipo: 'aplicacao', ponto_estoque_id: null, imobilizado_id: m.id, imobilizado_codigo: m.codigo, imobilizado_descricao: m.descricao } };
+    }
+    return { erro: 'Informe o destino: estoque ou aplicação direta (máquina).' };
+  }
   router.post('/sup/pedidos-diretos', logado(async (req, res) => {
     const b = req.body || {};
+    const dest = await destinoDireto(b);
+    if (dest.erro) return res.status(400).json({ error: dest.erro });
     const resp = b.responsavel_id ? await repo.responsaveis.obter(String(b.responsavel_id)) : null;
     if (!resp || !Number(resp.ativo)) return res.status(400).json({ error: 'Escolha (ou cadastre) o responsável pela compra.' });
     const fazendaId = b.fazenda_id ? Number(b.fazenda_id) || null : null;
     const agoraIso = new Date().toISOString();
-    const base = { direto: 1, responsavel_id: resp.id, fazenda_id: fazendaId, observacao: txt(b.observacao, 1000), moeda: 'R$',
+    const base = { direto: 1, responsavel_id: resp.id, fazenda_id: fazendaId, observacao: txt(b.observacao, 1000), moeda: 'R$', ...dest.dados,
       criado_por: req.sup.id, aprovado_por: req.sup.id, aprovado_em: agoraIso };
     let pedido; let itens;
     if (b.nota_chave) {
@@ -1489,6 +1512,26 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     return res.json({ ok: true, id, codigo: F.numeroFmt('PC', p.numero) });
   }, 'pedido_direto.incluir'));
 
+  /** Pedido direto aberto pela lista de Pedidos aprovados: cabeçalho, destino, nota e itens. */
+  router.get('/sup/pedidos/:id/detalhe', logado(async (req, res) => {
+    const p = (await repo.pedidos.diretos()).find((x) => x.id === req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido direto não encontrado.' });
+    const [itens, cad] = await Promise.all([repo.pedidos.itens(p.id), repo.cadastros()]);
+    const nomeEm = (lista, id) => (lista || []).find((x) => String(x.id) === String(id))?.nome || null;
+    return res.json({ pedido: { ...p, codigo: F.numeroFmt('PC', p.numero), fazenda: nomeEm(cad.fazendas, p.fazenda_id), ponto_estoque: nomeEm(cad.pontos_estoque, p.ponto_estoque_id),
+      destino: destinoDe(p, cad).texto }, itens,
+      pode_editar: F.pode(req.sup, 'pedido_direto', 'editar') || F.pode(req.sup, 'pedido_direto', 'incluir') });
+  }, 'pedidos_aprovados.ver'));
+  /** Acerta o destino (e a fazenda) do pedido direto: os lançados antes do destino, ou o que foi escolhido errado. */
+  router.post('/sup/pedidos/:id/destino', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p || !Number(p.direto)) return res.status(404).json({ error: 'Pedido direto não encontrado.' });
+    const b = req.body || {};
+    const dest = await destinoDireto(b);
+    if (dest.erro) return res.status(400).json({ error: dest.erro });
+    await repo.pedidos.atualizar(p.id, { ...dest.dados, fazenda_id: b.fazenda_id ? Number(b.fazenda_id) || null : null });
+    return res.json({ ok: true });
+  }, ['pedido_direto.editar', 'pedido_direto.incluir']));
   router.get('/sup/pedidos/:id/notas', logado(async (req, res) => {
     const p = await repo.pedidos.obter(req.params.id);
     if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
@@ -1526,7 +1569,10 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     if (sol.direto) {
       // pedido direto: o fornecedor entrega na própria fazenda; o recebimento é a entrega (quem recebeu dá ciência)
       const faz = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));
-      return { texto: ['Pedido direto', `entregue na fazenda${faz ? ` ${faz.nome}` : ''}`].join(' · '), noDestino: true };
+      const pto = (cad.pontos_estoque || []).find((x) => String(x.id) === String(sol.ponto_estoque_id));
+      const dest = sol.tipo === 'estoque' ? ['Estoque', pto && pto.nome]
+        : sol.tipo === 'aplicacao' ? ['Aplicação direta', sol.imobilizado_codigo && `${sol.imobilizado_codigo} · ${sol.imobilizado_descricao || ''}`] : [];
+      return { texto: ['Pedido direto', ...dest.filter(Boolean), `entregue na fazenda${faz ? ` ${faz.nome}` : ''}`].join(' · '), noDestino: true };
     }
     const ponto = (cad.pontos_estoque || []).find((x) => String(x.id) === String(sol.ponto_estoque_id));
     const fazenda = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));

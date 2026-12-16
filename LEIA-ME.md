@@ -159,6 +159,11 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    registrada quando a nota chega. Escolhe a nota do receptor da SSCrop (fornecedor, valor e itens vêm dela; fica
    faturado) ou, se ela ainda não chegou, digita fornecedor e itens (fica aprovado; a nota é ligada depois). Campo
    **Responsável pela Compra** cadastrável (nome novo é cadastrado ali mesmo; dá para corrigir ou tirar da lista).
+   **Destino** obrigatório, como na solicitação: Estoque (ponto de estoque, Almoxarifado de início) ou Aplicação
+   direta (máquina/imobilizado). Em Pedidos aprovados, clicar no código do pedido direto abre os detalhes (destino,
+   fazenda, responsável, NF, itens) e "Informar/Alterar destino" (perfil Pedido direto · Editar ou Incluir). A busca da
+   nota, quando não acha nada, puxa na hora da SSCrop as notas dos últimos 3 dias (a nota que chegou no receptor depois
+   da sincronização das 06h), no máximo a cada 2 min. Na ciência do recebimento o nº da NF já vem preenchido.
    Não passa por aprovação (fica registrado quem lançou), e uma nota só fica em um pedido. Em **Recebimento e
    envio** ele aparece como entregue na fazenda escolhida (sem CD nem romaneio): o almoxarife ou quem lançou o
    pedido dá **ciência do recebimento** por item (parcial vale, com divergência descrita); os recebidos ficam na aba

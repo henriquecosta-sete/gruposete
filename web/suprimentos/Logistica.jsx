@@ -25,7 +25,9 @@ export const EtiquetaSituacao = ({ st, mapa = SITUACAO_LOG }) => { const [t, c, 
 /** Conferência do recebimento: por item, com divergência, NF e foto. */
 function JanelaRecebimento({ p, divergencias, aoFechar, aoSalvar }) {
   const [linhas, setLinhas] = useState(() => p.saldos.map((x) => ({ ordem: x.ordem, quantidade: x.a_receber > 0 ? paraCampo(x.a_receber) : '', divergencia: 'ok', observacao: '' })));
-  const [nota, setNota] = useState('');
+  // pedido que já tem a nota fiscal (pedido direto lançado pela nota, ou NF já vinculada): o número vem preenchido
+  const nfDoPedido = p.nota_numero ? `${p.nota_numero}${p.nota_serie ? `-${p.nota_serie}` : ''}` : '';
+  const [nota, setNota] = useState(nfDoPedido);
   const [obs, setObs] = useState('');
   const [arquivo, setArquivo] = useState(null);
   const [erro, setErro] = useState('');
@@ -41,7 +43,7 @@ function JanelaRecebimento({ p, divergencias, aoFechar, aoSalvar }) {
   };
   return (
     <Janela titulo={p.direto ? `Ciência do recebimento · ${p.codigo}` : `Conferir recebimento · ${p.codigo}`}
-      subtitulo={p.direto ? `${p.fornecedor} · ${p.destino}${p.responsavel ? ` · comprou: ${p.responsavel}` : ''}` : `${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`} largura={980} aoFechar={aoFechar}>
+      subtitulo={`${p.direto ? `${p.fornecedor} · ${p.destino}${p.responsavel ? ` · comprou: ${p.responsavel}` : ''}` : `${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`}${nfDoPedido ? ` · NF ${nfDoPedido}` : ''}`} largura={980} aoFechar={aoFechar}>
       <div style={{ ...s.aviso, marginBottom: 10 }}>{p.direto
         ? 'Pedido direto, entregue na fazenda: quem recebeu confirma aqui o que chegou de cada item. Veio só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.'
         : 'Informe o que chegou de cada item. Recebeu só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.'}</div>

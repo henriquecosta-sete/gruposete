@@ -320,8 +320,7 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
 
   // Notas de compra emitidas desde SSCROP_NOTAS_DESDE (filters[g_emission_date]; /nfe_receiveds não aceita o filtro
   // por updated_at, então a lista vem inteira a cada carga). Itens: da lista, só nas notas cujo XML ainda não foi lido.
-  async function notasCompra(marca) {
-    const desde = cfg.notasDesde || '2025-07-01';
+  async function gravarNotasDesde(desde, marca) {
     const comXml = await repo.notasComXml();
     let n = 0;
     for await (const pagina of api.paginar('/nfe_receiveds', { params: { filters: { g_emission_date: desde } } })) {
@@ -336,8 +335,22 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
       n += await repo.gravar('sscrop_notas_compra', pares.map(([, nota]) => nota), marca);
       await repo.gravar('sscrop_notas_itens', pares.map(([r, nota]) => linhaItem(nota.chave, itemServico(r, nota), 'nfse')), marca);
     }
+    return n;
+  }
+  async function notasCompra(marca) {
+    const desde = cfg.notasDesde || '2025-07-01';
+    const n = await gravarNotasDesde(desde, marca);
     await repo.marcarExcluidos('sscrop_notas_compra', marca, { sql: 'emissao >= ?', params: [desde] });
     return n;
+  }
+
+  /**
+   * Só as notas de compra emitidas nos últimos `dias` (a nota que chegou no receptor depois da sincronização do dia):
+   * grava sem marcar as outras como excluídas. Usado pela busca de notas do pedido direto.
+   */
+  async function notasRecentes(dias = 3) {
+    const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
+    return gravarNotasDesde(desde, new Date().toISOString());
   }
 
   // XML das NF-e de compra, uma nota por vez, em segundo plano (não segura a sincronização). Para no primeiro erro
@@ -452,7 +465,7 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
     return emAndamento;
   }
 
-  return { sincronizar, emAndamento: () => Boolean(emAndamento), iniciarXmls, xmlEmAndamento: () => Boolean(xmlEmAndamento) };
+  return { sincronizar, notasRecentes, emAndamento: () => Boolean(emAndamento), iniciarXmls, xmlEmAndamento: () => Boolean(xmlEmAndamento) };
 }
 
 module.exports = { criarSincronizador, criarFiltroSemente, corretoraDe, MAPAS };

@@ -6,7 +6,7 @@ import { sup, postar, entrada, rotulo, botaoPeq, PRIORIDADE_COR, PRIORIDADE_NOME
 const TIPO_SISTEMA = { I: 'Insumo', F: 'Combustível', O: 'Outros' };
 // padrões da solicitação nova (pelo nome no cadastro da SSCrop)
 const FAZENDA_PADRAO = /^fazenda prata$/i;
-const PONTO_PADRAO = /^almoxarifado$/i;
+export const PONTO_PADRAO = /^almoxarifado$/i;
 export const TIPO_MAQUINA = { M: 'Máquina', I: 'Implemento', C: 'Veículo', O: 'Outros', T: 'Terceiro' };
 
 /** Dados da máquina: marca, chassi/placa e ano de fabricação (o que tiver no cadastro). */
@@ -54,7 +54,7 @@ function ItemEscolhido({ n, it, aoMudar, aoTirar }) {
 }
 
 /** Campo do imobilizado (máquina) da SSCrop: busca por código, descrição, marca ou chassi. */
-function CampoImobilizado({ valor, aoMudar }) {
+export function CampoImobilizado({ valor, aoMudar }) {
   const [busca, setBusca] = useState('');
   const [lista, setLista] = useState([]);
   const [aberto, setAberto] = useState(false);

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
-import { sup, postar, Janela, entrada, rotulo, botaoPeq, tdM } from './base';
+import { sup, postar, Janela, entrada, rotulo, botaoPeq, tdM, TIPO_NOME, Etiqueta } from './base';
+import { CampoImobilizado, PONTO_PADRAO } from './Formulario';
 
 /**
  * Pedido direto: compra feita fora do fluxo (ninguém abriu solicitação nem cotação), registrada quando a nota chega
@@ -68,6 +69,42 @@ export function CampoResponsavel({ valor, aoMudar, setErro }) {
   );
 }
 
+/** Destino da compra (como na solicitação): estoque com o ponto de estoque, ou aplicação direta na máquina. */
+const pontoPadrao = (cad) => (cad?.pontos_estoque || []).find((x) => PONTO_PADRAO.test(String(x.nome).trim()))?.id || '';
+export function CamposDestino({ cadastros, valor, aoMudar }) {
+  const escolha = (ativo) => ({ flex: 1, height: 40, borderRadius: 10, border: `1.5px solid ${ativo ? COR.verde : COR.borda}`, background: ativo ? COR.verdeClaro : '#fff',
+    color: ativo ? COR.verdeForte : COR.texto, fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' });
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12, alignItems: 'end' }}>
+        <div style={rotulo}>Destino
+          <div style={{ display: 'flex', gap: 8 }}>
+            {Object.entries(TIPO_NOME).map(([k, v]) => <button key={k} type="button" style={escolha(valor.tipo === k)} onClick={() => aoMudar({ ...valor, tipo: k, ponto_estoque_id: valor.ponto_estoque_id || pontoPadrao(cadastros) })}>{v}</button>)}
+          </div>
+        </div>
+        {valor.tipo === 'estoque' && (
+          <label style={rotulo}>Ponto de estoque
+            <select style={entrada} value={valor.ponto_estoque_id || ''} onChange={(e) => aoMudar({ ...valor, ponto_estoque_id: e.target.value })}>
+              <option value="">—</option>
+              {(cadastros?.pontos_estoque || []).map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {valor.tipo === 'aplicacao' && (
+        <div style={{ ...rotulo, gap: 8 }}>Imobilizado · máquina onde será aplicado
+          <CampoImobilizado valor={valor.imob} aoMudar={(m) => aoMudar({ ...valor, imob: m })} />
+        </div>
+      )}
+    </div>
+  );
+}
+/** Corpo do destino para o servidor. */
+const corpoDestino = (d) => ({ tipo: d.tipo, ponto_estoque_id: d.tipo === 'estoque' ? d.ponto_estoque_id || null : null, imobilizado_id: d.tipo === 'aplicacao' && d.imob ? d.imob.id : null });
+/** O que falta escolher no destino ('' = completo). */
+const faltaDestino = (d) => (!d.tipo ? 'Escolha o destino: estoque ou aplicação direta.' : d.tipo === 'estoque' && !d.ponto_estoque_id ? 'Escolha o ponto de estoque.'
+  : d.tipo === 'aplicacao' && !d.imob ? 'Escolha a máquina (imobilizado) onde será aplicado.' : '');
+
 const itemVazio = () => ({ descricao: '', quantidade: '1', unidade: 'UN', preco_unitario: '' });
 const num = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.')) || 0;
 
@@ -78,6 +115,7 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
   const [nota, setNota] = useState(null);
   const [form, setForm] = useState({ responsavel_id: '', fazenda_id: '', observacao: '', fornecedor: '', documento: '' });
   const [itens, setItens] = useState([itemVazio()]);
+  const [destino, setDestino] = useState(() => ({ tipo: 'estoque', ponto_estoque_id: pontoPadrao(cadastros), imob: null }));
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const mudar = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -93,9 +131,10 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
     setErro('');
     if (!form.responsavel_id) { setErro('Escolha (ou cadastre) o responsável pela compra.'); return; }
     if (modo === 'nota' && !nota) { setErro('Escolha a nota fiscal, ou use "A nota ainda não chegou".'); return; }
+    if (faltaDestino(destino)) { setErro(faltaDestino(destino)); return; }
     setSalvando(true);
     try {
-      const corpo = { responsavel_id: form.responsavel_id, fazenda_id: form.fazenda_id || null, observacao: form.observacao };
+      const corpo = { responsavel_id: form.responsavel_id, fazenda_id: form.fazenda_id || null, observacao: form.observacao, ...corpoDestino(destino) };
       const r = await postar('/pedidos-diretos', modo === 'nota' ? { ...corpo, nota_chave: nota.chave }
         : { ...corpo, fornecedor: form.fornecedor, documento: form.documento, itens: itens.filter((i) => i.descricao.trim()) });
       aoCriar(r);
@@ -200,11 +239,85 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
           </select>
         </label>
       </div>
+      <div style={{ marginTop: 12 }}><CamposDestino cadastros={cadastros} valor={destino} aoMudar={setDestino} /></div>
       <label style={{ ...rotulo, marginTop: 12 }}>Observação (por que foi compra direta, para que foi)<input style={entrada} value={form.observacao} onChange={(e) => mudar('observacao', e.target.value)} /></label>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
         <button type="button" style={s.botaoSec} onClick={aoFechar}>Cancelar</button>
         <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Lançando…' : 'Lançar pedido direto'}</button>
       </div>
+    </Janela>
+  );
+}
+
+/** Pedido direto aberto pela lista: quem comprou, destino (estoque ou máquina), nota e itens; acerta o destino. */
+export function JanelaDetalheDireto({ id, cadastros, aoFechar, aoMudar }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState('');
+  const [editar, setEditar] = useState(null); // { destino, fazenda_id }
+  const carregar = () => sup(`/pedidos/${id}/detalhe`).then(setD).catch((e) => setErro(e.message));
+  useEffect(() => { carregar(); }, [id]);
+  const salvar = async () => {
+    const falta = faltaDestino(editar.destino);
+    if (falta) { setErro(falta); return; }
+    setErro('');
+    try { await postar(`/pedidos/${id}/destino`, { ...corpoDestino(editar.destino), fazenda_id: editar.fazenda_id || null }); setEditar(null); carregar(); aoMudar?.(); } catch (x) { setErro(x.message); }
+  };
+  const p = d?.pedido;
+  const campo = (rot, valor) => (
+    <div><div style={{ fontSize: 11.5, fontWeight: 700, color: COR.suave, textTransform: 'uppercase', letterSpacing: 0.5 }}>{rot}</div><div style={{ fontSize: 14, marginTop: 2 }}>{valor || '–'}</div></div>
+  );
+  return (
+    <Janela titulo={p ? `Pedido direto · ${p.codigo}` : 'Pedido direto'} subtitulo={p ? `${p.fornecedor}${p.documento ? ` · ${p.documento}` : ''}` : ''} largura={900} aoFechar={aoFechar}>
+      {erro && <div style={s.erro}>{erro}</div>}
+      {!d ? (!erro && 'Carregando…') : (
+        <>
+          <div style={{ background: COR.fundo, borderRadius: 12, padding: '14px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
+            {campo('Destino', p.tipo ? <b>{TIPO_NOME[p.tipo]}</b> : <span style={{ color: '#9a5800', fontWeight: 700 }}>não informado</span>)}
+            {p.tipo === 'estoque' && campo('Ponto de estoque', p.ponto_estoque)}
+            {p.tipo === 'aplicacao' && campo('Máquina (imobilizado)', p.imobilizado_codigo && `${p.imobilizado_codigo} · ${p.imobilizado_descricao || ''}`)}
+            {campo('Fazenda', p.fazenda)}
+            {campo('Responsável pela compra', p.responsavel)}
+            {campo('Lançado', `${fmtData(p.aprovado_em)} por ${p.aprovador || '–'}`)}
+            {campo('Nota fiscal', p.nota_numero ? <Etiqueta texto={`NF ${p.nota_numero}${p.nota_serie ? `-${p.nota_serie}` : ''}`} cor={COR.verdeForte} fundo={COR.verdeClaro} /> : 'ainda sem NF')}
+            {campo('Valor', <b>{fmtMoeda(p.valor_total, 'R$')}</b>)}
+          </div>
+          {p.observacao && <div style={{ ...s.aviso, marginTop: 10 }}><b>Observação:</b> {p.observacao}</div>}
+          {d.pode_editar && !editar && (
+            <div style={{ marginTop: 10 }}><button type="button" style={botaoPeq} onClick={() => setEditar({ fazenda_id: p.fazenda_id || '',
+              destino: { tipo: p.tipo || 'estoque', ponto_estoque_id: p.ponto_estoque_id || '', imob: p.imobilizado_id ? { id: p.imobilizado_id, codigo: p.imobilizado_codigo, descricao: p.imobilizado_descricao } : null } })}>
+              {p.tipo ? 'Alterar destino' : 'Informar destino'}</button></div>
+          )}
+          {editar && (
+            <div style={{ border: `1px solid ${COR.borda}`, borderRadius: 12, padding: 14, marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <CamposDestino cadastros={cadastros} valor={editar.destino} aoMudar={(v) => setEditar({ ...editar, destino: v })} />
+              <label style={{ ...rotulo, maxWidth: 320 }}>Fazenda
+                <select style={entrada} value={editar.fazenda_id} onChange={(e) => setEditar({ ...editar, fazenda_id: e.target.value })}>
+                  <option value="">—</option>
+                  {(cadastros?.fazendas || []).map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+                </select>
+              </label>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button type="button" style={s.botaoSec} onClick={() => setEditar(null)}>Cancelar</button>
+                <button type="button" style={s.botao} onClick={salvar}>Salvar destino</button>
+              </div>
+            </div>
+          )}
+          <table style={{ ...s.tabela, marginTop: 14 }}>
+            <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={{ ...s.th, textAlign: 'right' }}>Valor unitário</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+            <tbody>
+              {d.itens.map((i, k) => (
+                <tr key={k}>
+                  <td style={tdM}>{k + 1}</td>
+                  <td style={tdM}>{i.codigo && <div style={{ fontSize: 12, color: COR.suave }}>{i.codigo}</div>}<b>{i.descricao}</b></td>
+                  <td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, Number.isInteger(Number(i.quantidade)) ? 0 : 2)} {i.unidade}</td>
+                  <td style={{ ...tdM, ...s.num }}>{fmtMoeda(i.preco_unitario, 'R$')}</td>
+                  <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{fmtMoeda(Number(i.quantidade) * Number(i.preco_unitario), 'R$')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
     </Janela>
   );
 }

@@ -928,3 +928,9 @@ CREATE TABLE IF NOT EXISTS sup_perfis (
   criado_em          VARCHAR(30)
 );
 ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS perfis VARCHAR(500);
+-- Pedido direto: destino como na solicitação (estoque: ponto de estoque; aplicação direta: imobilizado/máquina da SSCrop)
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS tipo VARCHAR(20);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS ponto_estoque_id BIGINT;
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS imobilizado_id BIGINT;
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS imobilizado_codigo VARCHAR(40);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS imobilizado_descricao VARCHAR(255);
