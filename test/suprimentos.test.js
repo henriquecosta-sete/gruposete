@@ -121,6 +121,28 @@ test('mapa: "não tem", similar e total equalizado', () => {
   assert.equal(f2.total_equalizado_brl, 112); // faltou só o item 3, sem preço de ninguém
 });
 
+test('compradores: quem mexe na compra e para quem vai a etapa', () => {
+  const c1 = { id: 'c1', papeis: 'comprador' }; const c2 = { id: 'c2', papeis: 'comprador' };
+  const gst = { id: 'g', papeis: 'comprador,gestor_compras' }; const so = { id: 's', papeis: 'gestor_compras' };
+  assert.equal(F.compradorPode(c1, null), true); // fila livre
+  assert.equal(F.compradorPode(c1, 'c1'), true);
+  assert.equal(F.compradorPode(c2, 'c1'), false);
+  assert.equal(F.compradorPode(gst, 'c1'), true);
+  assert.equal(F.compradorPode(so, null), false); // gestor sem papel de comprador só troca, não cota
+  const card = (etapa, comprador_id) => ({ etapa, status: 'aprovada', solicitante_id: 'x', comprador_id });
+  assert.equal(F.acaoPara(c1, card('cotar', 'c1')), 'Abrir a cotação');
+  assert.equal(F.acaoPara(c2, card('cotar', 'c1')), null);
+  assert.equal(F.acaoPara(c2, card('cotar', null)), 'Abrir a cotação');
+  assert.equal(F.acaoPara(gst, card('mapa', 'c1')), null); // o gestor não recebe a etapa dos outros
+  // categoria com mais itens (empate: a do primeiro item); comprador inativo é ignorado
+  const cat = new Map([[1, 10], [2, 20], [3, 20]]);
+  const itens = [{ ordem: 1, item_id: 1 }, { ordem: 2, item_id: 2 }, { ordem: 3, item_id: 3 }, { ordem: 4, item_id: null }];
+  assert.equal(F.compradorPorCategoria(itens, cat, [{ categoria_id: 10, usuario_id: 'c1' }, { categoria_id: 20, usuario_id: 'c2' }], ['c1', 'c2']), 'c2');
+  assert.equal(F.compradorPorCategoria(itens, cat, [{ categoria_id: 10, usuario_id: 'c1' }, { categoria_id: 20, usuario_id: 'c2' }], ['c1']), 'c1');
+  assert.equal(F.compradorPorCategoria(itens.slice(1, 2).concat([{ ordem: 1, item_id: 1 }]), cat, [{ categoria_id: 10, usuario_id: 'c1' }, { categoria_id: 20, usuario_id: 'c2' }], ['c1', 'c2']), 'c1'); // empate: o primeiro item
+  assert.equal(F.compradorPorCategoria([{ ordem: 1, item_id: null }], cat, [], ['c1']), null);
+});
+
 test('etapas do painel', () => {
   assert.equal(F.etapaDe({ status: 'rascunho' }), 'rascunho');
   assert.equal(F.etapaDe({ status: 'em_aprovacao' }), 'aprovacao');
@@ -424,6 +446,52 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const mapaPdf = (await chamar('adm', 'GET', `/cotacoes/${c3}/mapa`)).corpo.toString();
     assert.match(mapaPdf, /não tem/);
     assert.match(mapaPdf, /similar/);
+
+    // mais de um comprador: pela categoria dos itens ou quem abrir primeiro; o gestor de compras troca
+    await query(`INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema) VALUES (500, 'PEÇAS', 1, 1, 'I')`);
+    await query(`INSERT INTO sscrop_tipos_despesa (id, nome, categoria_id, e_categoria, ativo, tipo_sistema) VALUES (501, 'FILTRO DE AR', 500, 0, 1, 'I')`);
+    for (const [email, papeis] of [['cp1@x.com', ['comprador']], ['cp2@x.com', ['comprador']], ['gst@x.com', ['gestor_compras']]]) {
+      assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: email.split('@')[0], email, senha: '123456', papeis })).status, 200);
+      assert.equal((await chamar(email.split('@')[0], 'POST', '/entrar', { email, senha: '123456' })).status, 200);
+    }
+    const dist = (await chamar('adm', 'GET', '/distribuicao')).corpo;
+    assert.equal(dist.modo, 'primeiro'); // padrão
+    assert.equal(dist.categorias.find((c) => c.id === 500).n_itens, 1);
+    const id1 = dist.compradores.find((x) => x.nome === 'cp1').id;
+    const id2 = dist.compradores.find((x) => x.nome === 'cp2').id;
+    assert.ok(!dist.compradores.some((x) => x.nome === 'gst'));
+    assert.equal((await chamar('gst', 'GET', '/distribuicao')).status, 403); // configuração: só o administrador
+    assert.equal((await chamar('adm', 'POST', '/distribuicao', { modo: 'categoria', regras: [{ categoria_id: 500, usuario_id: 'nao-e-comprador' }] })).status, 400);
+    assert.equal((await chamar('adm', 'POST', '/distribuicao', { modo: 'categoria', regras: [{ categoria_id: 500, usuario_id: id1 }] })).status, 200);
+    const s4 = (await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true, itens: [{ item_id: 501, descricao: 'FILTRO DE AR', quantidade: 2 }] })).corpo.id;
+    assert.equal((await chamar('adm', 'POST', `/solicitacoes/${s4}/acao`, { acao: 'aprovar' })).status, 200);
+    let d4 = (await chamar('cp1', 'GET', `/solicitacoes/${s4}`)).corpo;
+    assert.equal(d4.solicitacao.comprador, 'cp1');
+    assert.ok(d4.historico.some((h) => /Encaminhada ao comprador cp1/.test(h.acao)));
+    const acaoDe = async (quem, sid) => (await chamar(quem, 'GET', '/painel')).corpo.cards.find((c) => c.id === sid).acao;
+    assert.equal(await acaoDe('cp1', s4), 'Abrir a cotação');
+    assert.equal(await acaoDe('cp2', s4), null);
+    assert.equal((await chamar('cp2', 'POST', `/solicitacoes/${s4}/cotacao`, {})).status, 409);
+    const c4 = (await chamar('cp1', 'POST', `/solicitacoes/${s4}/cotacao`, {})).corpo.id;
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores`, { nome: 'Forn' })).status, 403);
+    // troca: só o gestor de compras
+    assert.equal((await chamar('cp1', 'POST', `/solicitacoes/${s4}/comprador`, { usuario_id: id2 })).status, 403);
+    assert.equal((await chamar('gst', 'POST', `/solicitacoes/${s4}/comprador`, { usuario_id: 'outro' })).status, 400);
+    assert.equal((await chamar('gst', 'GET', `/solicitacoes/${s4}`)).corpo.compradores.some((x) => x.id === id2), true);
+    assert.equal((await chamar('gst', 'POST', `/solicitacoes/${s4}/comprador`, { usuario_id: id2, motivo: 'férias' })).status, 200);
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores`, { nome: 'Forn' })).status, 200);
+    assert.equal((await chamar('cp1', 'POST', `/cotacoes/${c4}/fornecedores`, { nome: 'Outro' })).status, 403);
+    d4 = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
+    assert.equal(d4.cotacao.comprador_id, id2);
+    assert.ok(d4.historico.some((h) => h.acao === 'Comprador alterado de cp1 para cp2' && h.comentario === 'férias'));
+    // quem abrir primeiro: fila livre até um comprador abrir a cotação
+    assert.equal((await chamar('adm', 'POST', '/distribuicao', { modo: 'primeiro', regras: [{ categoria_id: 500, usuario_id: id1 }] })).status, 200);
+    const s5 = (await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true, itens: [{ item_id: 501, descricao: 'FILTRO DE AR', quantidade: 1 }] })).corpo.id;
+    assert.equal((await chamar('adm', 'POST', `/solicitacoes/${s5}/acao`, { acao: 'aprovar' })).status, 200);
+    assert.deepEqual([await acaoDe('cp1', s5), await acaoDe('cp2', s5)], ['Abrir a cotação', 'Abrir a cotação']);
+    assert.equal((await chamar('cp2', 'POST', `/solicitacoes/${s5}/cotacao`, {})).status, 200);
+    assert.deepEqual([await acaoDe('cp1', s5), await acaoDe('cp2', s5)], [null, 'Lançar as propostas']);
+    assert.ok((await chamar('cp2', 'GET', `/solicitacoes/${s5}`)).corpo.historico.some((h) => /cp2 assumiu a compra/.test(h.acao)));
   } finally {
     srv.close();
     await db.close();

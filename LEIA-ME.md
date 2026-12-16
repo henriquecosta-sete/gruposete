@@ -115,6 +115,11 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    marca, chassi/placa e ano de fabricação (vêm no bloco `machine` dos tipos de despesa do grupo Máquinas; também saem na
    planilha e no PDF da cotação para o fornecedor). Rascunho → enviar para aprovação.
 2. **Aprovação** por quem tem o papel (não aprova a própria, salvo administrador). Reprovada volta ao solicitante.
+   **Para qual comprador vai** (Usuários › Distribuição entre compradores, só o administrador escolhe o modo):
+   **quem abrir a cotação primeiro** (padrão: fila livre, todos os compradores veem; quem abre assume) ou **pela
+   categoria dos itens** (cada categoria da SSCrop tem um comprador; vale a categoria com mais itens, empate: a do
+   primeiro item; sem regra: fila livre). A compra fica só com o comprador dela (cotação, mapa, pedidos); o papel
+   **Gestor de compras** troca o comprador no detalhe da solicitação, com o motivo no histórico.
 3. **Cotação** (comprador): inclui os fornecedores (sugere os das notas de compra, com CNPJ) e baixa para cada um a
    **planilha** (Excel com as células amarelas para preço, marca e condições, e um código oculto
    `COT:<cotação>:<fornecedor>`) ou o **PDF** (página para imprimir). A resposta: subir a planilha devolvida (lida

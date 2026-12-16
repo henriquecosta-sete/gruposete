@@ -76,6 +76,64 @@ function Cadastro({ eu }) {
   );
 }
 
+/** Para qual comprador vai a solicitação aprovada: pela categoria dos itens ou para quem abrir a cotação primeiro. */
+function Distribuicao() {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState('');
+  const [ok, setOk] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const carregar = () => sup('/distribuicao').then((x) => setD({ ...x, mapa: Object.fromEntries(x.regras.map((r) => [r.categoria_id, r.usuario_id])) })).catch((e) => setErro(e.message));
+  useEffect(() => { carregar(); }, []);
+  if (!d) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel>;
+  const salvar = async () => {
+    setErro(''); setOk(''); setSalvando(true);
+    try {
+      await postar('/distribuicao', { modo: d.modo, regras: Object.entries(d.mapa).filter(([, u]) => u).map(([categoria_id, usuario_id]) => ({ categoria_id: Number(categoria_id), usuario_id })) });
+      setOk('Distribuição salva. Vale para as próximas solicitações aprovadas.');
+    } catch (x) { setErro(x.message); } finally { setSalvando(false); }
+  };
+  const semRegra = d.categorias.filter((c) => !d.mapa[c.id]).length;
+  return (
+    <Painel titulo="Distribuição entre compradores" subtitulo="Para quem vai a solicitação aprovada. Sem comprador definido, ela fica na fila livre: qualquer comprador abre a cotação e assume a compra. O papel Gestor de compras troca o comprador de uma solicitação.">
+      {erro && <div style={s.erro}>{erro}</div>}
+      {ok && <div style={{ ...s.erro, background: COR.verdeClaro, color: COR.verdeForte }}>{ok}</div>}
+      <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', marginBottom: 14 }}>
+        {Object.entries(d.modos).map(([k, v]) => (
+          <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14, fontWeight: d.modo === k ? 700 : 400, cursor: 'pointer' }}>
+            <input type="radio" name="modo-dist" checked={d.modo === k} onChange={() => setD({ ...d, modo: k })} />{v}
+          </label>
+        ))}
+      </div>
+      {!d.compradores.length && <div style={{ ...s.aviso, marginBottom: 10 }}>Nenhum usuário ativo com o papel Comprador.</div>}
+      {d.modo === 'categoria' && (
+        <>
+          <div style={{ ...s.aviso, marginBottom: 8 }}>A solicitação vai para o comprador da categoria com mais itens (empate: a do primeiro item). Itens livres, fora do cadastro, ou categoria sem comprador: fila livre.{semRegra ? ` ${semRegra} categoria(s) sem comprador.` : ''}</div>
+          <table style={s.tabela}>
+            <thead><tr><th style={s.th}>Categoria (SSCrop)</th><th style={{ ...s.th, textAlign: 'right' }}>Itens</th><th style={s.th}>Comprador</th></tr></thead>
+            <tbody>
+              {d.categorias.map((c) => (
+                <tr key={c.id}>
+                  <td style={tdM}>{c.nome}</td>
+                  <td style={{ ...tdM, ...s.num }}>{c.n_itens}</td>
+                  <td style={tdM}>
+                    <select style={{ ...entrada, minWidth: 220 }} value={d.mapa[c.id] || ''} onChange={(e) => setD({ ...d, mapa: { ...d.mapa, [c.id]: e.target.value } })}>
+                      <option value="">Fila livre</option>
+                      {d.compradores.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Salvando…' : 'Salvar distribuição'}</button>
+      </div>
+    </Painel>
+  );
+}
+
 export default function Usuarios() {
   const [sessao, setSessao] = useState(null);
   const [erro, setErro] = useState('');
@@ -93,7 +151,7 @@ export default function Usuarios() {
       {!sessao ? (erro ? <div style={s.erro}>{erro}</div> : 'Carregando…')
         : !eu ? <Entrar configurar={sessao.configurar} aoEntrar={carregarSessao} titulo="Entre como administrador" />
           : !eu.papeis.includes('admin') ? <div style={s.erro}>Só o administrador cadastra usuários.</div>
-            : <Cadastro eu={eu} />}
+            : <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}><Cadastro eu={eu} /><Distribuicao /></div>}
     </div>
   );
 }

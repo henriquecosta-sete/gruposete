@@ -208,7 +208,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       const ps = peds.filter((p) => p.solicitacao_id === s.id);
       const ativos = ps.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
       return { id: s.id, numero: F.numeroFmt('SC', s.numero), status: s.status, etapa: F.etapaDe(s, cot, ps), tipo: s.tipo, prioridade: s.prioridade,
-        solicitante: s.solicitante, solicitante_id: s.solicitante_id, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
+        solicitante: s.solicitante, solicitante_id: s.solicitante_id, comprador_id: s.comprador_id || null, comprador: s.comprador || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
         desde: desde.get(s.id) || s.criado_em, imobilizado: s.imobilizado_codigo ? `${s.imobilizado_codigo} · ${s.imobilizado_descricao || ''}` : null, cotacao: cot ? F.numeroFmt('CT', cot.numero) : null,
         pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0 })),
         valor_brl: ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0) };
@@ -230,6 +230,55 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
         imobilizado: c.imobilizado, valor_brl: c.valor_brl }));
     res.json({ total: itens.length, itens });
   }));
+
+  // --- distribuição entre compradores
+  /** Usuários ativos com o papel de comprador (explícito): [{ id, nome }]. */
+  const compradoresAtivos = async () => (await repo.usuarios.listar())
+    .filter((x) => Number(x.ativo) !== 0 && F.papeisDe(x).has('comprador')).map((x) => ({ id: x.id, nome: x.nome }));
+  const modoDistribuicao = async () => ((await repo.config.obter('distribuicao_modo')) === 'categoria' ? 'categoria' : 'primeiro');
+  /** Modo "categoria": ao aprovar, a solicitação vai para o comprador da categoria dos itens (sem regra: fila livre). */
+  async function distribuirPorCategoria(id) {
+    if ((await modoDistribuicao()) !== 'categoria') return null;
+    const [itens, regras, compradores] = await Promise.all([repo.solicitacoes.itens(id), repo.distribuicao.regras(), compradoresAtivos()]);
+    const cat = await repo.distribuicao.categoriaDosItens(itens.map((i) => i.item_id));
+    const cid = F.compradorPorCategoria(itens, cat, regras, compradores.map((x) => x.id));
+    if (!cid) return null;
+    await repo.solicitacoes.atualizar(id, { comprador_id: cid });
+    return compradores.find((x) => x.id === cid);
+  }
+
+  router.get('/sup/distribuicao', logado(async (req, res) => {
+    const [modo, categorias, regras, compradores] = await Promise.all([modoDistribuicao(), repo.distribuicao.categorias(), repo.distribuicao.regras(), compradoresAtivos()]);
+    res.json({ modo, modos: F.MODOS_DISTRIBUICAO, categorias: categorias.map((c) => ({ id: Number(c.id), nome: c.nome, n_itens: Number(c.n_itens) || 0 })),
+      regras: regras.map((x) => ({ categoria_id: Number(x.categoria_id), usuario_id: x.usuario_id })), compradores });
+  }, 'admin'));
+  router.post('/sup/distribuicao', logado(async (req, res) => {
+    const modo = req.body?.modo;
+    if (!F.MODOS_DISTRIBUICAO[modo]) return res.status(400).json({ error: 'Modo de distribuição inválido.' });
+    const ids = new Set((await compradoresAtivos()).map((x) => x.id));
+    const regras = (Array.isArray(req.body.regras) ? req.body.regras : [])
+      .map((x) => ({ categoria_id: Number(x.categoria_id), usuario_id: txt(x.usuario_id, 40) }))
+      .filter((x) => Number.isFinite(x.categoria_id) && x.usuario_id);
+    if (regras.some((x) => !ids.has(x.usuario_id))) return res.status(400).json({ error: 'Só um comprador ativo pode cuidar de uma categoria.' });
+    await repo.config.gravar('distribuicao_modo', modo);
+    await repo.distribuicao.gravarRegras([...new Map(regras.map((x) => [x.categoria_id, x])).values()]);
+    return res.json({ ok: true });
+  }, 'admin'));
+
+  /** Troca o comprador da solicitação (e da cotação, se aberta): papel de gestor de compras. usuario_id vazio: fila livre. */
+  router.post('/sup/solicitacoes/:id/comprador', logado(async (req, res) => {
+    const d = await detalhe(req.params.id, req.sup);
+    if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    if (!d.acoes.trocar_comprador) return res.status(409).json({ error: 'O comprador só muda com a solicitação aprovada, em cotação ou em pedido.' });
+    const novo = txt(req.body?.usuario_id, 40) || null;
+    const alvo = novo ? (d.compradores || []).find((x) => x.id === novo) : null;
+    if (novo && !alvo) return res.status(400).json({ error: 'Escolha um comprador ativo.' });
+    if ((d.solicitacao.comprador_id || null) === novo) return res.json({ ok: true });
+    await repo.solicitacoes.atualizar(req.params.id, { comprador_id: novo });
+    if (d.cotacao && novo) await repo.cotacoes.atualizar(d.cotacao.id, { comprador_id: novo });
+    await repo.historico.add(req.params.id, d.etapa, `Comprador alterado de ${d.solicitacao.comprador || 'ninguém (fila livre)'} para ${alvo ? alvo.nome : 'ninguém (fila livre)'}`, req.sup, txt(req.body?.motivo, 500) || null);
+    return res.json({ ok: true });
+  }, 'gestor_compras'));
 
   // --- detalhe da solicitação (tudo do fluxo dela)
   async function detalhe(id, u) {
@@ -263,15 +312,17 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       excluir: !peds.some((p) => ['aprovado', 'faturado'].includes(p.status))
         && (F.tem(u, 'admin') || (dono && ['rascunho', 'em_aprovacao', 'reprovada'].includes(s.status))),
       reenviar: s.status === 'em_aprovacao' && (dono || F.tem(u, 'admin')),
-      cotar: s.status === 'aprovada' && !cot && F.tem(u, 'comprador'),
-      comprar: Boolean(cot) && F.tem(u, 'comprador'),
+      cotar: s.status === 'aprovada' && !cot && F.compradorPode(u, s.comprador_id),
+      comprar: Boolean(cot) && F.compradorPode(u, s.comprador_id),
+      trocar_comprador: ['aprovada', 'em_cotacao', 'em_pedido'].includes(s.status) && F.tem(u, 'gestor_compras'),
     };
     const imobilizado = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
     const logPeds = peds.some((p) => ['aprovado', 'faturado'].includes(p.status)) ? (await montarLogistica(id)).pedidos : [];
     const logEnvs = logPeds.length ? await Promise.all((await repo.envios.lista([id])).map(async (e) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: await repo.envios.itensDo(e.id) }))) : [];
     const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs } : null;
+    const [anexos, compradores] = await Promise.all([repo.anexos.listar('solicitacao', [id]), acoes.trocar_comprador ? compradoresAtivos() : null]);
     return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero), origem_numero: s.origem_numero ? F.numeroFmt('SC', s.origem_numero) : null }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
-      anexos: await repo.anexos.listar('solicitacao', [id]) };
+      anexos, compradores };
   }
   router.get('/sup/solicitacoes/:id', logado(async (req, res) => {
     const d = await detalhe(req.params.id, req.sup);
@@ -356,6 +407,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     if (!F.tem(req.sup, 'comprador')) { res.status(403).json({ error: 'Só o comprador mexe na cotação.' }); return null; }
     const c = await repo.cotacoes.obter(req.params.id);
     if (!c) { res.status(404).json({ error: 'Cotação não encontrada.' }); return null; }
+    const sol = await repo.solicitacoes.obter(c.solicitacao_id);
+    if (sol && !F.compradorPode(req.sup, sol.comprador_id)) { res.status(403).json({ error: `Esta compra está com ${sol.comprador}. Peça ao gestor de compras para trocar o comprador.` }); return null; }
     return c;
   };
   router.post('/sup/solicitacoes/:id/cotacao', logado(async (req, res) => {
@@ -363,9 +416,11 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     if (!d || !d.acoes.cotar) return res.status(409).json({ error: 'A solicitação precisa estar aprovada e sem cotação.' });
     const prazo = req.body && req.body.prazo_resposta;
     if (prazo && !DATA.test(prazo)) return res.status(400).json({ error: 'Prazo de resposta inválido.' });
-    const id = await repo.cotacoes.criar({ solicitacao_id: req.params.id, comprador_id: req.sup.id, prazo_resposta: prazo || null, status: 'aberta' });
-    await repo.solicitacoes.atualizar(req.params.id, { status: 'em_cotacao' });
-    await repo.historico.add(req.params.id, 'cotacao', 'Cotação aberta', req.sup);
+    // quem abre primeiro assume a compra (fila livre); com comprador definido, a cotação é dele
+    const comprador = d.solicitacao.comprador_id || req.sup.id;
+    const id = await repo.cotacoes.criar({ solicitacao_id: req.params.id, comprador_id: comprador, prazo_resposta: prazo || null, status: 'aberta' });
+    await repo.solicitacoes.atualizar(req.params.id, { status: 'em_cotacao', comprador_id: comprador });
+    await repo.historico.add(req.params.id, 'cotacao', d.solicitacao.comprador_id ? 'Cotação aberta' : `Cotação aberta · ${req.sup.nome} assumiu a compra`, req.sup);
     return res.json({ ok: true, id });
   }, 'comprador'));
   router.post('/sup/cotacoes/:id', logado(async (req, res) => {
@@ -740,6 +795,10 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     if (acao === 'aprovar') {
       await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });
       await repo.historico.add(id, 'cotar', `Solicitação aprovada ${onde}`, u, comentario);
+      if (!d.solicitacao.comprador_id) {
+        const cp = await distribuirPorCategoria(id);
+        if (cp) await repo.historico.add(id, 'cotar', `Encaminhada ao comprador ${cp.nome} (categoria dos itens)`, null);
+      }
     } else {
       await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
       await repo.historico.add(id, 'aprovacao', `Solicitação reprovada ${onde} (volta ao solicitante)`, u, comentario);

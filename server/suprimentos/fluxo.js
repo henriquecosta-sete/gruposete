@@ -10,6 +10,7 @@ const PAPEIS = {
   solicitante: 'Solicitante',
   aprovador: 'Aprova solicitações',
   comprador: 'Comprador',
+  gestor_compras: 'Gestor de compras (troca o comprador)',
   aprovador_pedido: 'Aprova pedidos (alçada)',
   almoxarife: 'Almoxarife (recebe e envia)',
   // telas do portal com dados da SSCrop (site publicado: api/index.js)
@@ -19,7 +20,9 @@ const PAPEIS = {
   admin: 'Administrador',
 };
 /** Papéis do fluxo de compras: quem tem algum deles vê a tela Suprimentos. */
-const PAPEIS_SUPRIMENTOS = ['solicitante', 'aprovador', 'comprador', 'aprovador_pedido', 'almoxarife', 'admin'];
+const PAPEIS_SUPRIMENTOS = ['solicitante', 'aprovador', 'comprador', 'gestor_compras', 'aprovador_pedido', 'almoxarife', 'admin'];
+/** Como a solicitação aprovada chega ao comprador: pela categoria dos itens ou para quem abrir a cotação primeiro. */
+const MODOS_DISTRIBUICAO = { primeiro: 'Quem abrir a cotação primeiro', categoria: 'Pela categoria dos itens' };
 const PRIORIDADES = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
 const TIPOS = { aplicacao: 'Aplicação direta', estoque: 'Estoque' };
 
@@ -132,6 +135,15 @@ function compradorPorCategoria(itens, categoriaDe, regras, compradores) {
   return null;
 }
 
+/**
+ * O usuário mexe na compra (cotação, mapa) desta solicitação? Precisa do papel de comprador e a solicitação ser
+ * dele, estar sem comprador (fila livre: quem abrir primeiro assume) ou ele ser gestor de compras/administrador.
+ */
+function compradorPode(u, compradorId) {
+  if (!tem(u, 'comprador')) return false;
+  return !compradorId || compradorId === u.id || tem(u, 'gestor_compras');
+}
+
 /** Pedidos a gerar pelas escolhas: Map(fornecedor_id → [{ item, preco_unitario, marca }]). */
 function agruparEscolhas(itens, precos) {
   const r = new Map();
@@ -158,15 +170,17 @@ function podeAprovarPedido(u, valorBrl) {
  * ("chegou uma etapa para você"): o sino do portal e "Minhas pendências". card: { etapa, status, solicitante_id,
  * pedidos: [{ status, valor_brl }] }. O rascunho não entra (é da própria pessoa, ainda não foi enviado).
  */
+const comigo = (u, card) => tem(u, 'comprador') && (!card.comprador_id || card.comprador_id === u.id || papeisDe(u).has('admin'));
 function acaoPara(u, card) {
   if (!u || !card) return null;
   const dono = card.solicitante_id === u.id;
   if (card.status === 'reprovada') return dono ? 'Corrigir e reenviar' : null;
   switch (card.etapa) {
     case 'aprovacao': return tem(u, 'aprovador') && (!dono || tem(u, 'admin')) ? 'Aprovar a solicitação' : null;
-    case 'cotar': return tem(u, 'comprador') ? 'Abrir a cotação' : null;
-    case 'cotacao': return tem(u, 'comprador') ? 'Lançar as propostas' : null;
-    case 'mapa': return tem(u, 'comprador') ? 'Escolher e gerar os pedidos' : null;
+    // a etapa de compra chega ao comprador da solicitação; sem comprador, a todos os compradores (fila livre)
+    case 'cotar': return comigo(u, card) ? 'Abrir a cotação' : null;
+    case 'cotacao': return comigo(u, card) ? 'Lançar as propostas' : null;
+    case 'mapa': return comigo(u, card) ? 'Escolher e gerar os pedidos' : null;
     case 'aprovacao_pedido':
       return (card.pedidos || []).some((p) => p.status === 'em_aprovacao' && podeAprovarPedido(u, p.valor_brl)) ? 'Aprovar o pedido' : null;
     default: return null;
@@ -268,4 +282,4 @@ function situacaoLogistica(saldos) {
 
 const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
 
-module.exports = { compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

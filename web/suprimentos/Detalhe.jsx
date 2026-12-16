@@ -40,7 +40,7 @@ function Trilha({ etapas, atual, status }) {
  * (clique para abrir de novo).
  */
 /** Quadro com os dados da solicitação, para quem aprova: prioridade, tipo, local de uso, estoque ou equipamento. */
-function DadosSolicitacao({ sol, imobilizado, nome }) {
+function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
   const campos = [
     ['Prioridade', <EtiquetaPrioridade p={sol.prioridade} />],
     ['Tipo', TIPO_NOME[sol.tipo] || sol.tipo],
@@ -50,7 +50,7 @@ function DadosSolicitacao({ sol, imobilizado, nome }) {
     sol.tipo === 'aplicacao' && ['Equipamento', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
     ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
     ['Solicitante', sol.solicitante || '–'],
-    sol.comprador && ['Comprador', sol.comprador],
+    trocaComprador ? ['Comprador', trocaComprador] : sol.comprador && ['Comprador', sol.comprador],
     sol.origem_numero && ['Origem', `Recotação de itens da ${sol.origem_numero}`],
   ].filter(Boolean);
   return (
@@ -142,6 +142,25 @@ function Anexos({ lista, entidade, entidadeId, aoMudar, podeEnviar = true }) {
       {podeEnviar && <label style={{ ...botaoPeq, cursor: 'pointer' }}>+ Anexar arquivo<input type="file" hidden onChange={enviar} /></label>}
       {erro && <span style={{ color: COR.vermelho, fontSize: 13 }}>{erro}</span>}
     </div>
+  );
+}
+
+/** Troca do comprador (papel Gestor de compras): a solicitação e a cotação aberta passam para outro comprador. */
+function TrocaComprador({ d, aoMudar, setErro }) {
+  const sol = d.solicitacao;
+  const [ocupado, setOcupado] = useState(false);
+  const trocar = async (usuarioId) => {
+    const nomeNovo = (d.compradores || []).find((x) => x.id === usuarioId)?.nome || 'ninguém (fila livre)';
+    const motivo = window.prompt(`Passar a compra de ${sol.comprador || 'ninguém (fila livre)'} para ${nomeNovo}? Motivo (opcional):`, '');
+    if (motivo === null) return;
+    setErro(''); setOcupado(true);
+    try { await postar(`/solicitacoes/${sol.id}/comprador`, { usuario_id: usuarioId, motivo }); aoMudar(); } catch (x) { setErro(x.message); } finally { setOcupado(false); }
+  };
+  return (
+    <select style={{ ...entrada, fontWeight: 600, padding: '4px 8px', maxWidth: '100%' }} disabled={ocupado} value={sol.comprador_id || ''} title="Trocar o comprador" onChange={(e) => trocar(e.target.value)}>
+      <option value="">Fila livre (sem comprador)</option>
+      {(d.compradores || []).map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+    </select>
   );
 }
 
@@ -757,7 +776,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
 
       <Secao n={1} titulo="Solicitação · itens" estado={idx <= 1 || ['reprovada', 'cancelada'].includes(sol.status) ? 'atual' : 'feita'}
         resumo={`${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}${sol.aprovado_em && sol.status !== 'reprovada' ? ` · aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}` : ''}${sol.observacao ? ` · obs.: ${sol.observacao}` : ''}`}>
-        <DadosSolicitacao sol={sol} imobilizado={d.imobilizado} nome={nome} />
+        <DadosSolicitacao sol={sol} imobilizado={d.imobilizado} nome={nome} trocaComprador={d.acoes.trocar_comprador ? <TrocaComprador d={d} aoMudar={recarregar} setErro={setErro} /> : null} />
         <table style={s.tabela}>
           <thead><tr><th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
           <tbody>{d.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}{i.situacao && (

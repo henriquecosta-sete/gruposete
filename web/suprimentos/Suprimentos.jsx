@@ -49,7 +49,7 @@ function Cartao({ c, aoAbrir }) {
         <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{c.numero}</b>
         <EtiquetaPrioridade p={c.prioridade} />
       </div>
-      <div style={{ fontSize: 12.5, color: COR.suave }}>{TIPO_NOME[c.tipo]} · {c.n_itens} {c.n_itens === 1 ? 'item' : 'itens'} · {c.solicitante}</div>
+      <div style={{ fontSize: 12.5, color: COR.suave }}>{TIPO_NOME[c.tipo]} · {c.n_itens} {c.n_itens === 1 ? 'item' : 'itens'} · {c.solicitante}{c.comprador && ['cotar', 'cotacao', 'mapa'].includes(c.etapa) ? ` · comprador: ${c.comprador}` : ''}</div>
       {c.imobilizado && <div style={{ fontSize: 12, color: COR.texto, background: COR.fundo, borderRadius: 6, padding: '3px 6px' }}>🚜 {c.imobilizado}</div>}
       {c.status === 'reprovada' && <Etiqueta texto="Reprovada: corrigir" cor={COR.vermelho} fundo="#fdecea" />}
       {c.acao && <div style={{ fontSize: 12, fontWeight: 700, color: '#3c8f25' }}>● Com você: {c.acao.toLowerCase()}</div>}
