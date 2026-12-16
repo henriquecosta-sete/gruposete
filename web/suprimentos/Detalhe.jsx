@@ -434,6 +434,27 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
     } catch (x) { if (janela) janela.close(); setErro(x.message); } finally { setOcupado(false); }
   };
   const usarSugestao = () => setEsc({ ...mapa.sugestao.por_item });
+  // item que a direção não autoriza (caro demais...): sai do mapa e dos pedidos, com o motivo
+  const naoAutorizar = async (l) => {
+    const motivo = window.prompt(`Item ${l.item.ordem} · ${l.item.descricao}\n\nNão autorizado: ele sai do mapa e não entra em nenhum pedido. Motivo (obrigatório):`, '');
+    if (motivo === null) return;
+    if (!motivo.trim()) { setErro('Informe o motivo da não autorização.'); return; }
+    setErro(''); setOcupado(true);
+    try {
+      // guarda as escolhas dos outros itens antes de recarregar o mapa
+      await postar(`/cotacoes/${d.cotacao.id}/escolhas`, { escolhas: Object.entries(esc).filter(([o]) => Number(o) !== l.item.ordem).map(([ordem, fornecedor_id]) => ({ ordem: Number(ordem), fornecedor_id })) });
+      await postar(`/cotacoes/${d.cotacao.id}/itens/${l.item.ordem}/autorizacao`, { autorizado: false, motivo: motivo.trim() });
+      aoMudar();
+    } catch (x) { setErro(x.message); } finally { setOcupado(false); }
+  };
+  const autorizar = async (x) => {
+    setErro(''); setOcupado(true);
+    try {
+      await postar(`/cotacoes/${d.cotacao.id}/escolhas`, { escolhas: Object.entries(esc).map(([ordem, fornecedor_id]) => ({ ordem: Number(ordem), fornecedor_id })) });
+      await postar(`/cotacoes/${d.cotacao.id}/itens/${x.ordem}/autorizacao`, { autorizado: true });
+      aoMudar();
+    } catch (e) { setErro(e.message); } finally { setOcupado(false); }
+  };
   const usarUnico = () => { const id = mapa.sugestao.unico?.fornecedor_id; if (id) setEsc(Object.fromEntries(mapa.linhas.map((l) => [l.item.ordem, id]))); };
   /** Gera os pedidos; `decisoes` diz o destino de cada item sem fornecedor (recotar ou retirar com motivo). */
   const gerar = async (decisoes) => {
@@ -525,7 +546,11 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
           <tbody>
             {mapa.linhas.map((l) => (
               <tr key={l.item.ordem}>
-                <td style={s.td}><b>{l.item.ordem}.</b> {l.item.descricao}</td>
+                <td style={s.td}>
+                  <b>{l.item.ordem}.</b> {l.item.descricao}
+                  {podeMexer && !fechada && <div><button type="button" disabled={ocupado} onClick={() => naoAutorizar(l)} title="A direção não autorizou a compra deste item: ele sai do mapa e dos pedidos"
+                    style={{ border: 'none', background: 'none', padding: 0, marginTop: 3, color: COR.vermelho, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>Não autorizar</button></div>}
+                </td>
                 <td style={{ ...s.td, ...s.num }}>{fmtNum(l.item.quantidade, 2)} {l.item.unidade}</td>
                 {fs.map((f) => {
                   const o = l.ofertas.find((x) => x.fornecedor_id === f.id);
@@ -580,6 +605,20 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
           </tbody>
         </table>
       </div>
+      {mapa.fora?.length > 0 && (
+        <div style={{ marginTop: 12, border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '10px 14px', background: COR.fundo }}>
+          <div style={{ ...s.cartaoRotulo, marginBottom: 6 }}>Itens fora da compra</div>
+          {mapa.fora.map((x) => (
+            <div key={x.ordem} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '4px 0', fontSize: 13.5 }}>
+              <span><b>{x.ordem}.</b> {x.descricao} <span style={{ color: COR.suave }}>· {fmtNum(x.quantidade, 2)} {x.unidade}</span></span>
+              <span style={{ padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: x.situacao === 'recotado' ? '#e6efff' : '#fdecea', color: x.situacao === 'recotado' ? '#2853a8' : COR.vermelho }}>
+                {{ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado' }[x.situacao] || x.situacao}</span>
+              {x.motivo && <span style={{ color: COR.suave }}>{x.motivo}</span>}
+              {x.situacao === 'nao_autorizado' && podeMexer && !fechada && <button type="button" style={botaoPeq} disabled={ocupado} onClick={() => autorizar(x)}>Autorizar de novo</button>}
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ ...s.aviso, marginTop: 8 }}>★ menor preço do item (US$ convertido pela PTAX {d.cotacao.dolar ? fmtNum(d.cotacao.dolar, 4) : 'sem dólar'}; empate: menor prazo). Equalizado: o total de quem não cotou tudo, somando nos itens que faltaram o menor preço dos outros, para comparar igual com igual. {podeMexer && !fechada ? 'Clique no valor para escolher o fornecedor do item.' : ''}</div>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
         <button type="button" style={s.botaoSec} disabled={ocupado} onClick={abrirPdf}
@@ -893,8 +932,8 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
           <thead><tr><th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
           <tbody>{d.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}{i.situacao && (
             <span title={i.situacao_motivo || ''} style={{ marginLeft: 8, display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
-              background: i.situacao === 'retirado' ? '#fdecea' : '#e6efff', color: i.situacao === 'retirado' ? COR.vermelho : '#2853a8' }}>
-              {i.situacao === 'retirado' ? `retirado${i.situacao_motivo ? ` · ${i.situacao_motivo}` : ''}` : `recotado ${i.situacao_motivo || ''}`.trim()}
+              background: i.situacao === 'recotado' ? '#e6efff' : '#fdecea', color: i.situacao === 'recotado' ? '#2853a8' : COR.vermelho }}>
+              {i.situacao === 'recotado' ? `recotado ${i.situacao_motivo || ''}`.trim() : `${i.situacao === 'nao_autorizado' ? 'não autorizado' : 'retirado'}${i.situacao_motivo ? ` · ${i.situacao_motivo}` : ''}`}
             </span>)}</td><td style={{ ...s.td, ...s.num, ...(i.situacao ? { textDecoration: 'line-through', color: COR.suave } : {}) }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, color: COR.suave }}>{i.observacao}</td></tr>)}</tbody>
         </table>
         <div style={{ marginTop: 12 }}><Anexos lista={d.anexos} entidade="solicitacao" entidadeId={sol.id} aoMudar={recarregar} /></div>

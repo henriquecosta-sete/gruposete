@@ -687,7 +687,7 @@ CREATE TABLE IF NOT EXISTS sup_solicitacao_itens (
   unidade            VARCHAR(20),
   quantidade         NUMERIC(18,4) NOT NULL,
   observacao         VARCHAR(500),
-  situacao           VARCHAR(12),
+  situacao           VARCHAR(20),
   situacao_motivo    VARCHAR(500),
   PRIMARY KEY (solicitacao_id, ordem)
 ) DEFAULT CHARSET = utf8mb4;

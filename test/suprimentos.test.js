@@ -146,6 +146,12 @@ test('mapa: "não tem", similar e total equalizado', () => {
   assert.equal(f1.total_equalizado_brl, 110); // 10 + item 2 pelo menor dos outros (2 × 50)
   assert.equal(f1.equalizado_incompleto, 1); // item 3: ninguém cotou
   assert.equal(f2.total_equalizado_brl, 112); // faltou só o item 3, sem preço de ninguém
+  // item não autorizado pela direção: sai das linhas, dos totais e da sugestão
+  const sem2 = F.montarMapa(itens.map((i) => (i.ordem === 2 ? { ...i, situacao: 'nao_autorizado', situacao_motivo: 'caro' } : i)), fs2, precos, {});
+  assert.deepEqual(sem2.linhas.map((l) => l.item.ordem), [1, 3]);
+  assert.deepEqual(sem2.fora, [{ ordem: 2, descricao: 'B', quantidade: 2, unidade: undefined, situacao: 'nao_autorizado', motivo: 'caro' }]);
+  assert.equal(sem2.fornecedores.find((f) => f.id === 'f2').total_brl, 12);
+  assert.equal(sem2.sugestao.por_item.has(2), false);
 });
 
 test('compradores: quem mexe na compra e para quem vai a etapa', () => {
@@ -495,8 +501,8 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.deepEqual(dr.itens.map((i) => [i.descricao, Number(i.quantidade)]), [['Rolamento', 4]]);
     assert.ok(dr.historico.some((h) => /recotar 1 item/.test(h.acao)));
     const mapaPdf = (await chamar('adm', 'GET', `/cotacoes/${c3}/mapa`)).corpo.toString();
-    assert.match(mapaPdf, /não tem/);
-    assert.match(mapaPdf, /similar/);
+    assert.match(mapaPdf, /Itens fora da compra/); // retirado e recotado saem das linhas do mapa
+    assert.match(mapaPdf, /retirado: Fora de linha/);
 
     // mais de um comprador: pela categoria dos itens ou quem abrir primeiro; o gestor de compras troca
     await query(`INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema) VALUES (500, 'PEÇAS', 1, 1, 'I')`);
@@ -547,6 +553,21 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     // ler de novo: agora pelo de-para salvo
     const anexoPdf = dpdf.cotacao.anexos.find((x) => x.nome === 'proposta.pdf');
     assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores/${fpdf}/resposta`, { anexo_id: anexoPdf.id })).corpo.pdf.vinculos[1].como, 'depara');
+    // a direção não autoriza o item: sai do mapa e do pedido, com o motivo; dá para autorizar de novo
+    await chamar('cp2', 'POST', `/cotacoes/${c4}/escolhas`, { escolhas: [{ ordem: 1, fornecedor_id: fpdf }] });
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/itens/1/autorizacao`, { autorizado: false })).status, 400); // sem motivo
+    assert.equal((await chamar('cp1', 'POST', `/cotacoes/${c4}/itens/1/autorizacao`, { autorizado: false, motivo: 'x' })).status, 403); // não é o comprador
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/itens/1/autorizacao`, { autorizado: false, motivo: 'Valor acima do orçamento' })).status, 200);
+    let dna = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
+    assert.equal(dna.cotacao.mapa.linhas.length, 0);
+    assert.deepEqual(dna.cotacao.mapa.fora.map((x) => [x.situacao, x.motivo]), [['nao_autorizado', 'Valor acima do orçamento']]);
+    assert.equal(dna.cotacao.precos.some((p) => Number(p.escolhido)), false); // a escolha do item saiu
+    assert.ok(dna.historico.some((h) => /Item 1 não autorizado/.test(h.acao) && h.comentario === 'Valor acima do orçamento'));
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/gerar-pedidos`, {})).status, 400); // nada a comprar
+    assert.match((await chamar('cp2', 'GET', `/cotacoes/${c4}/mapa`)).corpo.toString(), /Itens fora da compra.*não autorizado: Valor acima do orçamento/s);
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/itens/1/autorizacao`, { autorizado: true })).status, 200);
+    dna = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
+    assert.deepEqual([dna.cotacao.mapa.linhas.length, dna.cotacao.mapa.fora.length, dna.itens[0].situacao], [1, 0, null]);
     assert.equal((await chamar('cp1', 'POST', `/cotacoes/${c4}/fornecedores`, { nome: 'Outro' })).status, 403);
     d4 = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
     assert.equal(d4.cotacao.comprador_id, id2);

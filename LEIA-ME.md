@@ -139,6 +139,9 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    comparar igual com igual. Item sem fornecedor **nunca some**: ao gerar os pedidos, cada um é **recotado** (vai
    para uma solicitação nova, já aprovada, com a origem anotada) ou **retirado** com motivo; os dois ficam marcados
    nos itens e no histórico.
+   Item que a direção **não autoriza** (caro demais, por exemplo): "Não autorizar" no mapa, com o motivo obrigatório.
+   Ele sai das linhas, dos totais e da escolha, não entra em nenhum pedido e aparece em "Itens fora da compra" (na
+   tela e no mapa em PDF); até gerar os pedidos, dá para autorizar de novo.
 5. **Aprovação do pedido** pela alçada (valor do pedido em R$). Reprovado ou cancelado: a cotação volta ao mapa.
    Com todos os pedidos ativos aprovados, a solicitação fica **concluída** (a impressão do pedido só sai aprovada,
    com o nome de quem aprovou).

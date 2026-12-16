@@ -593,7 +593,7 @@ ${quadroMaquina(maq)}
       const cls = escolha[l.item.ordem] === f.id ? ' esc' : '';
       return `<td class="n${cls}">${f.moeda || 'R$'} ${fmtBr(o.preco)}${o.marca || o.similar ? `<br><small>${esc([o.marca, o.similar && 'similar'].filter(Boolean).join(' · '))}</small>` : ''}</td><td class="n${cls}">${o.menor ? '★ ' : ''}${R(o.total_brl)}</td>`;
     }).join('')}</tr>`).join('');
-    const totais = forn.map((f) => `<td class="n" colspan="2"><b>${R(f.total_brl)}</b><br><small>${f.itens_cotados}/${itens.length} itens · ${f.menores} menor(es)</small>${f.total_equalizado_brl != null ? `<br><small>equalizado ${R(f.total_equalizado_brl)}${f.equalizado_incompleto ? ` (${f.equalizado_incompleto} sem preço de ninguém)` : ''}</small>` : ''}</td>`).join('');
+    const totais = forn.map((f) => `<td class="n" colspan="2"><b>${R(f.total_brl)}</b><br><small>${f.itens_cotados}/${mapa.linhas.length} itens · ${f.menores} menor(es)</small>${f.total_equalizado_brl != null ? `<br><small>equalizado ${R(f.total_equalizado_brl)}${f.equalizado_incompleto ? ` (${f.equalizado_incompleto} sem preço de ninguém)` : ''}</small>` : ''}</td>`).join('');
     const cond = forn.map((f) => `<td colspan="2" class="n"><small>${esc([f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${f.moeda || 'R$'} ${fmtBr(f.valor_frete)}` : ''}`,
       f.validade && `válida até ${dataBr(f.validade)}`].filter(Boolean).join(' · ') || '–')}</small></td>`).join('');
     const escolhidos = idsEsc.map((id) => {
@@ -628,6 +628,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
 <table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
 <tr><th colspan="2">Total da proposta (com frete, em R$)</th>${totais}</tr><tr><td colspan="2">Condições</td>${cond}</tr></tbody></table>
 <div class="sub" style="margin-top:6px">★ menor preço do item (empate: menor prazo). Equalizado: o total somando, nos itens que faltaram, o menor preço dos outros fornecedores. Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
+${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
 <div class="resumo"><div class="esc"><b>Sugestão de compra</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
 <div class="aprov"><h2>Aprovação</h2>
 <div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}</div></div>`));
@@ -740,13 +741,40 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     return res.json({ ok: true });
   }));
 
+  /**
+   * Item não autorizado pela direção (caro demais, por exemplo): sai do mapa e dos pedidos, com o motivo no item e no
+   * histórico. autorizado: true desfaz (enquanto os pedidos não foram gerados).
+   */
+  router.post('/sup/cotacoes/:id/itens/:ordem/autorizacao', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status === 'fechada') return res.status(409).json({ error: 'Os pedidos desta cotação já foram gerados.' });
+    const ordem = Number(req.params.ordem);
+    const it = (await repo.solicitacoes.itens(c.solicitacao_id)).find((x) => x.ordem === ordem);
+    if (!it) return res.status(404).json({ error: 'Item não encontrado.' });
+    if (req.body?.autorizado === true) {
+      if (it.situacao !== 'nao_autorizado') return res.status(409).json({ error: 'Este item não está marcado como não autorizado.' });
+      await repo.solicitacoes.marcarItem(c.solicitacao_id, ordem, null, null);
+      await repo.historico.add(c.solicitacao_id, 'mapa', `Item ${ordem} autorizado de novo: ${it.descricao}`, req.sup);
+      return res.json({ ok: true });
+    }
+    const motivo = txt(req.body?.motivo, 500);
+    if (!motivo) return res.status(400).json({ error: 'Informe o motivo da não autorização.' });
+    if (it.situacao) return res.status(409).json({ error: 'Este item já está fora da compra.' });
+    await repo.solicitacoes.marcarItem(c.solicitacao_id, ordem, 'nao_autorizado', motivo);
+    // tira a escolha do item (as dos outros itens ficam)
+    const precos = await repo.cotacoes.precos(c.id);
+    await repo.cotacoes.escolher(c.id, precos.filter((p) => Number(p.escolhido) && p.ordem !== ordem).map((p) => ({ ordem: p.ordem, fornecedor_id: p.fornecedor_id })));
+    await repo.historico.add(c.solicitacao_id, 'mapa', `Item ${ordem} não autorizado (fora do pedido): ${it.descricao}`, req.sup, motivo);
+    return res.json({ ok: true });
+  }));
+
   /** Gera um pedido por fornecedor escolhido (vai para aprovação por alçada). */
   router.post('/sup/cotacoes/:id/gerar-pedidos', logado(async (req, res) => {
     const c = await cotacaoDoComprador(req, res); if (!c) return null;
     if (c.status === 'fechada') return res.status(409).json({ error: 'Os pedidos desta cotação já foram gerados.' });
     const itens = await repo.solicitacoes.itens(c.solicitacao_id);
     const [fs, precos] = await Promise.all([repo.cotacoes.fornecedores(c.id), repo.cotacoes.precos(c.id)]);
-    const grupos = F.agruparEscolhas(itens, precos);
+    const grupos = F.agruparEscolhas(itens.filter((it) => !it.situacao), precos); // não autorizado não entra no pedido
     if (!grupos.size) return res.status(400).json({ error: 'Escolha o fornecedor de pelo menos um item no mapa.' });
     // item sem fornecedor não some: cada um precisa de uma decisão (recotar numa solicitação nova ou retirar com motivo)
     const escolhidos = new Set([...grupos.values()].flat().map((l) => l.item.ordem));

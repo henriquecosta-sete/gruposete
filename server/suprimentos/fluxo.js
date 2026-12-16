@@ -63,7 +63,11 @@ function etapaDe(sol, cotacao, pedidos = []) {
  *     fornecedores: [{ ...f, total, total_brl, itens_cotados, cobre_todos }], sugestao: { por_item: Map(ordem → fornecedor_id),
  *     total_brl, unico: { fornecedor_id, total_brl } | null, economia_brl } }
  */
-function montarMapa(itens, fornecedores, precos, { dolar = null } = {}) {
+function montarMapa(todosItens, fornecedores, precos, { dolar = null } = {}) {
+  // item fora da compra (não autorizado pela direção, retirado ou recotado): sai das linhas, dos totais e da sugestão
+  const itens = todosItens.filter((it) => !it.situacao);
+  const fora = todosItens.filter((it) => it.situacao).map((it) => ({ ordem: it.ordem, descricao: it.descricao, quantidade: it.quantidade, unidade: it.unidade,
+    situacao: it.situacao, motivo: it.situacao_motivo || null }));
   const fator = (f) => (f.moeda === 'US$' ? Number(dolar) || 0 : 1);
   const resp = fornecedores.filter((f) => f.respondeu);
   const preco = new Map(precos.filter((p) => Number(p.preco_unitario) > 0).map((p) => [`${p.fornecedor_id}|${p.ordem}`, p]));
@@ -106,6 +110,7 @@ function montarMapa(itens, fornecedores, precos, { dolar = null } = {}) {
   const unico = unicos[0] ? { fornecedor_id: unicos[0].id, total_brl: unicos[0].total_brl } : null;
   return {
     linhas,
+    fora,
     fornecedores: fsMapa,
     sugestao: { por_item: porItem, total_brl: arred(totalPorItem), fornecedores: vencedores.length, unico,
       economia_brl: unico ? arred(unico.total_brl - totalPorItem) : null },
