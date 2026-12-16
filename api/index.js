@@ -28,6 +28,8 @@ async function montar() {
   const usuarioDaSessao = criarLeitorSessao({ query, dialeto: 'postgres' });
 
   const tem = (papel) => (u) => Boolean(u && u.id !== 'anonimo' && F.tem(u, papel));
+  // telas do portal: pelo perfil de acesso (tela × ação; administrador vê tudo)
+  const pode = (recurso, acao) => (u) => Boolean(u && u.id !== 'anonimo' && F.pode(u, recurso, acao));
   const sscrop = criarModuloSscrop({
     query,
     dialeto: 'postgres',
@@ -39,12 +41,12 @@ async function montar() {
       return req.path.startsWith('/sup/') ? { id: 'anonimo', nome: null, papeis: '' } : null;
     },
     podeSincronizar: tem('admin'),
-    podeVerLavouras: tem('lavouras'),
-    podeFecharTalhao: tem('lavouras'),
-    podeVerContratos: tem('comercial'),
-    podeVerCompras: tem('financeiro'),
-    podeVerFinanceiro: tem('financeiro'),
-    podeReclassificarSafra: tem('financeiro'),
+    podeVerLavouras: pode('lavouras', 'ver'),
+    podeFecharTalhao: pode('lavouras', 'editar'),
+    podeVerContratos: pode('contratos', 'ver'),
+    podeVerCompras: pode('compras', 'ver'),
+    podeVerFinanceiro: pode('financeiro', 'ver'),
+    podeReclassificarSafra: pode('financeiro', 'editar'),
     podeAdministrar: tem('admin'),
     podeVerSuprimentos: (u) => Boolean(u && F.veSuprimentos(u)),
     emSegundoPlano: (promessa) => waitUntil(promessa),

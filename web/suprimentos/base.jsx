@@ -7,6 +7,8 @@ import { Icone } from '../ui';
 export const sup = (caminho, opcoes) => pedir(`/sup${caminho}`, opcoes);
 export const postar = (caminho, corpo = {}) => sup(caminho, { method: 'POST', body: JSON.stringify(corpo) });
 export const urlSup = (caminho) => `${API}/sup${caminho}`;
+/** Perfil de acesso: o usuário pode 'recurso.acao' (ex.: 'recebimento.ver')? Administrador pode tudo. */
+export const temPerm = (eu, perm) => Boolean(eu && ((eu.papeis || []).includes('admin') || (eu.permissoes || []).includes(perm)));
 
 export const PRIORIDADE_COR = {
   baixa: { fundo: COR.trilha, texto: COR.suave },

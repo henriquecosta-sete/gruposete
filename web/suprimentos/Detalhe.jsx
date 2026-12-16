@@ -5,7 +5,7 @@ import { DadosMaquina } from './Formulario';
 import { TabelaSaldos, Recebimentos, AcoesEnvio, ItensEnvio, EtiquetaSituacao, STATUS_ENVIO } from './Logistica';
 import {
   sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, TIPO_NOME,
-  entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca } from './base';
+  temPerm, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca } from './base';
 
 const R = (v) => fmtMoeda(v, 'R$');
 const tamanho = (b) => (b > 1048576 ? `${fmtNum(b / 1048576, 1)} MB` : `${fmtNum(b / 1024, 0)} kB`);
@@ -790,6 +790,9 @@ export function JanelaNotas({ p, notas, aoFechar, aoLigar }) {
 
 function Pedido({ p, eu, aoMudar, setErro }) {
   const comprador = eu.papeis.includes('comprador') || eu.papeis.includes('admin');
+  // pedido aprovado: vincular a NF e cancelar seguem o perfil (Pedidos aprovados · NF)
+  const podeNf = temPerm(eu, 'pedidos_aprovados.editar');
+  const podeCancelarAprovado = temPerm(eu, 'pedidos_aprovados.excluir');
   const [notas, setNotas] = useState(null);
   const [aberto, setAberto] = useState(false);
   const acao = async (a) => {
@@ -848,8 +851,8 @@ function Pedido({ p, eu, aoMudar, setErro }) {
         {p.pode_aprovar && <><button type="button" style={botaoPeqVerde} onClick={() => acao('aprovar')}>Aprovar pedido</button><button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('reprovar')}>Reprovar</button></>}
         {p.pode_reenviar && <button type="button" style={{ ...botaoPeq, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail de aprovação para quem tem alçada">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
         {p.status === 'em_aprovacao' && !p.pode_aprovar && !p.cadeia?.length && <span style={{ ...s.aviso, alignSelf: 'center' }}>Aguardando quem tem alçada para {R(p.valor_brl)}.</span>}
-        {p.status === 'aprovado' && comprador && <button type="button" style={botaoPeqVerde} onClick={buscarNotas}>Buscar nota fiscal</button>}
-        {['em_aprovacao', 'aprovado'].includes(p.status) && comprador && <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('cancelar')}>Cancelar pedido</button>}
+        {p.status === 'aprovado' && podeNf && <button type="button" style={botaoPeqVerde} onClick={buscarNotas}>Buscar nota fiscal</button>}
+        {((p.status === 'em_aprovacao' && comprador) || (p.status === 'aprovado' && podeCancelarAprovado)) && <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('cancelar')}>Cancelar pedido</button>}
       </div>
       {aberto && (
         <table style={{ ...s.tabela, marginTop: 10, fontSize: 13.5 }}>
@@ -863,7 +866,7 @@ function Pedido({ p, eu, aoMudar, setErro }) {
           <span>{p.nota.fornecedor} · emitida {fmtData(p.nota.emissao)} · {R(p.nota.valor_total)}</span>
           {Math.abs(Number(p.nota.valor_total) - Number(p.valor_brl || p.valor_total)) > 1 && <Etiqueta texto={`diferença de ${R(Number(p.nota.valor_total) - Number(p.valor_brl || p.valor_total))}`} cor="#9a5800" fundo="#fff1dc" />}
           {p.nota.chave_acesso && <span style={{ fontSize: 12, color: COR.suave }}>chave {p.nota.chave_acesso}</span>}
-          {comprador && <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => ligar(null)}>Retirar NF</button>}
+          {podeNf && <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => ligar(null)}>Retirar NF</button>}
         </div>
       )}
       {notas && <JanelaNotas p={p} aoFechar={() => setNotas(null)} aoLigar={ligar} notas={notas} />}

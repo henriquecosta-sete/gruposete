@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Kpi, Painel, TopoTela, useSincronizacao, naUrl } from '../ui';
-import { sup, postar, entrada, rotulo, botaoPeq, EtiquetaPrioridade, Etiqueta, PRIORIDADE_COR, TIPO_NOME, diasDesde } from './base';
+import { sup, postar, temPerm, entrada, rotulo, botaoPeq, EtiquetaPrioridade, Etiqueta, PRIORIDADE_COR, TIPO_NOME, diasDesde } from './base';
 import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import PedidosAprovados from './PedidosAprovados';
@@ -93,9 +93,9 @@ export default function Suprimentos() {
   useEffect(() => { if (eu && aba === 'fluxo' && !aberta) sup('/painel').then(setPainel).catch((e) => setErro(e.message)); }, [eu?.id, aba, aberta, recarga]);
   // algo pode ter mudado no fluxo: o sino do portal confere de novo
   useEffect(() => { window.dispatchEvent(new Event('gs-pendencias')); }, [aberta, recarga]);
-  useEffect(() => { if (eu) sup('/pedidos-aprovados').then((r) => setSemNf(r.pedidos.filter((p) => !p.nota_chave).length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
+  useEffect(() => { if (eu && temPerm(eu, 'pedidos_aprovados.ver')) sup('/pedidos-aprovados').then((r) => setSemNf(r.pedidos.filter((p) => !p.nota_chave).length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
   // pendências de logística: pedidos a receber + romaneios em trânsito
-  useEffect(() => { if (eu) sup('/logistica').then((r) => setNLog(r.pedidos.filter((p) => p.saldos.some((x) => x.a_receber > 0)).length + r.envios.filter((e) => e.status === 'em_transito').length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
+  useEffect(() => { if (eu && temPerm(eu, 'recebimento.ver')) sup('/logistica').then((r) => setNLog(r.pedidos.filter((p) => p.saldos.some((x) => x.a_receber > 0)).length + r.envios.filter((e) => e.status === 'em_transito').length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
   // guarda a tela na URL (voltar/atualizar mantém onde estava)
   useEffect(() => {
     const u = new URLSearchParams(window.location.search);
@@ -104,7 +104,8 @@ export default function Suprimentos() {
     window.history.replaceState(null, '', `${window.location.pathname}?${u}`);
   }, [aba, aberta]);
 
-  const pode = (papel) => eu && (eu.papeis.includes(papel) || eu.papeis.includes('admin'));
+  // abas e botões pelo perfil de acesso (tela × ação)
+  const pode = (perm) => temPerm(eu, perm);
 
   const cards = useMemo(() => {
     const t = busca.trim().toLowerCase();
@@ -130,18 +131,18 @@ export default function Suprimentos() {
       {erro && <div style={s.erro}>{erro}</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 18, flexWrap: 'wrap' }}>
         <button type="button" style={estiloAba(aba === 'fluxo')} onClick={() => { setAba('fluxo'); setAberta(null); setEditando(null); }}>Fluxo</button>
-        {(pode('solicitante') || pode('comprador')) && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
-        {pode('comprador') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
-        <button type="button" style={estiloAba(aba === 'aprovados')} onClick={() => { setAba('aprovados'); setAberta(null); setEditando(null); }}>Pedidos aprovados · NF{semNf ? ` (${semNf} sem NF)` : ''}</button>
-        <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio{nLog ? ` (${nLog})` : ''}</button>
+        {pode('solicitacoes.incluir') && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
+        {pode('pedido_direto.incluir') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
+        {pode('pedidos_aprovados.ver') && <button type="button" style={estiloAba(aba === 'aprovados')} onClick={() => { setAba('aprovados'); setAberta(null); setEditando(null); }}>Pedidos aprovados · NF{semNf ? ` (${semNf} sem NF)` : ''}</button>}
+        {pode('recebimento.ver') && <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio{nLog ? ` (${nLog})` : ''}</button>}
       </div>
 
-      {aba === 'logistica' && <Logistica eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
-      {aba === 'aprovados' && <PedidosAprovados key={novoDireto?.n || 0} eu={eu} avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''}
+      {aba === 'logistica' && pode('recebimento.ver') && <Logistica eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
+      {aba === 'aprovados' && pode('pedidos_aprovados.ver') && <PedidosAprovados key={novoDireto?.n || 0} eu={eu} avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''}
         aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {direto && <JanelaPedidoDireto cadastros={cad} aoFechar={() => setDireto(false)}
         aoCriar={(r) => { setDireto(false); setNovoDireto({ codigo: r.codigo, n: Date.now() }); setAba('aprovados'); setAberta(null); setEditando(null); setRecarga((x) => x + 1); }} />}
-      {(aba === 'nova' || editando) && (
+      {((aba === 'nova' && pode('solicitacoes.incluir')) || editando) && (
         <Formulario cadastros={cad} inicial={editando} aoCancelar={() => { setEditando(null); setAba('fluxo'); }}
           aoSalvar={(id) => { setEditando(null); setAba('fluxo'); setAberta(id); setRecarga((r) => r + 1); }} />
       )}
@@ -155,9 +156,9 @@ export default function Suprimentos() {
             <Kpi rotulo="Aguardando você" valor={pendentes.length} icone="sino" nota={pendentes.length ? 'clique em “Minhas pendências”' : 'nada pendente'} />
             <Kpi rotulo="Pedidos em aprovação" valor={abertos.filter((c) => c.etapa === 'aprovacao_pedido').length} icone="relogio"
               nota={fmtMoeda(abertos.filter((c) => c.etapa === 'aprovacao_pedido').reduce((t, c) => t + c.valor_brl, 0), 'R$', { compacto: true })} />
-            <div role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => setAba('aprovados')} onKeyDown={(e) => { if (e.key === 'Enter') setAba('aprovados'); }}>
+            {pode('pedidos_aprovados.ver') && <div role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => setAba('aprovados')} onKeyDown={(e) => { if (e.key === 'Enter') setAba('aprovados'); }}>
               <Kpi rotulo="Pedidos aprovados sem NF" valor={semNf} icone="caminhao" nota="clique para buscar a nota" />
-            </div>
+            </div>}
           </div>
           <Painel titulo="Fluxo das solicitações" subtitulo="Cada coluna é uma etapa; os cartões vêm por prioridade e tempo na etapa. Clique para abrir."
             acoes={(

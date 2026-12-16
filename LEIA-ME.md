@@ -17,7 +17,7 @@ Este módulo copia dados da SSCrop para o banco do portal e mostra as telas do m
 | `web/telas.js` | Lista das telas do menu, com a permissão de cada uma |
 | `web/<tela>/` | Componentes da tela (`lavouras/`, `contratos/`, `suprimentos/`) |
 | `server/suprimentos/` | Fluxo de compras: regras, banco e planilha (.xlsx) |
-| `api/index.js`, `vercel.json` | Site publicado na Vercel: login, papéis por tela e banco no Supabase |
+| `api/index.js`, `vercel.json` | Site publicado na Vercel: login, perfis de acesso por tela e banco no Supabase |
 | `web/comum.js`, `web/ui.jsx` | Cores, estilos e peças comuns: `TopoTela`, `Painel`, `Kpi`, `SeletorMultiplo`, `BarraAndamento` |
 
 **Tela nova:** crie `web/<tela>/`, as rotas em `server/rotas/<tela>.js` (montadas no `index.js`), a tabela em
@@ -103,9 +103,21 @@ Painel em Compras (e `GET /compras/excecoes`, com `&formato=csv` para baixar): p
 ## Suprimentos (fluxo de compras)
 
 Tela `?tela=suprimentos`, com **login próprio do fluxo** (cookie `gs_sup`, senha com scrypt, sessão de 7 dias). No
-primeiro acesso a tela pede o administrador; depois ele cadastra os usuários na tela **Usuários** do menu (só para o administrador), com os papéis
-(solicitante, aprova solicitações, comprador, aprova pedidos, almoxarife, administrador) e a **alçada** (valor máximo em R$ de
-pedido que a pessoa aprova; vazio = sem limite). Tabelas `sup_*` no banco do portal; nada é gravado na SSCrop.
+primeiro acesso a tela pede o administrador; depois ele cadastra os usuários na tela **Usuários** do menu (só para o administrador), com os
+**perfis de acesso** e a **alçada** (valor máximo em R$ de pedido que a pessoa aprova; vazio = sem limite). Tabelas `sup_*` no banco do
+portal; nada é gravado na SSCrop.
+
+**Perfis de acesso** (tela Usuários › Perfis de acesso; tabela `sup_perfis`, coluna `sup_usuarios.perfis`): cada perfil é uma tabela
+tela × **Ver / Incluir / Editar / Excluir** (Solicitações, Cotação/mapa, Trocar comprador, Pedido direto, Pedidos aprovados · NF,
+Recebimento e envio, Lavouras, Contratos, Compras, Financeiro; lista em `RECURSOS`, `server/suprimentos/fluxo.js`). O usuário tem um ou
+mais perfis (vale a soma); **Administrador** vê e faz tudo. Quem aprova não entra no perfil: é o vínculo do cadastro + alçada. As rotas
+checam `logado(fn, 'recurso.acao')`; as regras do fluxo continuam perguntando por papéis (comprador, almoxarife...), que vêm das
+permissões (`PAPEL_DA_PERMISSAO`). Na primeira abertura da tela Usuários, um perfil é criado por papel antigo (ids `padrao-*`, com o
+que o papel fazia) e marcado nos usuários; cadastro sem perfil (`perfis` nulo) continua valendo pelos papéis. Os perfis ficam 30 s em
+memória (salvar limpa no mesmo servidor; nos outros, a mudança vale em até 30 s).
+
+**Senha**: "Esqueci minha senha" na tela de login manda um link por e-mail (`?redefinir=token`, vale 1 hora, uso único; tabela
+`sup_senha_reset`); a senha nova derruba as sessões abertas e já entra. "Trocar senha" fica no menu do nome (canto direito).
 
 Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
 
@@ -445,9 +457,9 @@ o `api/index.js`.
 
 - **Login obrigatório** com os usuários do portal (tela Usuários; são os mesmos do fluxo de compras e o cookie de sessão é o mesmo). Sem
   sessão, a tela pede e-mail e senha; as rotas respondem 401.
-- **Papéis por tela** (tela **Usuários** do menu, só para o administrador): **Lavouras** (ver e apontar a colheita), **Comercial** (Contratos),
-  **Financeiro** (Compras, Financeiro e reclassificar a safra); a tela Suprimentos aparece para quem tem algum papel
-  do fluxo de compras. O **administrador** vê tudo e é o único que sincroniza.
+- **Telas pelo perfil de acesso** (tela **Usuários** do menu, só para o administrador): Lavouras (ver; editar = apontar a colheita),
+  Contratos, Compras e Financeiro (editar = reclassificar a safra); a tela Suprimentos aparece para quem tem alguma parte dela no
+  perfil. O **administrador** vê tudo e é o único que sincroniza.
 - **Sincronização**: o botão e o cron diário da Vercel (`/api/cron/sincronizar`, 9h UTC = 6h em Brasília) fazem só a
   carga do dia a dia (cerca de 2 min; a função tem até 300 s). A carga completa (7 a 30 min) e o download dos XML das
   notas não cabem numa função: rodam pelo `npm run dev`, que grava no mesmo Supabase.

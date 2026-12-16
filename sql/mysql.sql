@@ -612,6 +612,7 @@ CREATE TABLE IF NOT EXISTS sup_usuarios (
   alcada             NUMERIC(18,2),
   ativo              SMALLINT      NOT NULL DEFAULT 1,
   criado_em          VARCHAR(30),
+  perfis             VARCHAR(500),
   aprovador_sol_id   VARCHAR(40),
   aprovador_ped_id   VARCHAR(40),
   superior_id        VARCHAR(40)
@@ -623,6 +624,13 @@ CREATE TABLE IF NOT EXISTS sup_sessoes (
   expira_em          VARCHAR(30)
 ) DEFAULT CHARSET = utf8mb4;
 -- Redefinir senha ("Esqueci minha senha"): link de uso único por e-mail, vale 1 hora
+-- Perfis de acesso: tabela tela × ação em permissoes ("recurso.acao" separados por vírgula)
+CREATE TABLE IF NOT EXISTS sup_perfis (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  nome               VARCHAR(120)  NOT NULL,
+  permissoes         VARCHAR(2000),
+  criado_em          VARCHAR(30)
+) DEFAULT CHARSET = utf8mb4;
 CREATE TABLE IF NOT EXISTS sup_senha_reset (
   token_hash         VARCHAR(80)   PRIMARY KEY,
   usuario_id         VARCHAR(40)   NOT NULL,

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtHora, fmtNum, estiloAba } from '../comum';
 import { Kpi, Painel, BarraAndamento } from '../ui';
-import { sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM } from './base';
+import { sup, postar, urlSup, temPerm, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM } from './base';
 
 /**
  * Recebimento e envio (fase 2): o pedido aprovado chega no CD (conferência por item, parcial vale),
@@ -201,7 +201,9 @@ export function ItensEnvio({ e }) {
 
 /** Ações de um romaneio: imprimir, conferir chegada, cancelar. */
 export function AcoesEnvio({ e, eu, solicitanteId, aoMudar, setErro }) {
-  const almox = eu.papeis.includes('almoxarife') || eu.papeis.includes('admin');
+  // perfil: confirmar chegada (editar) e cancelar romaneio (excluir) em Recebimento e envio
+  const almox = temPerm(eu, 'recebimento.editar');
+  const podeCancelar = temPerm(eu, 'recebimento.excluir');
   const [conferir, setConferir] = useState(false);
   const chegada = () => setConferir(true);
   const cancelar = async () => {
@@ -213,7 +215,7 @@ export function AcoesEnvio({ e, eu, solicitanteId, aoMudar, setErro }) {
     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', whiteSpace: 'nowrap' }}>
       <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/envios/${e.id}/romaneio`)}>Imprimir</a>
       {e.status === 'em_transito' && (almox || solicitanteId === eu.id) && <button type="button" style={botaoPeqVerde} onClick={chegada}>Conferir chegada</button>}
-      {e.status === 'em_transito' && almox && <button type="button" style={{ ...botaoPeq, ...botaoPerigo, padding: '6px 12px', fontSize: 13 }} onClick={cancelar}>Cancelar</button>}
+      {e.status === 'em_transito' && podeCancelar && <button type="button" style={{ ...botaoPeq, ...botaoPerigo, padding: '6px 12px', fontSize: 13 }} onClick={cancelar}>Cancelar</button>}
       {conferir && <div style={{ textAlign: 'left', whiteSpace: 'normal' }}><JanelaChegada e={e} aoFechar={() => setConferir(false)} aoSalvar={() => { setConferir(false); aoMudar(); }} /></div>}
     </div>
   );
@@ -272,7 +274,8 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
   const [conferir, setConferir] = useState(null);
   const [romaneio, setRomaneio] = useState(null);
   const [aviso, setAviso] = useState(null);
-  const almox = eu.papeis.includes('almoxarife') || eu.papeis.includes('admin');
+  // perfil: dar entrada no recebimento e gerar romaneio (Recebimento e envio · incluir)
+  const almox = temPerm(eu, 'recebimento.incluir');
   // pedido direto (entregue na fazenda): a ciência é do almoxarife ou de quem lançou o pedido
   const podeReceber = (p) => almox || (p.direto && p.aprovado_por === eu.id);
 

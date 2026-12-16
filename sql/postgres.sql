@@ -919,3 +919,12 @@ CREATE TABLE IF NOT EXISTS sup_senha_reset (
   expira_em          VARCHAR(30),
   usado_em           VARCHAR(30)
 );
+-- Perfis de acesso: tabela tela × ação (ver, incluir, editar, excluir) em permissoes ("recurso.acao" separados por vírgula).
+-- sup_usuarios.perfis: ids dos perfis do usuário (vírgula); nulo = cadastro antigo (valem os papéis).
+CREATE TABLE IF NOT EXISTS sup_perfis (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  nome               VARCHAR(120)  NOT NULL,
+  permissoes         VARCHAR(2000),
+  criado_em          VARCHAR(30)
+);
+ALTER TABLE sup_usuarios ADD COLUMN IF NOT EXISTS perfis VARCHAR(500);

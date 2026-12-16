@@ -40,10 +40,81 @@ const ETAPAS = [
   { id: 'concluida', titulo: 'Concluída' },
 ];
 
-/** Vê a tela Suprimentos: o papel da tela ou qualquer papel do fluxo de compras. */
-const veSuprimentos = (u) => { const p = papeisDe(u); return p.has('suprimentos') || PAPEIS_SUPRIMENTOS.some((x) => p.has(x)); };
-const papeisDe = (u) => new Set(String((u && u.papeis) || '').split(',').map((x) => x.trim()).filter(Boolean));
+// --- perfis de acesso: cada perfil é uma tabela tela × ação (ver, incluir, editar, excluir); o usuário tem um ou
+// mais perfis (vale a soma). Administrador vê e faz tudo. Quem aprova não entra aqui: é o vínculo do cadastro + alçada.
+const ACOES = { ver: 'Ver', incluir: 'Incluir', editar: 'Editar', excluir: 'Excluir' };
+/** Telas/partes e as ações que fazem sentido em cada uma (as outras aparecem como "—" na tabela do perfil). */
+const RECURSOS = {
+  solicitacoes: { nome: 'Solicitações (quadro do fluxo)', acoes: ['ver', 'incluir', 'editar', 'excluir'],
+    ajuda: 'Incluir: abrir solicitação. Editar e excluir: rascunho ou reprovada da própria pessoa (o administrador, qualquer uma).' },
+  cotacao: { nome: 'Cotação, mapa e pedidos (comprador)', acoes: ['editar'], ajuda: 'Abre a cotação, lança as propostas, escolhe no mapa e gera os pedidos.' },
+  troca_comprador: { nome: 'Trocar o comprador da solicitação', acoes: ['editar'] },
+  pedido_direto: { nome: 'Pedido direto', acoes: ['incluir', 'excluir'], ajuda: 'Incluir: lançar pedido direto. Excluir: cancelar pedido direto.' },
+  pedidos_aprovados: { nome: 'Pedidos aprovados · NF', acoes: ['ver', 'editar', 'excluir'], ajuda: 'Editar: vincular a nota fiscal. Excluir: cancelar o pedido.' },
+  recebimento: { nome: 'Recebimento e envio', acoes: ['ver', 'incluir', 'editar', 'excluir'],
+    ajuda: 'Incluir: dar entrada no recebimento e montar o envio (romaneio). Editar: confirmar a chegada no destino. Excluir: cancelar envio.' },
+  lavouras: { nome: 'Lavouras', acoes: ['ver', 'editar'], ajuda: 'Editar: apontar a colheita e fechar talhão.' },
+  contratos: { nome: 'Contratos', acoes: ['ver'] },
+  compras: { nome: 'Compras', acoes: ['ver'] },
+  financeiro: { nome: 'Financeiro', acoes: ['ver', 'editar'], ajuda: 'Editar: reclassificar a safra.' },
+};
+/** Partes que fazem parte da tela Suprimentos (qualquer uma delas abre a tela). */
+const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'pedido_direto', 'pedidos_aprovados', 'recebimento'];
+const TODAS_PERMISSOES = Object.entries(RECURSOS).flatMap(([r, x]) => x.acoes.map((a) => `${r}.${a}`));
+/**
+ * Perfis criados na primeira vez (um por papel antigo, com o que cada papel já fazia) e o que vale para quem ainda não
+ * tem perfil (cadastro antigo: papéis). Depois o administrador edita, cria outros e marca nos usuários.
+ */
+const SUP_VER = ['solicitacoes.ver', 'pedidos_aprovados.ver', 'recebimento.ver'];
+const SOL_TUDO = ['solicitacoes.ver', 'solicitacoes.incluir', 'solicitacoes.editar', 'solicitacoes.excluir'];
+const PERFIS_PADRAO = {
+  solicitante: { nome: 'Solicitante', permissoes: [...SOL_TUDO, 'pedidos_aprovados.ver', 'recebimento.ver'] },
+  aprovador: { nome: 'Aprovador de solicitações', permissoes: SUP_VER },
+  aprovador_pedido: { nome: 'Aprovador de pedidos', permissoes: SUP_VER },
+  comprador: { nome: 'Comprador', permissoes: [...SOL_TUDO, 'cotacao.editar', 'pedido_direto.incluir', 'pedido_direto.excluir',
+    'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'pedidos_aprovados.excluir', 'recebimento.ver'] },
+  gestor_compras: { nome: 'Gestor de compras', permissoes: [...SUP_VER, 'troca_comprador.editar'] },
+  almoxarife: { nome: 'Almoxarife', permissoes: [...SUP_VER, 'recebimento.incluir', 'recebimento.editar', 'recebimento.excluir'] },
+  suprimentos: { nome: 'Consulta de suprimentos', permissoes: SUP_VER },
+  lavouras: { nome: 'Lavouras', permissoes: ['lavouras.ver', 'lavouras.editar'] },
+  comercial: { nome: 'Comercial', permissoes: ['contratos.ver'] },
+  financeiro: { nome: 'Financeiro', permissoes: ['compras.ver', 'financeiro.ver', 'financeiro.editar'] },
+};
+/** As regras do fluxo perguntam por papéis (comprador, almoxarife...): cada um vem de uma permissão do perfil. */
+const PAPEL_DA_PERMISSAO = { solicitante: 'solicitacoes.incluir', comprador: 'cotacao.editar', gestor_compras: 'troca_comprador.editar',
+  almoxarife: 'recebimento.incluir', lavouras: 'lavouras.ver', comercial: 'contratos.ver', financeiro: 'financeiro.ver', suprimentos: 'solicitacoes.ver' };
+const lista = (t) => String(t || '').split(',').map((x) => x.trim()).filter(Boolean);
+/** Papéis gravados no cadastro. Com perfil (perfis não nulo), deles só vale o administrador. */
+const papeisCadastro = (u) => {
+  const p = lista(u && u.papeis);
+  return u && u.perfis != null ? p.filter((x) => x === 'admin') : p;
+};
+/** Permissões (recurso.ação) do usuário: as dos perfis (repo: u.permissoes) ou, sem perfil, as dos papéis antigos. */
+const permissoesDe = (u) => {
+  if (!u) return new Set();
+  if (lista(u.papeis).includes('admin')) return new Set(TODAS_PERMISSOES);
+  if (u.perfis != null) return new Set(lista(u.permissoes));
+  return new Set(lista(u.papeis).flatMap((p) => PERFIS_PADRAO[p]?.permissoes || []));
+};
+/** O usuário pode fazer `acao` em `recurso`? (administrador: sempre) */
+const pode = (u, recurso, acao) => permissoesDe(u).has(`${recurso}.${acao}`);
+/** Papéis do usuário para as regras do fluxo: os do cadastro + os que vêm das permissões dos perfis. */
+const papeisDe = (u) => {
+  const p = new Set(papeisCadastro(u));
+  const perm = permissoesDe(u);
+  for (const [papel, permissao] of Object.entries(PAPEL_DA_PERMISSAO)) if (perm.has(permissao)) p.add(papel);
+  return p;
+};
 const tem = (u, papel) => { const p = papeisDe(u); return p.has(papel) || p.has('admin'); };
+/** Vê a tela Suprimentos: qualquer parte dela no perfil (ou papel do fluxo, no cadastro antigo). */
+const veSuprimentos = (u) => {
+  const perm = permissoesDe(u);
+  if (RECURSOS_SUPRIMENTOS.some((r) => RECURSOS[r].acoes.some((a) => perm.has(`${r}.${a}`)))) return true;
+  const p = papeisDe(u);
+  return p.has('suprimentos') || PAPEIS_SUPRIMENTOS.some((x) => p.has(x));
+};
+/** Lista de permissões válidas (descarta o que não existe na tabela). */
+const permissoesValidas = (lst) => [...new Set([].concat(lst || []).map(String).filter((x) => TODAS_PERMISSOES.includes(x)))].join(',');
 
 /** Etapa da solicitação no painel, pelo status dela, da cotação e dos pedidos. */
 function etapaDe(sol, cotacao, pedidos = []) {
@@ -434,4 +505,4 @@ const MOTIVOS_REPROVACAO = {
   especificacao: 'Item ou especificação errada',
 };
 
-module.exports = { semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

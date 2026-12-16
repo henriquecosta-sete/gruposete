@@ -4,7 +4,7 @@
  */
 
 const crypto = require('node:crypto');
-const { palavrasNome } = require('./fluxo');
+const { palavrasNome, PERFIS_PADRAO } = require('./fluxo');
 
 const agora = () => new Date().toISOString();
 const novoId = () => crypto.randomUUID();
@@ -28,20 +28,68 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return q(`UPDATE ${tabela} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...cols.map((c) => obj[c]), id]);
   };
 
+  // --- perfis de acesso (tabela pequena: fica 30 s em memória; quem salva limpa)
+  const lista = (t) => String(t || '').split(',').map((x) => x.trim()).filter(Boolean);
+  let cachePerfis = null;
+  const mapaPerfis = async () => {
+    if (cachePerfis && Date.now() - cachePerfis.em < 30000) return cachePerfis.mapa;
+    const mapa = new Map((await q('SELECT * FROM sup_perfis ORDER BY nome')).map((r) => [r.id, r]));
+    cachePerfis = { em: Date.now(), mapa };
+    return mapa;
+  };
+  /** Junta ao usuário as permissões dos perfis dele (u.permissoes: "recurso.acao" separados por vírgula). */
+  const comPermissoes = async (u) => {
+    if (!u || u.perfis == null) return u;
+    const m = await mapaPerfis();
+    return { ...u, permissoes: [...new Set(lista(u.perfis).flatMap((id) => lista(m.get(id)?.permissoes)))].join(',') };
+  };
+  const perfis = {
+    listar: async () => [...(await mapaPerfis()).values()],
+    salvar: async ({ id, nome, permissoes }) => {
+      cachePerfis = null;
+      if (id) { await atualizar('sup_perfis', id, { nome, permissoes }); return id; }
+      const novo = novoId();
+      await inserir('sup_perfis', { id: novo, nome, permissoes, criado_em: agora() });
+      return novo;
+    },
+    apagar: async (id) => { cachePerfis = null; await q('DELETE FROM sup_perfis WHERE id = ?', [id]); },
+    /** Quantos usuários usam o perfil. */
+    emUso: async (id) => (await q('SELECT id, perfis FROM sup_usuarios')).filter((u) => lista(u.perfis).includes(id)).length,
+    /**
+     * Primeira vez: cria um perfil por papel antigo (com o que o papel já fazia) e marca nos usuários os perfis dos
+     * papéis deles. Não apaga os papéis (o administrador continua valendo pelo cadastro). Ids fixos: rodar duas vezes
+     * (dois servidores ao mesmo tempo) não duplica.
+     */
+    migrar: async () => {
+      if (Number((await um('SELECT COUNT(*) AS n FROM sup_perfis'))?.n || 0) > 0) return false;
+      for (const [papel, x] of Object.entries(PERFIS_PADRAO)) {
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('sup_perfis', { id: `padrao-${papel}`, nome: x.nome, permissoes: x.permissoes.join(','), criado_em: agora() }).catch(() => {});
+      }
+      for (const u of await q('SELECT id, papeis FROM sup_usuarios WHERE perfis IS NULL')) {
+        const ids = lista(u.papeis).filter((p) => PERFIS_PADRAO[p]).map((p) => `padrao-${p}`).join(',');
+        // eslint-disable-next-line no-await-in-loop
+        await q('UPDATE sup_usuarios SET perfis = ? WHERE id = ? AND perfis IS NULL', [ids, u.id]);
+      }
+      cachePerfis = null;
+      return true;
+    },
+  };
+
   // --- usuários e sessões
   const usuarios = {
     contar: async () => Number((await um('SELECT COUNT(*) AS n FROM sup_usuarios'))?.n || 0),
-    listar: () => q('SELECT id, nome, email, papeis, alcada, ativo, criado_em, aprovador_sol_id, aprovador_ped_id, superior_id FROM sup_usuarios ORDER BY nome'),
-    porEmail: (email) => um('SELECT * FROM sup_usuarios WHERE LOWER(email) = ?', [String(email).toLowerCase()]),
-    porId: (id) => um('SELECT id, nome, email, papeis, alcada, ativo, aprovador_sol_id, aprovador_ped_id, superior_id FROM sup_usuarios WHERE id = ?', [id]),
+    listar: async () => Promise.all((await q('SELECT id, nome, email, papeis, perfis, alcada, ativo, criado_em, aprovador_sol_id, aprovador_ped_id, superior_id FROM sup_usuarios ORDER BY nome')).map(comPermissoes)),
+    porEmail: async (email) => comPermissoes(await um('SELECT * FROM sup_usuarios WHERE LOWER(email) = ?', [String(email).toLowerCase()])),
+    porId: async (id) => comPermissoes(await um('SELECT id, nome, email, papeis, perfis, alcada, ativo, aprovador_sol_id, aprovador_ped_id, superior_id FROM sup_usuarios WHERE id = ?', [id])),
     criar: async (u) => { const id = novoId(); await inserir('sup_usuarios', { id, ...u, criado_em: agora() }); return id; },
     atualizar: (id, u) => atualizar('sup_usuarios', id, u),
   };
   const sessoes = {
     criar: (tokenHash, usuarioId, dias = 7) => inserir('sup_sessoes', { token_hash: tokenHash, usuario_id: usuarioId, criado_em: agora(),
       expira_em: new Date(Date.now() + dias * 86400000).toISOString() }),
-    usuario: (tokenHash) => um(`SELECT u.id, u.nome, u.email, u.papeis, u.alcada, u.ativo FROM sup_sessoes s JOIN sup_usuarios u ON u.id = s.usuario_id
-      WHERE s.token_hash = ? AND s.expira_em > ? AND u.ativo = 1`, [tokenHash, agora()]),
+    usuario: async (tokenHash) => comPermissoes(await um(`SELECT u.id, u.nome, u.email, u.papeis, u.perfis, u.alcada, u.ativo FROM sup_sessoes s JOIN sup_usuarios u ON u.id = s.usuario_id
+      WHERE s.token_hash = ? AND s.expira_em > ? AND u.ativo = 1`, [tokenHash, agora()])),
     apagar: (tokenHash) => q('DELETE FROM sup_sessoes WHERE token_hash = ?', [tokenHash]),
     apagarDoUsuario: (usuarioId) => q('DELETE FROM sup_sessoes WHERE usuario_id = ?', [usuarioId]),
   };
@@ -389,7 +437,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { ...n, itens: await q('SELECT codigo, descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  return { q, perfis, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota };
 }
 
 module.exports = { criarRepoSuprimentos };

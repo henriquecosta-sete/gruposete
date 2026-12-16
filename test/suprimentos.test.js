@@ -245,6 +245,23 @@ test('tela Suprimentos: pelo papel da tela ou por qualquer papel do fluxo', () =
   assert.ok(F.PAPEIS.suprimentos && !F.PAPEIS_SUPRIMENTOS.includes('suprimentos')); // aparece em "Telas do portal"
 });
 
+test('perfis de acesso: permissões, papéis que vêm delas e cadastro antigo', () => {
+  const almox = { papeis: '', perfis: 'p1', permissoes: 'recebimento.ver,recebimento.incluir' };
+  assert.equal(F.pode(almox, 'recebimento', 'incluir'), true);
+  assert.equal(F.pode(almox, 'pedidos_aprovados', 'ver'), false);
+  assert.ok(F.papeisDe(almox).has('almoxarife')); // as regras do fluxo continuam perguntando pelo papel
+  assert.equal(F.veSuprimentos(almox), true);
+  assert.equal(F.veSuprimentos({ papeis: '', perfis: 'p2', permissoes: 'lavouras.ver' }), false);
+  // com perfil, os papéis antigos do cadastro não valem (só o administrador)
+  const migrado = { papeis: 'comprador', perfis: '', permissoes: '' };
+  assert.equal(F.tem(migrado, 'comprador'), false);
+  assert.equal(F.pode({ papeis: 'admin', perfis: '' }, 'financeiro', 'editar'), true);
+  // sem perfil (cadastro antigo): o que o papel fazia
+  assert.equal(F.pode({ papeis: 'comprador' }, 'pedido_direto', 'incluir'), true);
+  assert.equal(F.pode({ papeis: 'solicitante' }, 'pedido_direto', 'incluir'), false);
+  assert.equal(F.permissoesValidas(['lavouras.ver', 'x.y', 'lavouras.ver', 'contratos.excluir']), 'lavouras.ver');
+});
+
 test('etapas do painel', () => {
   assert.equal(F.etapaDe({ status: 'rascunho' }), 'rascunho');
   assert.equal(F.etapaDe({ status: 'em_aprovacao' }), 'aprovacao');
@@ -305,6 +322,28 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('sol', 'POST', '/entrar', { email: 'sol@x.com', senha: '123456' })).status, 200);
     assert.equal((await chamar('apr', 'POST', '/entrar', { email: 'apr@x.com', senha: '123456' })).status, 200);
     assert.equal((await chamar('sol', 'GET', '/usuarios')).status, 403);
+
+    // perfis de acesso: a primeira leitura cria um perfil por papel antigo e marca nos usuários (mesmo acesso de antes)
+    const dadosUsr = (await chamar('adm', 'GET', '/usuarios')).corpo;
+    assert.ok(dadosUsr.perfis.some((x) => x.id === 'padrao-comprador'));
+    assert.equal(dadosUsr.usuarios.find((x) => x.email === 'sol@x.com').perfis, 'padrao-solicitante');
+    assert.ok((await chamar('sol', 'GET', '/sessao')).corpo.usuario.permissoes.includes('solicitacoes.incluir'));
+    // perfil só de consulta do recebimento: vê Recebimento e envio, não vê Pedidos aprovados nem abre solicitação
+    const perf = await chamar('adm', 'POST', '/perfis', { nome: 'Consulta recebimento', permissoes: ['recebimento.ver', 'nao.existe'] });
+    assert.equal(perf.status, 200);
+    assert.equal((await chamar('adm', 'POST', '/perfis', { nome: 'consulta RECEBIMENTO' })).status, 409); // nome repetido
+    assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Rec', email: 'rec@x.com', senha: '123456', perfis: [perf.corpo.id] })).status, 200);
+    assert.equal((await chamar('rec', 'POST', '/entrar', { email: 'rec@x.com', senha: '123456' })).status, 200);
+    assert.deepEqual((await chamar('rec', 'GET', '/sessao')).corpo.usuario.permissoes, ['recebimento.ver']);
+    assert.equal((await chamar('rec', 'GET', '/logistica')).status, 200);
+    assert.equal((await chamar('rec', 'GET', '/pedidos-aprovados')).status, 403);
+    assert.equal((await chamar('rec', 'POST', '/envios', {})).status, 403);
+    assert.equal((await chamar('rec', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', itens: [{ descricao: 'X', quantidade: 1 }] })).status, 403);
+    assert.equal((await chamar('rec', 'GET', '/usuarios')).status, 403);
+    assert.equal((await chamar('adm', 'POST', `/perfis/${perf.corpo.id}/excluir`)).status, 409); // em uso
+    // o perfil muda e vale no próximo clique (o cache é limpo ao salvar)
+    assert.equal((await chamar('adm', 'POST', '/perfis', { id: perf.corpo.id, nome: 'Consulta recebimento', permissoes: ['recebimento.ver', 'pedidos_aprovados.ver'] })).status, 200);
+    assert.equal((await chamar('rec', 'GET', '/pedidos-aprovados')).status, 200);
 
     // esqueci minha senha: mesma resposta exista ou não o e-mail; link de uso único que derruba as sessões e já entra
     const nEmails = emails.length;

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Painel } from '../ui';
-import { sup, postar, urlSup, Etiqueta, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
+import { sup, postar, urlSup, temPerm, Etiqueta, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
 import { JanelaNotas } from './Detalhe';
 
 const R = (v) => fmtMoeda(v, 'R$');
@@ -19,7 +19,7 @@ export default function PedidosAprovados({ eu, aoAbrir, aoMudar, avisoInicial = 
   const [aviso, setAviso] = useState(avisoInicial);
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
-  const comprador = eu.papeis.includes('comprador') || eu.papeis.includes('admin');
+  // perfil: vincular a NF (editar) e cancelar o pedido direto
   useEffect(() => { sup('/pedidos-aprovados').then((r) => setLista(r.pedidos)).catch((e) => setErro(e.message)); }, [recarga]);
 
   const mostrados = useMemo(() => {
@@ -99,10 +99,10 @@ export default function PedidosAprovados({ eu, aoAbrir, aoMudar, avisoInicial = 
                   </td>
                   <td style={{ ...tdM, textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/pedidos/${p.id}/imprimir`)}>Imprimir</a>{' '}
-                    {comprador && (p.nota_chave
+                    {temPerm(eu, 'pedidos_aprovados.editar') && (p.nota_chave
                       ? <button type="button" style={botaoPeq} onClick={() => ligar(p, null)}>Retirar NF</button>
                       : <button type="button" style={botaoPeqVerde} onClick={() => buscar(p)}>Buscar nota fiscal</button>)}
-                    {comprador && p.direto && <>{' '}<button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => cancelarDireto(p)}>Cancelar</button></>}
+                    {temPerm(eu, 'pedido_direto.excluir') && p.direto && <>{' '}<button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => cancelarDireto(p)}>Cancelar</button></>}
                   </td>
                 </tr>
               );
