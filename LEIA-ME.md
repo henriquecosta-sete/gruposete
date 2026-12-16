@@ -143,7 +143,7 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    Ele sai das linhas, dos totais e da escolha, não entra em nenhum pedido e aparece em "Itens fora da compra" (na
    tela e no mapa em PDF); até gerar os pedidos, dá para autorizar de novo.
 5. **Aprovação do pedido** pela alçada (valor do pedido em R$). Reprovado ou cancelado: a cotação volta ao mapa.
-   **Pedido direto** (aba Pedidos aprovados · NF, "+ Pedido direto"): compra feita fora da solicitação de compras,
+   **Pedido direto** (botão "+ Pedido direto" no topo de Suprimentos, ao lado de "+ Nova solicitação"; depois de lançado aparece em Pedidos aprovados · NF): compra feita fora da solicitação de compras,
    registrada quando a nota chega. Escolhe a nota do receptor da SSCrop (fornecedor, valor e itens vêm dela; fica
    faturado) ou, se ela ainda não chegou, digita fornecedor e itens (fica aprovado; a nota é ligada depois). Campo
    **Responsável pela Compra** cadastrável (nome novo é cadastrado ali mesmo; dá para corrigir ou tirar da lista).

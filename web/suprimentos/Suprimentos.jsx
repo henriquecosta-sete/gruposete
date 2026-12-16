@@ -6,6 +6,7 @@ import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import PedidosAprovados from './PedidosAprovados';
 import Logistica from './Logistica';
+import JanelaPedidoDireto from './PedidoDireto';
 
 /**
  * Suprimentos: o fluxo de compras. Solicitação (itens da SSCrop) → aprovação → cotação (planilha/PDF para os
@@ -78,6 +79,8 @@ export default function Suprimentos() {
   const [recarga, setRecarga] = useState(0);
   const [semNf, setSemNf] = useState(0);
   const [nLog, setNLog] = useState(0);
+  const [direto, setDireto] = useState(false); // janela do pedido direto
+  const [novoDireto, setNovoDireto] = useState(null); // { codigo, n }: reabre Pedidos aprovados com o aviso
 
   const carregarSessao = () => sup('/sessao').then(setSessao).catch((e) => setErro(e.message));
   useEffect(() => { carregarSessao(); }, []);
@@ -125,6 +128,7 @@ export default function Suprimentos() {
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 18, flexWrap: 'wrap' }}>
         <button type="button" style={estiloAba(aba === 'fluxo')} onClick={() => { setAba('fluxo'); setAberta(null); setEditando(null); }}>Fluxo</button>
         {(pode('solicitante') || pode('comprador')) && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
+        {pode('comprador') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
         <button type="button" style={estiloAba(aba === 'aprovados')} onClick={() => { setAba('aprovados'); setAberta(null); setEditando(null); }}>Pedidos aprovados · NF{semNf ? ` (${semNf} sem NF)` : ''}</button>
         <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio{nLog ? ` (${nLog})` : ''}</button>
         <span style={{ marginLeft: 'auto', fontSize: 13, color: COR.suave }}>{eu.nome} · {eu.papeis.map((p) => cad?.papeis?.[p] || p).join(', ')}{eu.alcada != null ? ` · alçada ${fmtMoeda(eu.alcada)}` : ''}</span>
@@ -132,7 +136,10 @@ export default function Suprimentos() {
       </div>
 
       {aba === 'logistica' && <Logistica eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
-      {aba === 'aprovados' && <PedidosAprovados eu={eu} cadastros={cad} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
+      {aba === 'aprovados' && <PedidosAprovados key={novoDireto?.n || 0} eu={eu} avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''}
+        aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
+      {direto && <JanelaPedidoDireto cadastros={cad} aoFechar={() => setDireto(false)}
+        aoCriar={(r) => { setDireto(false); setNovoDireto({ codigo: r.codigo, n: Date.now() }); setAba('aprovados'); setAberta(null); setEditando(null); setRecarga((x) => x + 1); }} />}
       {(aba === 'nova' || editando) && (
         <Formulario cadastros={cad} inicial={editando} aoCancelar={() => { setEditando(null); setAba('fluxo'); }}
           aoSalvar={(id) => { setEditando(null); setAba('fluxo'); setAberta(id); setRecarga((r) => r + 1); }} />

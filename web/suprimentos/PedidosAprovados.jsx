@@ -3,7 +3,6 @@ import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Painel } from '../ui';
 import { sup, postar, urlSup, Etiqueta, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
 import { JanelaNotas } from './Detalhe';
-import JanelaPedidoDireto from './PedidoDireto';
 
 const R = (v) => fmtMoeda(v, 'R$');
 
@@ -11,13 +10,13 @@ const R = (v) => fmtMoeda(v, 'R$');
  * Pedidos aprovados, à parte do fluxo: a nota fiscal de cada um é buscada no receptor de notas da SSCrop e anexada
  * aqui (o fluxo da solicitação já terminou na aprovação do pedido).
  */
-export default function PedidosAprovados({ eu, cadastros, aoAbrir, aoMudar }) {
+/** avisoInicial: pedido direto recém-lançado (a janela fica no topo de Suprimentos, ao lado de "+ Nova solicitação"). */
+export default function PedidosAprovados({ eu, aoAbrir, aoMudar, avisoInicial = '' }) {
   const [lista, setLista] = useState(null);
-  const [filtro, setFiltro] = useState('sem');
+  const [filtro, setFiltro] = useState(avisoInicial ? 'todos' : 'sem');
   const [busca, setBusca] = useState('');
   const [janela, setJanela] = useState(null); // { p, notas }
-  const [direto, setDireto] = useState(false); // janela do pedido direto
-  const [aviso, setAviso] = useState('');
+  const [aviso, setAviso] = useState(avisoInicial);
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
   const comprador = eu.papeis.includes('comprador') || eu.papeis.includes('admin');
@@ -53,7 +52,6 @@ export default function PedidosAprovados({ eu, cadastros, aoAbrir, aoMudar }) {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <input style={{ ...entrada, width: 260 }} placeholder="Procurar pedido, fornecedor, NF, imobilizado" value={busca} onChange={(e) => setBusca(e.target.value)} />
           {[['sem', `Sem NF (${sem})`], ['com', 'Com NF'], ['todos', 'Todos']].map(([k, v]) => <button key={k} type="button" style={estiloAba(filtro === k)} onClick={() => setFiltro(k)}>{v}</button>)}
-          {comprador && <button type="button" style={s.botao} onClick={() => { setAviso(''); setDireto(true); }} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento">+ Pedido direto</button>}
         </div>
       )}>
       {erro && <div style={s.erro}>{erro}</div>}
@@ -112,8 +110,6 @@ export default function PedidosAprovados({ eu, cadastros, aoAbrir, aoMudar }) {
           </tbody>
         </table>
       )}
-      {direto && <JanelaPedidoDireto cadastros={cadastros} aoFechar={() => setDireto(false)}
-        aoCriar={(r) => { setDireto(false); setAviso(`Pedido direto ${r.codigo} lançado.`); setFiltro('todos'); setRecarga((x) => x + 1); aoMudar(); }} />}
       {janela && <JanelaNotas p={janela.p} notas={janela.notas} aoFechar={() => setJanela(null)} aoLigar={(chave) => ligar(janela.p, chave)} />}
     </Painel>
   );
