@@ -876,3 +876,15 @@ CREATE TABLE IF NOT EXISTS sup_comprador_categorias (
   categoria_id       BIGINT        PRIMARY KEY,
   usuario_id         VARCHAR(40)   NOT NULL
 );
+-- De-para do fornecedor: o item da cotação dele (código / descrição do PDF) ligado ao nosso item (da SSCrop ou
+-- livre, pela descrição). Lembrado na próxima cotação do mesmo fornecedor (chave: raiz do CNPJ ou nome).
+CREATE TABLE IF NOT EXISTS sup_depara_fornecedor (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  fornecedor_chave   VARCHAR(200)  NOT NULL,
+  codigo_fornecedor  VARCHAR(80),
+  descricao_fornecedor VARCHAR(500),
+  item_id            BIGINT,
+  descricao_item     VARCHAR(500),
+  atualizado_em      VARCHAR(30)
+);
+CREATE INDEX IF NOT EXISTS sup_depara_fornecedor_chave ON sup_depara_fornecedor (fornecedor_chave);

@@ -12,6 +12,7 @@ const { criarRepoSuprimentos } = require('../suprimentos/repo');
 const { enviarEmail } = require('../email');
 const outlook = require('../outlook');
 const { gerarXlsx, lerXlsx } = require('../suprimentos/xlsx');
+const { lerCotacaoPdf } = require('../suprimentos/pdf');
 const F = require('../suprimentos/fluxo');
 
 const COOKIE = 'gs_sup';
@@ -670,6 +671,21 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
       if (!precos || !precos.length) precos = lido.precos.filter((p) => itens.some((i) => i.ordem === p.ordem));
       cond = { ...lido.condicoes, ...Object.fromEntries(Object.entries(cond).filter(([, v]) => v != null && v !== '')) };
     }
+    // cotação no PDF do próprio fornecedor: lê as linhas com preço e propõe o vínculo com os nossos itens
+    // (de-para salvo, código, descrição); a tela mostra para conferir e só grava os preços ao salvar
+    let pdf = null;
+    if (buf && /\.pdf$/i.test(nome)) {
+      try {
+        const lidoPdf = await lerCotacaoPdf(buf);
+        const dp = await repo.depara.doFornecedor(F.chaveFornecedor(f));
+        pdf = { itens: lidoPdf.itens, condicoes: lidoPdf.condicoes, vinculos: F.vincularItens(itens, lidoPdf.itens, dp),
+          aviso: lidoPdf.itens.length ? null : lidoPdf.com_texto ? 'Não achei linhas de item com preço neste PDF. Digite os preços abaixo.'
+            : 'Este PDF não tem texto (parece imagem escaneada). Digite os preços abaixo.' };
+      } catch (e) {
+        logger.error(`[sscrop] suprimentos: leitura do PDF ${nome}: ${e.message}`);
+        pdf = { itens: [], condicoes: {}, vinculos: {}, aviso: 'Não consegui ler este PDF. Digite os preços abaixo.' };
+      }
+    }
     if (buf && !b.anexo_id) {
       await repo.anexos.criar({ entidade: 'fornecedor', entidade_id: f.id, nome, tipo: txt(b.arquivo.tipo, 120), tamanho: buf.length,
         conteudo: buf.toString('base64'), enviado_por: req.sup.id });
@@ -677,10 +693,15 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     }
     // sem preço nenhum não grava (não apaga os preços que já estão no mapa)
     if (!precos || !precos.length) {
-      if (buf) return res.json({ ok: true, lidos: null, itens: itens.length });
+      if (buf) return res.json({ ok: true, lidos: null, itens: itens.length, pdf });
       return res.status(400).json({ error: 'Informe pelo menos um preço (ou envie a planilha preenchida).' });
     }
     await repo.cotacoes.gravarPrecos(c.id, f.id, precos);
+    // vínculos confirmados (item do fornecedor → nosso item): lembrados na próxima cotação deste fornecedor
+    const vinc = (Array.isArray(b.vinculos) ? b.vinculos : []).map((v) => ({ it: itens.find((i) => i.ordem === Number(v.ordem)), v }))
+      .filter((x) => x.it && (txt(x.v.codigo_fornecedor) || txt(x.v.descricao_fornecedor)))
+      .map(({ it, v }) => ({ codigo_fornecedor: txt(v.codigo_fornecedor, 80), descricao_fornecedor: txt(v.descricao_fornecedor, 500), item_id: it.item_id || null, descricao_item: it.descricao }));
+    if (vinc.length) await repo.depara.gravar(F.chaveFornecedor(f), vinc);
     const vf = numBr(cond.valor_frete);
     const condFinal = { moeda: cond.moeda === 'US$' ? 'US$' : 'R$', prazo_entrega_dias: cond.prazo_entrega_dias == null || cond.prazo_entrega_dias === '' ? null : Math.round(numBr(cond.prazo_entrega_dias)),
       condicao_pagamento: txt(cond.condicao_pagamento), frete: cond.frete === 'FOB' ? 'FOB' : cond.frete === 'CIF' ? 'CIF' : null, valor_frete: vf,
@@ -694,7 +715,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
       await repo.historico.add(c.solicitacao_id, 'mapa', 'Todos os fornecedores responderam: mapa de cotações', req.sup);
     }
     const nNaoTem = precos.filter((p) => p.situacao === 'nao_tem').length;
-    await repo.historico.add(c.solicitacao_id, 'mapa', `Preços de ${f.nome}${lido ? ' (lidos da planilha)' : ''}: ${precos.length - nNaoTem} de ${itens.length} itens${nNaoTem ? ` · não tem ${nNaoTem}` : ''}`, req.sup);
+    await repo.historico.add(c.solicitacao_id, 'mapa', `Preços de ${f.nome}${lido ? ' (lidos da planilha)' : vinc.length ? ' (lidos do PDF do fornecedor)' : ''}: ${precos.length - nNaoTem} de ${itens.length} itens${nNaoTem ? ` · não tem ${nNaoTem}` : ''}`, req.sup);
     // devolve o que ficou gravado, para a tela mostrar os campos preenchidos
     return res.json({ ok: true, lidos: lido ? precos.length : null, itens: itens.length, precos, condicoes: condFinal });
   }));

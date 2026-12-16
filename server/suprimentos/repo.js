@@ -65,6 +65,24 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       await inserir('sup_config', { chave, valor: valor == null ? null : String(valor) });
     },
   };
+  /** De-para do fornecedor (item da cotação dele → nosso item), pela chave do fornecedor (raiz do CNPJ ou nome). */
+  const depara = {
+    doFornecedor: (chave) => q('SELECT * FROM sup_depara_fornecedor WHERE fornecedor_chave = ? ORDER BY atualizado_em DESC', [chave]),
+    /** Grava os vínculos confirmados; o novo substitui o anterior do mesmo item do fornecedor ou do mesmo nosso item. */
+    gravar: async (chave, lista) => {
+      for (const v of lista) {
+        /* eslint-disable no-await-in-loop */
+        if (v.codigo_fornecedor) await q('DELETE FROM sup_depara_fornecedor WHERE fornecedor_chave = ? AND codigo_fornecedor = ?', [chave, v.codigo_fornecedor]);
+        else await q('DELETE FROM sup_depara_fornecedor WHERE fornecedor_chave = ? AND codigo_fornecedor IS NULL AND descricao_fornecedor = ?', [chave, v.descricao_fornecedor]);
+        if (v.item_id) await q('DELETE FROM sup_depara_fornecedor WHERE fornecedor_chave = ? AND item_id = ?', [chave, v.item_id]);
+        else await q('DELETE FROM sup_depara_fornecedor WHERE fornecedor_chave = ? AND item_id IS NULL AND descricao_item = ?', [chave, v.descricao_item]);
+        await inserir('sup_depara_fornecedor', { id: novoId(), fornecedor_chave: chave, codigo_fornecedor: v.codigo_fornecedor || null,
+          descricao_fornecedor: v.descricao_fornecedor ? String(v.descricao_fornecedor).slice(0, 500) : null, item_id: v.item_id || null,
+          descricao_item: v.descricao_item ? String(v.descricao_item).slice(0, 500) : null, atualizado_em: agora() });
+        /* eslint-enable no-await-in-loop */
+      }
+    },
+  };
   const distribuicao = {
     /** Categorias dos itens compráveis (insumos, combustíveis, outros), com quantos itens cada. */
     categorias: () => q(`SELECT c.id, c.nome, COUNT(t.id) AS n_itens FROM sscrop_tipos_despesa c
@@ -333,7 +351,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { ...n, itens: await q('SELECT descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, usuarios, sessoes, aprovacaoEmail, config, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  return { q, usuarios, sessoes, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
 }
 
 module.exports = { criarRepoSuprimentos };

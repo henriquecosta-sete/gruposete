@@ -144,6 +144,87 @@ function compradorPode(u, compradorId) {
   return !compradorId || compradorId === u.id || tem(u, 'gestor_compras');
 }
 
+// --- vínculo dos itens da cotação do fornecedor (PDF) com os itens da solicitação
+const PARADAS = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'E', 'COM', 'PARA', 'P', 'C', 'EM', 'A', 'O']);
+const normTxt = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+const normCod = (t) => String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const palavrasDesc = (t) => normTxt(t).split(' ').filter((w) => w && !PARADAS.has(w));
+/** Chave do fornecedor no de-para: a raiz do CNPJ (8 dígitos) ou o nome. */
+function chaveFornecedor(f) {
+  const d = String((f && f.documento) || '').replace(/\D/g, '');
+  return d.length >= 8 ? `cnpj:${d.slice(0, 8)}` : `nome:${normTxt(f && f.nome)}`;
+}
+/** Parecença de duas descrições (0 a 1): palavras iguais, ou uma começando a outra (descrição cortada: RESFRIAME). */
+function parecenca(a, b) {
+  const A = palavrasDesc(a); const B = palavrasDesc(b);
+  if (!A.length || !B.length) return 0;
+  const usadas = new Set();
+  let soma = 0;
+  for (const w of A) {
+    let melhor = 0; let kM = -1;
+    B.forEach((v, k) => {
+      if (usadas.has(k)) return;
+      const n = w === v ? 1 : (Math.min(w.length, v.length) >= 4 && (w.startsWith(v) || v.startsWith(w))) ? 0.9 : 0;
+      if (n > melhor) { melhor = n; kM = k; }
+    });
+    if (kM >= 0) { usadas.add(kM); soma += melhor; }
+  }
+  return (2 * soma) / (A.length + B.length);
+}
+/**
+ * Liga cada item da solicitação a uma linha da cotação do fornecedor. Ordem de confiança: o de-para salvo do
+ * fornecedor, o código (o número de peça na descrição, no código ou na observação do nosso item) e a descrição.
+ * nossos: [{ ordem, item_id, codigo, descricao, observacao, quantidade, unidade }]; linhas: [{ codigo, descricao,
+ * quantidade, unidade }]; depara: [{ codigo_fornecedor, descricao_fornecedor, item_id, descricao_item }].
+ * → { [ordem]: { linha: índice, como: 'depara'|'codigo'|'automatico'|'sugestao', nota } } (sem vínculo: fora).
+ * 'sugestao' é para conferir: a descrição parece, mas não o bastante para ligar sozinho.
+ */
+function vincularItens(nossos, linhas, depara = []) {
+  const r = {};
+  const livres = new Set(linhas.map((_, k) => k));
+  const ligar = (ordem, k, como, nota) => { r[ordem] = { linha: k, como, nota: nota || null }; livres.delete(k); };
+  const doItem = (it, d) => (d.item_id ? Number(d.item_id) === Number(it.item_id) : normTxt(d.descricao_item) === normTxt(it.descricao));
+  const daLinha = (l, d) => (d.codigo_fornecedor && l.codigo ? normCod(d.codigo_fornecedor) === normCod(l.codigo) : normTxt(d.descricao_fornecedor) === normTxt(l.descricao));
+  // 1) de-para já feito com este fornecedor
+  for (const it of nossos) {
+    const d = depara.find((x) => doItem(it, x));
+    if (!d) continue;
+    const k = [...livres].find((j) => daLinha(linhas[j], d));
+    if (k != null) ligar(it.ordem, k, 'depara');
+  }
+  // 2) código do fornecedor no nosso item (código, descrição ou observação)
+  for (const it of nossos.filter((x) => !r[x.ordem])) {
+    const nossosCod = new Set([normCod(it.codigo), ...normTxt(`${it.descricao} ${it.observacao || ''}`).split(' ').filter((w) => /\d/.test(w) && w.length >= 4).map(normCod)].filter(Boolean));
+    const k = [...livres].find((j) => linhas[j].codigo && nossosCod.has(normCod(linhas[j].codigo)));
+    if (k != null) ligar(it.ordem, k, 'codigo');
+  }
+  // 3) descrição parecida (com quantidade e unidade iguais como desempate), o par mais parecido primeiro
+  const pares = [];
+  for (const it of nossos.filter((x) => !r[x.ordem])) {
+    for (const k of livres) {
+      const l = linhas[k];
+      const base = parecenca(it.descricao, l.descricao);
+      if (base <= 0) continue;
+      let n = base;
+      if (l.quantidade != null && Math.abs(Number(l.quantidade) - Number(it.quantidade)) < 0.0001) n += 0.1;
+      if (l.unidade && it.unidade && normTxt(l.unidade) === normTxt(it.unidade)) n += 0.05;
+      pares.push({ ordem: it.ordem, k, n, base });
+    }
+  }
+  pares.sort((a, b) => b.n - a.n);
+  for (const p of pares) {
+    if (r[p.ordem] || !livres.has(p.k) || p.n < 0.4) continue;
+    // liga sozinho só com a descrição bem parecida; quantidade e unidade só desempatam
+    ligar(p.ordem, p.k, p.base >= 0.75 ? 'automatico' : 'sugestao');
+  }
+  // quantidade diferente: avisa (o preço é unitário, mas vale conferir)
+  for (const it of nossos) {
+    const v = r[it.ordem]; const l = v && linhas[v.linha];
+    if (l && l.quantidade != null && Math.abs(Number(l.quantidade) - Number(it.quantidade)) >= 0.0001) v.nota = `o fornecedor cotou ${l.quantidade} ${l.unidade || ''}`.trim();
+  }
+  return r;
+}
+
 /** Pedidos a gerar pelas escolhas: Map(fornecedor_id → [{ item, preco_unitario, marca }]). */
 function agruparEscolhas(itens, precos) {
   const r = new Map();
@@ -282,4 +363,4 @@ function situacaoLogistica(saldos) {
 
 const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
 
-module.exports = { MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

@@ -164,6 +164,22 @@ function TrocaComprador({ d, aoMudar, setErro }) {
   );
 }
 
+/** Como o item foi ligado à linha do PDF do fornecedor. */
+function EtiquetaVinculo({ v, ligado }) {
+  const [txt, cor, fundo] = !ligado ? ['sem vínculo: escolha a linha do fornecedor, se houver', '#9a5800', '#fff1dc']
+    : v?.como === 'depara' ? ['de-para salvo deste fornecedor', COR.verdeForte, COR.verdeClaro]
+      : v?.como === 'codigo' ? ['pelo código da peça', COR.verdeForte, COR.verdeClaro]
+        : v?.como === 'automatico' ? ['pela descrição', COR.verdeForte, COR.verdeClaro]
+          : v?.como === 'sugestao' ? ['sugestão: confira se é o mesmo item', '#9a5800', '#fff1dc']
+            : ['vinculado à mão', '#2853a8', '#e6efff'];
+  return (
+    <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+      <span style={{ display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: cor, background: fundo }}>{txt}</span>
+      {ligado && v?.nota && <span style={{ fontSize: 11.5, color: '#9a5800' }}>{v.nota}</span>}
+    </div>
+  );
+}
+
 /** Janela para registrar a resposta de um fornecedor: a planilha devolvida (lida sozinha) ou PDF + preços digitados. */
 function Resposta({ d, f, aoFechar, aoSalvar }) {
   const precosDe = Object.fromEntries(d.cotacao.precos.filter((p) => p.fornecedor_id === f.id).map((p) => [p.ordem, p]));
@@ -175,6 +191,32 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
   const [ok, setOk] = useState('');
   const [salvando, setSalvando] = useState(false);
   const mudarCond = (k, v) => setCond((c) => ({ ...c, [k]: v }));
+  // cotação no PDF do fornecedor: linhas lidas e o vínculo de cada item nosso (ordem → índice da linha)
+  const [pdf, setPdf] = useState(null);
+  const [vinc, setVinc] = useState({});
+  const precoTxt = (v) => String(Number(v)).replace('.', ',');
+  const aplicarPdf = (r) => {
+    const p = r.pdf;
+    setPdf(p);
+    const v = Object.fromEntries(Object.entries(p.vinculos || {}).map(([ordem, x]) => [ordem, x.linha]));
+    setVinc(v);
+    setPrecos((atual) => Object.fromEntries(d.itens.map((i) => {
+      const l = v[i.ordem] != null ? p.itens[v[i.ordem]] : null;
+      return [i.ordem, l ? { ...atual[i.ordem], preco: precoTxt(l.preco_unitario), marca: atual[i.ordem].marca || l.codigo || '', situacao: atual[i.ordem].situacao === 'nao_tem' ? '' : atual[i.ordem].situacao } : atual[i.ordem]];
+    })));
+    const c = p.condicoes || {};
+    setCond((a) => ({ ...a, moeda: c.moeda || a.moeda, condicao_pagamento: a.condicao_pagamento || c.condicao_pagamento || '', validade: a.validade || c.validade || '',
+      frete: c.frete || a.frete, prazo_entrega_dias: a.prazo_entrega_dias !== '' ? a.prazo_entrega_dias : (c.prazo_entrega_dias ?? '') }));
+    if (p.aviso) { setOk(''); setErro(p.aviso); return; }
+    const n = Object.keys(v).length; const conferir = Object.values(p.vinculos || {}).filter((x) => x.como === 'sugestao').length;
+    setOk(`PDF lido: ${p.itens.length} linha(s) com preço · ${n} de ${d.itens.length} itens ligados${conferir ? ` (${conferir} para conferir, em amarelo)` : ''}. Confira o vínculo de cada item e salve.`);
+  };
+  const vincular = (ordem, k) => {
+    setVinc((v) => { const n = { ...v }; if (k === '') delete n[ordem]; else n[ordem] = Number(k); return n; });
+    setPdf((p) => ({ ...p, vinculos: { ...p.vinculos, [ordem]: k === '' ? undefined : { linha: Number(k), como: 'manual' } } }));
+    const l = k === '' ? null : pdf.itens[Number(k)];
+    setPrecos((a) => ({ ...a, [ordem]: l ? { ...a[ordem], preco: precoTxt(l.preco_unitario), marca: l.codigo || a[ordem].marca, situacao: a[ordem].situacao === 'nao_tem' ? '' : a[ordem].situacao } : { ...a[ordem], preco: '', marca: '' } }));
+  };
 
   const enviarPlanilha = async (e) => {
     const arq = e.target.files[0]; e.target.value = '';
@@ -185,6 +227,11 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
       if (/\.xlsx$/i.test(arq.name)) {
         setSalvando(true);
         preencher(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { arquivo: a }));
+      } else if (/\.pdf$/i.test(arq.name)) {
+        // o PDF já fica anexado e é lido na hora; os preços só entram no mapa ao salvar
+        setSalvando(true);
+        aplicarPdf(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { arquivo: a }));
+        aoSalvar(false);
       } else {
         setArquivo(a);
         setOk(`${arq.name} será anexado ao salvar. Digite os preços abaixo.`);
@@ -204,7 +251,10 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
   };
   const lerDeNovo = async (anexoId) => {
     setErro(''); setOk(''); setSalvando(true);
-    try { preencher(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { anexo_id: anexoId })); } catch (x) { setErro(x.message); } finally { setSalvando(false); }
+    try {
+      const r = await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { anexo_id: anexoId });
+      if (r.pdf) aplicarPdf(r); else preencher(r);
+    } catch (x) { setErro(x.message); } finally { setSalvando(false); }
   };
   const planilhas = d.cotacao.anexos.filter((x) => x.entidade_id === f.id && /\.xlsx$/i.test(x.nome));
   const pdfs = d.cotacao.anexos.filter((x) => x.entidade_id === f.id && !/\.xlsx$/i.test(x.nome));
@@ -217,12 +267,13 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
         arquivo: arquivo || undefined, condicoes: cond,
         precos: d.itens.map((i) => ({ ordem: i.ordem, preco_unitario: precos[i.ordem].situacao === 'nao_tem' ? '' : precos[i.ordem].preco, marca: precos[i.ordem].marca, situacao: precos[i.ordem].situacao || '' }))
           .filter((p) => p.situacao === 'nao_tem' || String(p.preco_unitario).trim()),
+        vinculos: pdf ? Object.entries(vinc).map(([ordem, k]) => ({ ordem: Number(ordem), codigo_fornecedor: pdf.itens[k]?.codigo || '', descricao_fornecedor: pdf.itens[k]?.descricao || '' })) : undefined,
       });
       aoSalvar(true);
     } catch (x) { setErro(x.message); } finally { setSalvando(false); }
   };
   return (
-    <Janela titulo={`Resposta de ${f.nome}`} subtitulo="Planilha do portal (.xlsx): os preços e as condições entram sozinhos. PDF ou outro arquivo: fica anexado e os preços são digitados aqui." largura={900} aoFechar={aoFechar}>
+    <Janela titulo={`Resposta de ${f.nome}`} subtitulo="Planilha do portal (.xlsx): os preços e as condições entram sozinhos. PDF do fornecedor: os preços são lidos e cada item é ligado ao nosso (confira os vínculos; ficam salvos para a próxima cotação dele). Outro arquivo: fica anexado e os preços são digitados aqui." largura={1100} aoFechar={aoFechar}>
       {erro && <div style={s.erro}>{erro}</div>}
       {ok && <div style={{ ...s.erro, background: COR.verdeClaro, color: COR.verdeForte }}>{ok}</div>}
       <label style={{ ...s.botao, display: 'inline-block', cursor: 'pointer', marginBottom: 14 }}>{salvando ? 'Lendo…' : 'Enviar arquivo da cotação (planilha ou PDF)'}
@@ -230,8 +281,13 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
       </label>
       {pdfs.length > 0 && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '-4px 0 14px' }}>
-          <span style={s.aviso}>Arquivo do fornecedor (abra ao lado e digite os preços abaixo):</span>
-          {pdfs.map((x) => <a key={x.id} href={urlSup(`/anexos/${x.id}`)} target="_blank" rel="noreferrer" style={{ ...botaoPeq, textDecoration: 'none' }}>📎 {x.nome}</a>)}
+          <span style={s.aviso}>Arquivo do fornecedor:</span>
+          {pdfs.map((x) => (
+            <React.Fragment key={x.id}>
+              <a href={urlSup(`/anexos/${x.id}`)} target="_blank" rel="noreferrer" style={{ ...botaoPeq, textDecoration: 'none' }}>📎 {x.nome}</a>
+              {/\.pdf$/i.test(x.nome) && <button type="button" style={botaoPeqVerde} disabled={salvando} onClick={() => lerDeNovo(x.id)}>{salvando ? 'Lendo…' : 'Ler os preços do PDF'}</button>}
+            </React.Fragment>
+          ))}
         </div>
       )}
       {planilhas.length > 0 && (
@@ -241,16 +297,28 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
         </div>
       )}
       <table style={s.tabela}>
-        <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right' }}>Preço unitário ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+        <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor (PDF)</th>}<th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right' }}>Preço unitário ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
           {d.itens.map((i) => {
             const naoTem = precos[i.ordem].situacao === 'nao_tem';
             const pu = naoTem ? 0 : Number(String(precos[i.ordem].preco).replace(/\./g, '').replace(',', '.')) || 0;
             const mudar = (k, v) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], [k]: v } }));
             return (
-              <tr key={i.ordem}>
+              <tr key={i.ordem} style={{ background: pdf?.itens?.length && (vinc[i.ordem] == null || pdf.vinculos?.[i.ordem]?.como === 'sugestao') ? '#fffaf0' : undefined }}>
                 <td style={tdM}>{i.ordem}</td>
                 <td style={tdM}>{i.descricao}</td>
+                {pdf?.itens?.length > 0 && (
+                  <td style={{ ...tdM, minWidth: 260 }}>
+                    <select style={{ ...entrada, width: '100%', fontSize: 13 }} value={vinc[i.ordem] ?? ''} onChange={(e) => vincular(i.ordem, e.target.value)}>
+                      <option value="">— sem vínculo (não cotado) —</option>
+                      {pdf.itens.map((l, k) => {
+                        const outro = Object.entries(vinc).find(([o, j]) => j === k && Number(o) !== i.ordem);
+                        return <option key={k} value={k}>{[l.codigo, l.descricao].filter(Boolean).join(' · ')} — {fmtNum(l.quantidade, Number.isInteger(Number(l.quantidade)) ? 0 : 2)} {l.unidade || ''} × {fmtMoeda(l.preco_unitario, cond.moeda)}{outro ? ` (no item ${outro[0]})` : ''}</option>;
+                      })}
+                    </select>
+                    <EtiquetaVinculo v={pdf.vinculos?.[i.ordem]} ligado={vinc[i.ordem] != null} />
+                  </td>
+                )}
                 <td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
                 <td style={tdM}>
                   <select style={{ ...entrada, width: 110 }} value={precos[i.ordem].situacao} onChange={(e) => mudar('situacao', e.target.value)}>
@@ -265,6 +333,16 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
           })}
         </tbody>
       </table>
+      {pdf?.itens?.length > 0 && (() => {
+        const usadas = new Set(Object.values(vinc));
+        const sobra = pdf.itens.filter((_, k) => !usadas.has(k));
+        return sobra.length > 0 && (
+          <details style={{ marginTop: 10, fontSize: 13, color: COR.suave }}>
+            <summary style={{ cursor: 'pointer' }}>{sobra.length} linha(s) do PDF sem vínculo (itens que não estão nesta solicitação)</summary>
+            <div style={{ marginTop: 6 }}>{sobra.map((l, k) => <div key={k}>{[l.codigo, l.descricao].filter(Boolean).join(' · ')} — {fmtNum(l.quantidade, Number.isInteger(Number(l.quantidade)) ? 0 : 2)} {l.unidade || ''} × {fmtMoeda(l.preco_unitario, cond.moeda)}</div>)}</div>
+          </details>
+        );
+      })()}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginTop: 16 }}>
         <label style={rotulo}>Moeda<select style={{ ...entrada }} value={cond.moeda} onChange={(e) => mudarCond('moeda', e.target.value)}><option>R$</option><option>US$</option></select></label>
         <label style={rotulo}>Prazo de entrega (dias)<input style={entrada} inputMode="numeric" value={cond.prazo_entrega_dias} onChange={(e) => mudarCond('prazo_entrega_dias', e.target.value)} /></label>

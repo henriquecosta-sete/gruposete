@@ -639,6 +639,17 @@ CREATE TABLE IF NOT EXISTS sup_comprador_categorias (
   categoria_id       BIGINT        PRIMARY KEY,
   usuario_id         VARCHAR(40)   NOT NULL
 ) DEFAULT CHARSET = utf8mb4;
+-- De-para do fornecedor: item da cotação dele (código / descrição do PDF) → nosso item. Chave: raiz do CNPJ ou nome.
+CREATE TABLE IF NOT EXISTS sup_depara_fornecedor (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  fornecedor_chave   VARCHAR(200)  NOT NULL,
+  codigo_fornecedor  VARCHAR(80),
+  descricao_fornecedor VARCHAR(500),
+  item_id            BIGINT,
+  descricao_item     VARCHAR(500),
+  atualizado_em      VARCHAR(30),
+  INDEX (fornecedor_chave)
+) DEFAULT CHARSET = utf8mb4;
 -- Numeração por tipo (SC: solicitação, CT: cotação, PC: pedido).
 CREATE TABLE IF NOT EXISTS sup_numeracao (
   tipo               VARCHAR(4)    PRIMARY KEY,

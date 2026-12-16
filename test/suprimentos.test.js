@@ -12,6 +12,33 @@ const express = require('express');
 const F = require('../server/suprimentos/fluxo');
 const { gerarXlsx, lerXlsx } = require('../server/suprimentos/xlsx');
 const { rotasSuprimentos, lerRespostaCotacao, hashSenha, confereSenha } = require('../server/rotas/suprimentos');
+const { lerCotacaoPdf } = require('../server/suprimentos/pdf');
+
+/** PDF mínimo com texto nas posições dadas: [[x, y, 'texto']] (Helvetica, A4). Para testar a leitura da cotação em PDF. */
+function pdfDeTexto(itens) {
+  const esc = (t) => t.replace(/[()\\]/g, (c) => `\\${c}`);
+  const conteudo = `BT /F1 9 Tf ${itens.map(([x, y, t]) => `1 0 0 1 ${x} ${y} Tm (${esc(t)}) Tj`).join(' ')} ET`;
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${Buffer.byteLength(conteudo)} >>\nstream\n${conteudo}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+  let out = '%PDF-1.4\n'; const pos = [];
+  objs.forEach((o, k) => { pos.push(Buffer.byteLength(out)); out += `${k + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${pos.map((p) => `${String(p).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(out, 'latin1');
+}
+/** Cotação no formato de um sistema de concessionária: item, material, qtd, unidade, denominação, remessa, preços. */
+const COTACAO_PDF = [
+  [45, 700, 'Condicoes de pgto: 28 dias apos a emissao da Nota'], [306, 690, 'Validade De 10.12.2026 ate 25.12.2026'], [45, 680, 'Frete: CIF'],
+  [45, 441, 'Item'], [81, 441, 'Material'], [127, 441, 'Qtd.'], [189, 441, 'Denominacao'], [408, 441, 'Preco unitario'], [512, 441, 'Montante'],
+  [45, 417, '000010'], [81, 417, '84465874'], [141, 417, '1'], [153, 417, 'UN'], [189, 417, 'SUPORTE DE ACO DO RESFRIAME'], [333, 417, 'IMEDIATO'], [437, 417, '171,67'], [523, 417, '171,67'],
+  [45, 405, '000020'], [81, 405, '84037971'], [141, 405, '2'], [153, 405, 'UN'], [189, 405, 'PARAFUSO'], [333, 405, 'IMEDIATO'], [441, 405, '18,44'], [528, 405, '36,87'],
+  [45, 393, '000030'], [81, 393, '86980549'], [141, 393, '3'], [153, 393, 'PC'], [189, 393, 'MOLA HELICOIDAL'], [333, 393, 'IMEDIATO'], [427, 393, '677,39'], [513, 393, '2.032,16'],
+  [189, 381, 'CILINDRICA'],
+  [45, 369, '000040'], [81, 369, '279492A1'], [141, 369, '1'], [153, 369, 'PEC'], [189, 369, 'INDICADOR DE RESTRICAO'], [427, 369, '6.800,00'], [513, 369, '6.800,00'],
+  [45, 249, 'Total de itens'], [509, 249, '9.040,70'],
+];
 
 test('senha: scrypt confere e recusa', () => {
   const h = hashSenha('segredo1');
@@ -141,6 +168,30 @@ test('compradores: quem mexe na compra e para quem vai a etapa', () => {
   assert.equal(F.compradorPorCategoria(itens, cat, [{ categoria_id: 10, usuario_id: 'c1' }, { categoria_id: 20, usuario_id: 'c2' }], ['c1']), 'c1');
   assert.equal(F.compradorPorCategoria(itens.slice(1, 2).concat([{ ordem: 1, item_id: 1 }]), cat, [{ categoria_id: 10, usuario_id: 'c1' }, { categoria_id: 20, usuario_id: 'c2' }], ['c1', 'c2']), 'c1'); // empate: o primeiro item
   assert.equal(F.compradorPorCategoria([{ ordem: 1, item_id: null }], cat, [], ['c1']), null);
+});
+
+test('cotação em PDF do fornecedor: linhas com preço, condições e vínculo com os nossos itens', async () => {
+  const r = await lerCotacaoPdf(pdfDeTexto(COTACAO_PDF));
+  assert.deepEqual(r.itens.map((i) => [i.codigo, i.descricao, i.quantidade, i.unidade, i.preco_unitario, i.total]), [
+    ['84465874', 'SUPORTE DE ACO DO RESFRIAME', 1, 'UN', 171.67, 171.67], // "IMEDIATO" (coluna de remessa) não entra na descrição
+    ['84037971', 'PARAFUSO', 2, 'UN', 18.44, 36.87],
+    ['86980549', 'MOLA HELICOIDAL CILINDRICA', 3, 'PC', 677.39, 2032.16], // descrição continua na linha de baixo
+    ['279492A1', 'INDICADOR DE RESTRICAO', 1, 'PEC', 6800, 6800], // código com letra
+  ]);
+  assert.deepEqual(r.condicoes, { condicao_pagamento: '28 dias apos a emissao da Nota', validade: '2026-12-25', frete: 'CIF', prazo_entrega_dias: null, moeda: 'R$' });
+  const nossos = [{ ordem: 1, descricao: 'SUPORTE DE AÇO DO RESFRIAMENTO', quantidade: 1, unidade: 'UN' }, { ordem: 2, descricao: 'PARAFUSO CASE', quantidade: 2, unidade: 'UN' },
+    { ordem: 3, descricao: 'Mola', quantidade: 1, unidade: 'PC', observacao: 'ref. 86980549' }, { ordem: 4, descricao: 'SENSOR', quantidade: 1 }, { ordem: 5, item_id: 77, descricao: 'INDICADOR FILTRO AR', quantidade: 1 }];
+  let v = F.vincularItens(nossos, r.itens);
+  assert.deepEqual(v[1], { linha: 0, como: 'automatico', nota: null }); // descrição cortada (RESFRIAME) e acento
+  assert.equal(v[2].como, 'sugestao'); // só "PARAFUSO": para conferir
+  assert.deepEqual(v[3], { linha: 2, como: 'codigo', nota: 'o fornecedor cotou 3 PC' }); // número de peça na observação; quantidade diferente
+  assert.equal(v[4], undefined);
+  // de-para salvo deste fornecedor: o nosso item 77 é o 279492A1 dele
+  v = F.vincularItens(nossos, r.itens, [{ codigo_fornecedor: '279492-A1', item_id: 77 }]);
+  assert.equal(v[5].como, 'depara');
+  assert.equal(v[5].linha, 3);
+  assert.equal(F.chaveFornecedor({ documento: '02.227.267/0001-41' }), 'cnpj:02227267');
+  assert.equal(F.chaveFornecedor({ nome: 'Peças Já' }), 'nome:PECAS JA');
 });
 
 test('etapas do painel', () => {
@@ -479,7 +530,23 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('gst', 'POST', `/solicitacoes/${s4}/comprador`, { usuario_id: 'outro' })).status, 400);
     assert.equal((await chamar('gst', 'GET', `/solicitacoes/${s4}`)).corpo.compradores.some((x) => x.id === id2), true);
     assert.equal((await chamar('gst', 'POST', `/solicitacoes/${s4}/comprador`, { usuario_id: id2, motivo: 'férias' })).status, 200);
-    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores`, { nome: 'Forn' })).status, 200);
+    const fpdf = (await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores`, { nome: 'Forn' })).corpo.id;
+    // cotação no PDF do fornecedor: lida na hora, com o vínculo proposto; os preços só entram ao salvar
+    const linhaPdf = [[45, 417, '10'], [70, 417, 'FA-9921'], [141, 417, '2'], [153, 417, 'UN'], [189, 417, 'FILTRO AR MOTOR'], [437, 417, '45,00'], [523, 417, '90,00']];
+    const up = await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores/${fpdf}/resposta`, { arquivo: { nome: 'proposta.pdf', base64: pdfDeTexto(linhaPdf).toString('base64') } });
+    assert.equal(up.status, 200);
+    assert.deepEqual(up.corpo.pdf.itens.map((i) => [i.codigo, i.descricao, i.preco_unitario]), [['FA-9921', 'FILTRO AR MOTOR', 45]]);
+    assert.equal(up.corpo.pdf.vinculos[1].linha, 0);
+    let dpdf = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
+    assert.equal(dpdf.cotacao.fornecedores.find((x) => x.id === fpdf).respondeu, 0); // só anexado
+    assert.ok(dpdf.cotacao.anexos.some((x) => x.entidade_id === fpdf && x.nome === 'proposta.pdf'));
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores/${fpdf}/resposta`, { precos: [{ ordem: 1, preco_unitario: '45,00', marca: 'FA-9921' }], condicoes: { moeda: 'R$' },
+      vinculos: [{ ordem: 1, codigo_fornecedor: 'FA-9921', descricao_fornecedor: 'FILTRO AR MOTOR' }] })).status, 200);
+    dpdf = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
+    assert.ok(dpdf.historico.some((h) => /Preços de Forn \(lidos do PDF do fornecedor\)/.test(h.acao)));
+    // ler de novo: agora pelo de-para salvo
+    const anexoPdf = dpdf.cotacao.anexos.find((x) => x.nome === 'proposta.pdf');
+    assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores/${fpdf}/resposta`, { anexo_id: anexoPdf.id })).corpo.pdf.vinculos[1].como, 'depara');
     assert.equal((await chamar('cp1', 'POST', `/cotacoes/${c4}/fornecedores`, { nome: 'Outro' })).status, 403);
     d4 = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
     assert.equal(d4.cotacao.comprador_id, id2);

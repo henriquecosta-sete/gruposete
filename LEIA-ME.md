@@ -125,6 +125,13 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    `COT:<cotação>:<fornecedor>`) ou o **PDF** (página para imprimir). A resposta: subir a planilha devolvida (lida
    sozinha; planilha de outro fornecedor é recusada) ou anexar o PDF e digitar os preços. Cada item tem a
    **situação**: cotado, **não tem** (sem preço) ou **similar** (outro item equivalente, descrito em marca/obs.).
+   **Cotação no PDF do próprio fornecedor** (`server/suprimentos/pdf.js`): o portal lê as linhas com preço (código da
+   peça, descrição, quantidade, unidade, unitário e total) e as condições (pagamento, validade, frete) de PDF com
+   texto; PDF escaneado (imagem) não tem o que ler. Cada item da solicitação é ligado a uma linha do fornecedor: pelo
+   **de-para** já feito com esse fornecedor, pelo **código da peça** (no código, descrição ou observação do nosso
+   item) ou pela **descrição** (palavra cortada vale: RESFRIAME = RESFRIAMENTO). Descrição só parecida vira
+   **sugestão** (em amarelo, para conferir); o que não ligou, o comprador vincula na lista. Ao salvar, os vínculos
+   ficam no de-para do fornecedor (`sup_depara_fornecedor`, chave: raiz do CNPJ) para a próxima cotação dele.
 4. **Mapa de cotações**: itens × fornecedores, menor preço de cada item (US$ convertido pela PTAX; empate: menor
    prazo), total de cada proposta com frete, a sugestão (menor por item) e o melhor fornecedor único. O comprador
    escolhe por item e gera **um pedido por fornecedor**. Célula vazia: "não tem" (o fornecedor disse) ou "sem preço".
