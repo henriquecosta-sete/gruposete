@@ -50,6 +50,8 @@ function DadosSolicitacao({ sol, imobilizado, nome }) {
     sol.tipo === 'aplicacao' && ['Equipamento', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
     ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
     ['Solicitante', sol.solicitante || '–'],
+    sol.comprador && ['Comprador', sol.comprador],
+    sol.origem_numero && ['Origem', `Recotação de itens da ${sol.origem_numero}`],
   ].filter(Boolean);
   return (
     <div style={{ marginBottom: 16 }}>
@@ -146,7 +148,7 @@ function Anexos({ lista, entidade, entidadeId, aoMudar, podeEnviar = true }) {
 /** Janela para registrar a resposta de um fornecedor: a planilha devolvida (lida sozinha) ou PDF + preços digitados. */
 function Resposta({ d, f, aoFechar, aoSalvar }) {
   const precosDe = Object.fromEntries(d.cotacao.precos.filter((p) => p.fornecedor_id === f.id).map((p) => [p.ordem, p]));
-  const [precos, setPrecos] = useState(() => Object.fromEntries(d.itens.map((i) => [i.ordem, { preco: precosDe[i.ordem] ? String(Number(precosDe[i.ordem].preco_unitario)).replace('.', ',') : '', marca: precosDe[i.ordem]?.marca || '' }])));
+  const [precos, setPrecos] = useState(() => Object.fromEntries(d.itens.map((i) => [i.ordem, { preco: precosDe[i.ordem] && precosDe[i.ordem].preco_unitario != null ? String(Number(precosDe[i.ordem].preco_unitario)).replace('.', ',') : '', marca: precosDe[i.ordem]?.marca || '', situacao: precosDe[i.ordem]?.situacao || '' }])));
   const [cond, setCond] = useState({ moeda: f.moeda || 'R$', prazo_entrega_dias: f.prazo_entrega_dias ?? '', condicao_pagamento: f.condicao_pagamento || '', frete: f.frete || 'CIF',
     valor_frete: f.valor_frete != null ? String(Number(f.valor_frete)).replace('.', ',') : '', validade: (f.validade || '').slice(0, 10), observacao: f.observacao || '' });
   const [arquivo, setArquivo] = useState(null);
@@ -173,11 +175,12 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
   /** Mostra nos campos o que a planilha trouxe (já gravado no mapa). */
   const preencher = (r) => {
     const por = Object.fromEntries((r.precos || []).map((p) => [p.ordem, p]));
-    setPrecos(Object.fromEntries(d.itens.map((i) => [i.ordem, por[i.ordem] ? { preco: String(por[i.ordem].preco_unitario).replace('.', ','), marca: por[i.ordem].marca || '' } : { preco: '', marca: '' }])));
+    setPrecos(Object.fromEntries(d.itens.map((i) => [i.ordem, por[i.ordem] ? { preco: por[i.ordem].preco_unitario != null ? String(por[i.ordem].preco_unitario).replace('.', ',') : '', marca: por[i.ordem].marca || '', situacao: por[i.ordem].situacao || '' } : { preco: '', marca: '', situacao: '' }])));
     const c = r.condicoes || {};
     setCond({ moeda: c.moeda || 'R$', prazo_entrega_dias: c.prazo_entrega_dias ?? '', condicao_pagamento: c.condicao_pagamento || '', frete: c.frete || 'CIF',
       valor_frete: c.valor_frete != null ? String(c.valor_frete).replace('.', ',') : '', validade: c.validade || '', observacao: c.observacao || '' });
-    setOk(`Planilha lida: ${r.lidos} de ${r.itens} itens com preço, já no mapa de cotações. Confira abaixo.`);
+    const nt = (r.precos || []).filter((p) => p.situacao === 'nao_tem').length;
+    setOk(`Planilha lida: ${r.lidos} de ${r.itens} itens com preço${nt ? ` · ${nt} que o fornecedor não tem` : ''}, já no mapa de cotações. Confira abaixo.`);
     aoSalvar(false);
   };
   const lerDeNovo = async (anexoId) => {
@@ -190,7 +193,8 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
     try {
       await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, {
         arquivo: arquivo || undefined, condicoes: cond,
-        precos: d.itens.map((i) => ({ ordem: i.ordem, preco_unitario: precos[i.ordem].preco, marca: precos[i.ordem].marca })).filter((p) => String(p.preco_unitario).trim()),
+        precos: d.itens.map((i) => ({ ordem: i.ordem, preco_unitario: precos[i.ordem].situacao === 'nao_tem' ? '' : precos[i.ordem].preco, marca: precos[i.ordem].marca, situacao: precos[i.ordem].situacao || '' }))
+          .filter((p) => p.situacao === 'nao_tem' || String(p.preco_unitario).trim()),
       });
       aoSalvar(true);
     } catch (x) { setErro(x.message); } finally { setSalvando(false); }
@@ -209,18 +213,25 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
         </div>
       )}
       <table style={s.tabela}>
-        <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={{ ...s.th, textAlign: 'right' }}>Preço unitário ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+        <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right' }}>Preço unitário ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
           {d.itens.map((i) => {
-            const pu = Number(String(precos[i.ordem].preco).replace(/\./g, '').replace(',', '.')) || 0;
+            const naoTem = precos[i.ordem].situacao === 'nao_tem';
+            const pu = naoTem ? 0 : Number(String(precos[i.ordem].preco).replace(/\./g, '').replace(',', '.')) || 0;
+            const mudar = (k, v) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], [k]: v } }));
             return (
               <tr key={i.ordem}>
                 <td style={tdM}>{i.ordem}</td>
                 <td style={tdM}>{i.descricao}</td>
                 <td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
-                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block' }} inputMode="decimal" value={precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value } }))} /></td>
-                <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], marca: e.target.value } }))} /></td>
-                <td style={{ ...tdM, ...s.num }}>{pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
+                <td style={tdM}>
+                  <select style={{ ...entrada, width: 110 }} value={precos[i.ordem].situacao} onChange={(e) => mudar('situacao', e.target.value)}>
+                    <option value="">Cotado</option><option value="nao_tem">Não tem</option><option value="similar">Similar</option>
+                  </select>
+                </td>
+                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => mudar('preco', e.target.value)} /></td>
+                <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
+                <td style={{ ...tdM, ...s.num }}>{naoTem ? 'não tem' : pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
               </tr>
             );
           })}
@@ -243,6 +254,46 @@ function Resposta({ d, f, aoFechar, aoSalvar }) {
   );
 }
 
+/** Itens sem fornecedor ao gerar os pedidos: cada um vai para recotação (solicitação nova, já aprovada) ou é retirado com motivo. */
+function ItensSemFornecedor({ itens, ocupado, aoFechar, aoConfirmar }) {
+  const [dec, setDec] = useState(() => Object.fromEntries(itens.map((i) => [i.ordem, { destino: 'recotar', motivo: '' }])));
+  const mudar = (ordem, k, v) => setDec((x) => ({ ...x, [ordem]: { ...x[ordem], [k]: v } }));
+  const falta = itens.some((i) => dec[i.ordem].destino === 'retirar' && !dec[i.ordem].motivo.trim());
+  const nRec = itens.filter((i) => dec[i.ordem].destino === 'recotar').length;
+  return (
+    <Janela titulo={`${itens.length} item(ns) sem fornecedor`} subtitulo="Nenhum item some da solicitação: escolha recotar (vai para uma solicitação nova, já aprovada, em Aguardando cotação) ou retirar, com o motivo." largura={760} aoFechar={aoFechar}>
+      <table style={s.tabela}>
+        <thead><tr><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Qtd.</th><th style={s.th}>Destino</th><th style={s.th}>Motivo</th></tr></thead>
+        <tbody>
+          {itens.map((i) => (
+            <tr key={i.ordem}>
+              <td style={tdM}><b>{i.ordem}.</b> {i.descricao}</td>
+              <td style={{ ...tdM, ...s.num, whiteSpace: 'nowrap' }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
+              <td style={{ ...tdM, whiteSpace: 'nowrap' }}>
+                {[['recotar', 'Recotar'], ['retirar', 'Retirar']].map(([v, n]) => (
+                  <label key={v} style={{ marginRight: 12, cursor: 'pointer' }}>
+                    <input type="radio" name={`dest-${i.ordem}`} checked={dec[i.ordem].destino === v} onChange={() => mudar(i.ordem, 'destino', v)} /> {n}
+                  </label>
+                ))}
+              </td>
+              <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={dec[i.ordem].motivo}
+                placeholder={dec[i.ordem].destino === 'retirar' ? 'obrigatório' : 'opcional'} onChange={(e) => mudar(i.ordem, 'motivo', e.target.value)} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16, alignItems: 'center' }}>
+        {falta && <span style={s.aviso}>Informe o motivo dos itens retirados.</span>}
+        <button type="button" style={s.botaoSec} onClick={aoFechar}>Voltar ao mapa</button>
+        <button type="button" style={s.botao} disabled={ocupado || falta}
+          onClick={() => aoConfirmar(itens.map((i) => ({ ordem: i.ordem, destino: dec[i.ordem].destino, motivo: dec[i.ordem].motivo.trim() })))}>
+          {ocupado ? 'Gerando…' : `Gerar pedidos${nRec ? ` e recotar ${nRec}` : ''}`}
+        </button>
+      </div>
+    </Janela>
+  );
+}
+
 /** Mapa de cotações: itens × fornecedores, menor preço destacado, escolha por item e a sugestão. */
 function Mapa({ d, podeMexer, aoMudar, setErro }) {
   const { mapa } = d.cotacao;
@@ -256,6 +307,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
   const [esc, setEsc] = useState(inicial);
   useEffect(() => setEsc(inicial), [inicial]);
   const [ocupado, setOcupado] = useState(false);
+  const [pendentes, setPendentes] = useState(null);
   const fechada = d.cotacao.status === 'fechada';
   const nomeF = (id) => fs.find((f) => f.id === id)?.nome || '';
   const totalEsc = mapa.linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === esc[l.item.ordem])?.total_brl || 0), 0);
@@ -277,14 +329,34 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
   };
   const usarSugestao = () => setEsc({ ...mapa.sugestao.por_item });
   const usarUnico = () => { const id = mapa.sugestao.unico?.fornecedor_id; if (id) setEsc(Object.fromEntries(mapa.linhas.map((l) => [l.item.ordem, id]))); };
-  const salvar = async (gerar) => {
+  /** Gera os pedidos; `decisoes` diz o destino de cada item sem fornecedor (recotar ou retirar com motivo). */
+  const gerar = async (decisoes) => {
+    setErro(''); setOcupado(true);
+    try {
+      const r = await postar(`/cotacoes/${d.cotacao.id}/gerar-pedidos`, { pendentes: decisoes || [] });
+      setPendentes(null);
+      if (r.recotacao || r.retirados) {
+        window.alert([`${r.pedidos} pedido(s) gerado(s) e enviado(s) para aprovação.`,
+          r.recotacao && `Itens para recotar: nova solicitação ${r.recotacao.numero}, já aprovada, em "Aguardando cotação".`,
+          r.retirados && `${r.retirados} item(ns) retirado(s) da solicitação.`].filter(Boolean).join('\n'));
+      }
+      aoMudar();
+    } catch (x) {
+      if (x.status === 409 && x.dados?.pendentes) setPendentes(x.dados.pendentes); else setErro(x.message);
+    } finally { setOcupado(false); }
+  };
+  const salvar = async (gerarPedidos) => {
     setErro(''); setOcupado(true);
     try {
       await postar(`/cotacoes/${d.cotacao.id}/escolhas`, { escolhas: Object.entries(esc).map(([ordem, fornecedor_id]) => ({ ordem: Number(ordem), fornecedor_id })) });
-      if (gerar) {
-        const faltam = mapa.linhas.filter((l) => !esc[l.item.ordem]).length;
-        if (!window.confirm(`Gerar ${new Set(Object.values(esc)).size} pedido(s) de compra${faltam ? ` (${faltam} item(ns) sem fornecedor ficam de fora)` : ''}? Eles vão para aprovação.`)) { aoMudar(); return; }
-        await postar(`/cotacoes/${d.cotacao.id}/gerar-pedidos`, {});
+      if (gerarPedidos) {
+        const faltam = mapa.linhas.filter((l) => !esc[l.item.ordem]);
+        // item sem fornecedor nunca some: abre a janela para decidir recotar ou retirar cada um
+        if (faltam.length) { setPendentes(faltam.map((l) => ({ ordem: l.item.ordem, descricao: l.item.descricao, quantidade: l.item.quantidade, unidade: l.item.unidade }))); return; }
+        if (!window.confirm(`Gerar ${new Set(Object.values(esc)).size} pedido(s) de compra? Eles vão para aprovação.`)) { aoMudar(); return; }
+        setOcupado(false);
+        await gerar([]);
+        return;
       }
       aoMudar();
     } catch (x) { setErro(x.message); } finally { setOcupado(false); }
@@ -353,7 +425,11 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
                   const o = l.ofertas.find((x) => x.fornecedor_id === f.id);
                   const marcado = esc[l.item.ordem] === f.id;
                   const sep = { borderLeft: `1px solid ${COR.linha}` };
-                  if (!o) return <td key={f.id} colSpan={2} style={{ ...celula, ...sep, color: COR.suave, textAlign: 'center' }}>sem preço</td>;
+                  if (!o) {
+                    const nt = (l.nao_tem || []).includes(f.id);
+                    return <td key={f.id} colSpan={2} style={{ ...celula, ...sep, color: COR.suave, textAlign: 'center', background: nt ? COR.trilha : 'transparent' }}
+                      title={nt ? 'O fornecedor informou que não tem este item' : 'O fornecedor não deu preço para este item'}>{nt ? 'não tem' : 'sem preço'}</td>;
+                  }
                   const clicar = () => podeMexer && !fechada && setEsc((e) => { const n = { ...e }; if (marcado) delete n[l.item.ordem]; else n[l.item.ordem] = f.id; return n; });
                   // o destaque (escolhido e menor preço) fica só no valor total; o unitário é informativo
                   const v = COR.verde;
@@ -362,7 +438,10 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
                     <React.Fragment key={f.id}>
                       <td onClick={clicar} style={{ ...celula, ...sep, cursor }}>
                         <div style={{ fontWeight: 600, color: COR.texto }}>{fmtMoeda(o.preco, f.moeda)}</div>
-                        {o.marca && <div style={{ fontSize: 12, color: COR.suave }}>{o.marca}</div>}
+                        {(o.marca || o.similar) && <div style={{ fontSize: 12, color: COR.suave }}>
+                          {o.similar && <span title="O fornecedor ofereceu um item similar" style={{ display: 'inline-block', padding: '0 6px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: '#fff1dc', color: '#9a5800', marginRight: 4 }}>similar</span>}
+                          {o.marca}
+                        </div>}
                       </td>
                       <td onClick={clicar} style={{ ...celula, cursor, background: marcado ? COR.verdeClaro : 'transparent', boxShadow: marcado ? `inset 0 0 0 2px ${v}` : 'none' }}>
                         <div style={{ fontWeight: 800, color: o.menor ? COR.verdeForte : COR.texto }}>{o.menor ? '★ ' : ''}{fmtMoeda(o.preco * Number(l.item.quantidade), f.moeda)}</div>
@@ -378,7 +457,13 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
               {fs.map((f) => (
                 <React.Fragment key={f.id}>
                   <td style={{ ...celula, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, fontWeight: 600, color: f.cobre_todos ? COR.verdeForte : '#9a5800' }}>{f.itens_cotados}/{mapa.linhas.length} itens · {f.menores} menor(es)</td>
-                  <td style={{ ...celula, fontWeight: 800, fontSize: 14.5 }}>{R(f.total_brl)}</td>
+                  <td style={{ ...celula, fontWeight: 800, fontSize: 14.5 }}>
+                    {R(f.total_brl)}
+                    {f.total_equalizado_brl != null && (
+                      <div title={`Total somando, nos ${f.faltando} item(ns) que faltaram, o menor preço dos outros fornecedores${f.equalizado_incompleto ? ` (${f.equalizado_incompleto} sem preço de ninguém, fora da conta)` : ''}`}
+                        style={{ fontSize: 12, fontWeight: 600, color: '#9a5800', marginTop: 2 }}>equalizado {R(f.total_equalizado_brl)}{f.equalizado_incompleto ? ' *' : ''}</div>
+                    )}
+                  </td>
                 </React.Fragment>
               ))}
             </tr>
@@ -389,7 +474,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
           </tbody>
         </table>
       </div>
-      <div style={{ ...s.aviso, marginTop: 8 }}>★ menor preço do item (US$ convertido pela PTAX {d.cotacao.dolar ? fmtNum(d.cotacao.dolar, 4) : 'sem dólar'}; empate: menor prazo). {podeMexer && !fechada ? 'Clique no valor para escolher o fornecedor do item.' : ''}</div>
+      <div style={{ ...s.aviso, marginTop: 8 }}>★ menor preço do item (US$ convertido pela PTAX {d.cotacao.dolar ? fmtNum(d.cotacao.dolar, 4) : 'sem dólar'}; empate: menor prazo). Equalizado: o total de quem não cotou tudo, somando nos itens que faltaram o menor preço dos outros, para comparar igual com igual. {podeMexer && !fechada ? 'Clique no valor para escolher o fornecedor do item.' : ''}</div>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
         <button type="button" style={s.botaoSec} disabled={ocupado} onClick={abrirPdf}
           title="Mapa para imprimir ou salvar em PDF, com o campo de aprovação e assinaturas">📄 Mapa em PDF (aprovação)</button>
@@ -402,6 +487,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
         </>
       )}
       </div>
+      {pendentes && <ItensSemFornecedor itens={pendentes} ocupado={ocupado} aoFechar={() => { setPendentes(null); aoMudar(); }} aoConfirmar={gerar} />}
     </>
   );
 }
@@ -674,7 +760,11 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
         <DadosSolicitacao sol={sol} imobilizado={d.imobilizado} nome={nome} />
         <table style={s.tabela}>
           <thead><tr><th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
-          <tbody>{d.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}</td><td style={{ ...s.td, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, color: COR.suave }}>{i.observacao}</td></tr>)}</tbody>
+          <tbody>{d.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}{i.situacao && (
+            <span title={i.situacao_motivo || ''} style={{ marginLeft: 8, display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
+              background: i.situacao === 'retirado' ? '#fdecea' : '#e6efff', color: i.situacao === 'retirado' ? COR.vermelho : '#2853a8' }}>
+              {i.situacao === 'retirado' ? `retirado${i.situacao_motivo ? ` · ${i.situacao_motivo}` : ''}` : `recotado ${i.situacao_motivo || ''}`.trim()}
+            </span>)}</td><td style={{ ...s.td, ...s.num, ...(i.situacao ? { textDecoration: 'line-through', color: COR.suave } : {}) }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, color: COR.suave }}>{i.observacao}</td></tr>)}</tbody>
         </table>
         <div style={{ marginTop: 12 }}><Anexos lista={d.anexos} entidade="solicitacao" entidadeId={sol.id} aoMudar={recarregar} /></div>
       </Secao>

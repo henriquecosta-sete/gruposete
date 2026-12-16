@@ -65,6 +65,9 @@ const quadroMaquina = (m) => (m ? `<div class="maq"><div class="maq-t">Equipamen
 const textoMaquina = (m) => (m ? [m.codigo, m.descricao, m.marca && `marca ${m.marca}`, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') : '');
 
 /** Lê a planilha de cotação devolvida pelo fornecedor (o modelo gerado em /planilha). */
+/** Situação escrita pelo fornecedor: "não tem" / "similar" (o resto: cotado normal). */
+const situacaoDe = (v) => { const t = String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return /nao\s*tem|sem estoque|indispon/.test(t) ? 'nao_tem' : /similar|equivalente|alternativ/.test(t) ? 'similar' : null; };
+
 function lerRespostaCotacao(buf) {
   const g = lerXlsx(buf);
   const marca = g.flat().find((v) => typeof v === 'string' && v.startsWith('COT:')) || null;
@@ -73,13 +76,17 @@ function lerRespostaCotacao(buf) {
   const cab = g[hi];
   const col = (re) => cab.findIndex((v) => typeof v === 'string' && re.test(v));
   const cOrdem = Math.max(0, col(/^item$/i)); const cPreco = col(/^pre[çc]o unit/i); const cMarca = col(/marca|obs/i); const cQtd = col(/^quantidade/i);
+  const cSit = col(/^situa/i);
   const precos = [];
   for (let r = hi + 1; r < g.length; r += 1) {
     const l = g[r] || [];
     const ordem = Number(l[cOrdem]);
     if (!Number.isInteger(ordem) || ordem <= 0) break;
     const preco = numBr(l[cPreco]);
-    if (preco != null && preco > 0) precos.push({ ordem, preco_unitario: preco, quantidade: cQtd >= 0 ? numBr(l[cQtd]) : null, marca: cMarca >= 0 ? txt(l[cMarca], 160) : null });
+    const sit = situacaoDe(cSit >= 0 ? l[cSit] : null);
+    const marcaL = cMarca >= 0 ? txt(l[cMarca], 160) : null;
+    if (preco != null && preco > 0) precos.push({ ordem, preco_unitario: preco, quantidade: cQtd >= 0 ? numBr(l[cQtd]) : null, marca: marcaL, situacao: sit === 'similar' ? 'similar' : null });
+    else if (sit === 'nao_tem') precos.push({ ordem, preco_unitario: null, quantidade: null, marca: marcaL, situacao: 'nao_tem' });
   }
   // condições: rótulo na coluna B, valor na C
   const cond = {};
@@ -263,7 +270,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const logPeds = peds.some((p) => ['aprovado', 'faturado'].includes(p.status)) ? (await montarLogistica(id)).pedidos : [];
     const logEnvs = logPeds.length ? await Promise.all((await repo.envios.lista([id])).map(async (e) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: await repo.envios.itensDo(e.id) }))) : [];
     const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs } : null;
-    return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero) }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
+    return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero), origem_numero: s.origem_numero ? F.numeroFmt('SC', s.origem_numero) : null }, imobilizado, logistica, itens, historico: hist, cotacao, pedidos, etapa, acoes,
       anexos: await repo.anexos.listar('solicitacao', [id]) };
   }
   router.get('/sup/solicitacoes/:id', logado(async (req, res) => {
@@ -410,13 +417,14 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       L.push([]);
     }
     L.push([{ v: 'Preencha as células amarelas (preço unitário sem impostos destacados, marca e condições) e devolva este arquivo.', s: 9 }]);
+    L.push([{ v: 'Não tem o item? Deixe o preço vazio e escreva NÃO TEM em "Situação". Oferece outro equivalente? Escreva SIMILAR e descreva em "Marca / observação".', s: 9 }]);
     L.push([]);
     const hi = L.length;
-    L.push(['Item', 'Código', 'Descrição', 'Unidade', 'Quantidade', 'Preço unitário', 'Total', 'Marca / observação'].map((v) => ({ v, s: 1 })));
+    L.push(['Item', 'Código', 'Descrição', 'Unidade', 'Quantidade', 'Preço unitário', 'Total', 'Marca / observação', 'Situação'].map((v) => ({ v, s: 1 })));
     itens.forEach((it, i) => {
       const r = hi + 2 + i; // linha do Excel (1-based)
       L.push([{ v: it.ordem, s: 6 }, { v: it.codigo || (it.item_id ? String(it.item_id) : ''), s: 6 }, { v: it.descricao, s: 6 }, { v: it.unidade || '', s: 6 },
-        { v: Number(it.quantidade), s: 3 }, { v: '', s: 7 }, { f: `IF(F${r}="","",E${r}*F${r})`, s: 3 }, { v: '', s: 2 }]);
+        { v: Number(it.quantidade), s: 3 }, { v: '', s: 7 }, { f: `IF(F${r}="","",E${r}*F${r})`, s: 3 }, { v: '', s: 2 }, { v: '', s: 2 }]);
     });
     const ult = hi + 1 + itens.length;
     L.push([null, null, null, null, null, { v: 'Total', s: 5 }, { f: `SUM(G${hi + 2}:G${ult})`, s: 3 }]);
@@ -426,7 +434,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       ['Valor do frete', ''], ['Validade da proposta (data)', ''], ['Observações', '']]) {
       L.push([null, { v: rot, s: 6 }, { v: ex, s: 2 }]);
     }
-    const buf = gerarXlsx(L, { aba: 'Cotação', larguras: [7, 12, 46, 10, 13, 16, 16, 30, 4, 4], proteger: true });
+    const buf = gerarXlsx(L, { aba: 'Cotação', larguras: [7, 12, 46, 10, 13, 16, 16, 30, 14, 4], proteger: true });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivo(`Cotacao_${F.numeroFmt('CT', c.numero)}_${f.nome}`)}.xlsx"`);
     return res.send(buf);
@@ -525,11 +533,11 @@ ${quadroMaquina(maq)}
     const linhas = mapa.linhas.map((l) => `<tr><td>${l.item.ordem}. ${esc(l.item.descricao)}${l.item.codigo ? `<br><small>${esc(l.item.codigo)}</small>` : ''}</td>
 <td class="n">${fmtBr(l.item.quantidade, 2)} ${esc(l.item.unidade || '')}</td>${forn.map((f) => {
       const o = l.ofertas.find((x) => x.fornecedor_id === f.id);
-      if (!o) return '<td class="n vazio" colspan="2">–</td>';
+      if (!o) return `<td class="n vazio" colspan="2">${(l.nao_tem || []).includes(f.id) ? 'não tem' : 'sem preço'}</td>`;
       const cls = escolha[l.item.ordem] === f.id ? ' esc' : '';
-      return `<td class="n${cls}">${f.moeda || 'R$'} ${fmtBr(o.preco)}${o.marca ? `<br><small>${esc(o.marca)}</small>` : ''}</td><td class="n${cls}">${o.menor ? '★ ' : ''}${R(o.total_brl)}</td>`;
+      return `<td class="n${cls}">${f.moeda || 'R$'} ${fmtBr(o.preco)}${o.marca || o.similar ? `<br><small>${esc([o.marca, o.similar && 'similar'].filter(Boolean).join(' · '))}</small>` : ''}</td><td class="n${cls}">${o.menor ? '★ ' : ''}${R(o.total_brl)}</td>`;
     }).join('')}</tr>`).join('');
-    const totais = forn.map((f) => `<td class="n" colspan="2"><b>${R(f.total_brl)}</b><br><small>${f.itens_cotados}/${itens.length} itens · ${f.menores} menor(es)</small></td>`).join('');
+    const totais = forn.map((f) => `<td class="n" colspan="2"><b>${R(f.total_brl)}</b><br><small>${f.itens_cotados}/${itens.length} itens · ${f.menores} menor(es)</small>${f.total_equalizado_brl != null ? `<br><small>equalizado ${R(f.total_equalizado_brl)}${f.equalizado_incompleto ? ` (${f.equalizado_incompleto} sem preço de ninguém)` : ''}</small>` : ''}</td>`).join('');
     const cond = forn.map((f) => `<td colspan="2" class="n"><small>${esc([f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${f.moeda || 'R$'} ${fmtBr(f.valor_frete)}` : ''}`,
       f.validade && `válida até ${dataBr(f.validade)}`].filter(Boolean).join(' · ') || '–')}</small></td>`).join('');
     const escolhidos = idsEsc.map((id) => {
@@ -563,7 +571,7 @@ ${quadroMaquina(maq)}
 ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</div>` : ''}
 <table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
 <tr><th colspan="2">Total da proposta (com frete, em R$)</th>${totais}</tr><tr><td colspan="2">Condições</td>${cond}</tr></tbody></table>
-<div class="sub" style="margin-top:6px">★ menor preço do item (empate: menor prazo). Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
+<div class="sub" style="margin-top:6px">★ menor preço do item (empate: menor prazo). Equalizado: o total somando, nos itens que faltaram, o menor preço dos outros fornecedores. Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
 <div class="resumo"><div class="esc"><b>Sugestão de compra</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
 <div class="aprov"><h2>Aprovação</h2>
 <div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}</div></div>`));
@@ -577,8 +585,10 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     if (!f || f.cotacao_id !== c.id) return res.status(404).json({ error: 'Fornecedor não encontrado.' });
     const b = req.body || {};
     const itens = await repo.solicitacoes.itens(c.solicitacao_id);
-    let precos = Array.isArray(b.precos) ? b.precos.map((p) => ({ ordem: Number(p.ordem), preco_unitario: numBr(p.preco_unitario), marca: txt(p.marca, 160) }))
-      .filter((p) => itens.some((i) => i.ordem === p.ordem) && p.preco_unitario > 0) : null;
+    let precos = Array.isArray(b.precos) ? b.precos.map((p) => {
+      const sit = ['nao_tem', 'similar'].includes(p.situacao) ? p.situacao : null;
+      return { ordem: Number(p.ordem), preco_unitario: sit === 'nao_tem' ? null : numBr(p.preco_unitario), marca: txt(p.marca, 160), situacao: sit };
+    }).filter((p) => itens.some((i) => i.ordem === p.ordem) && (p.preco_unitario > 0 || p.situacao === 'nao_tem')) : null;
     let cond = b.condicoes || {};
     let lido = null;
     let buf = null; let nome = null;
@@ -601,7 +611,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
       if (lido.marca && lido.marca !== `COT:${c.id}:${f.id}`) {
         return res.status(400).json({ error: 'Essa planilha é de outra cotação ou de outro fornecedor. Confira o arquivo.' });
       }
-      if (!lido.precos.length) return res.status(400).json({ error: 'A planilha não tem nenhum preço preenchido (coluna "Preço unitário").' });
+      if (!lido.precos.length) return res.status(400).json({ error: 'A planilha não tem nenhum preço preenchido (coluna "Preço unitário") nem item marcado NÃO TEM.' });
       if (!precos || !precos.length) precos = lido.precos.filter((p) => itens.some((i) => i.ordem === p.ordem));
       cond = { ...lido.condicoes, ...Object.fromEntries(Object.entries(cond).filter(([, v]) => v != null && v !== '')) };
     }
@@ -628,7 +638,8 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
       await repo.cotacoes.atualizar(c.id, { status: 'mapa' });
       await repo.historico.add(c.solicitacao_id, 'mapa', 'Todos os fornecedores responderam: mapa de cotações', req.sup);
     }
-    await repo.historico.add(c.solicitacao_id, 'mapa', `Preços de ${f.nome}${lido ? ' (lidos da planilha)' : ''}: ${precos.length} de ${itens.length} itens`, req.sup);
+    const nNaoTem = precos.filter((p) => p.situacao === 'nao_tem').length;
+    await repo.historico.add(c.solicitacao_id, 'mapa', `Preços de ${f.nome}${lido ? ' (lidos da planilha)' : ''}: ${precos.length - nNaoTem} de ${itens.length} itens${nNaoTem ? ` · não tem ${nNaoTem}` : ''}`, req.sup);
     // devolve o que ficou gravado, para a tela mostrar os campos preenchidos
     return res.json({ ok: true, lidos: lido ? precos.length : null, itens: itens.length, precos, condicoes: condFinal });
   }));
@@ -661,6 +672,15 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     const [fs, precos] = await Promise.all([repo.cotacoes.fornecedores(c.id), repo.cotacoes.precos(c.id)]);
     const grupos = F.agruparEscolhas(itens, precos);
     if (!grupos.size) return res.status(400).json({ error: 'Escolha o fornecedor de pelo menos um item no mapa.' });
+    // item sem fornecedor não some: cada um precisa de uma decisão (recotar numa solicitação nova ou retirar com motivo)
+    const escolhidos = new Set([...grupos.values()].flat().map((l) => l.item.ordem));
+    const semForn = itens.filter((it) => !it.situacao && !escolhidos.has(it.ordem));
+    const decisao = new Map((Array.isArray(req.body?.pendentes) ? req.body.pendentes : []).map((x) => [Number(x.ordem), x]));
+    const valida = (it) => { const x = decisao.get(it.ordem); return x && (x.destino === 'recotar' || (x.destino === 'retirar' && txt(x.motivo))); };
+    if (semForn.some((it) => !valida(it))) {
+      return res.status(409).json({ error: `${semForn.length} item(ns) ficaram sem fornecedor: escolha recotar ou retirar (com o motivo) para cada um.`,
+        pendentes: semForn.map((it) => ({ ordem: it.ordem, descricao: it.descricao, quantidade: it.quantidade, unidade: it.unidade })) });
+    }
     const dolar = await repo.dolarPtax();
     const criados = [];
     for (const [fid, linhas] of grupos) {
@@ -678,8 +698,31 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
     await repo.cotacoes.atualizar(c.id, { status: 'fechada', fechado_em: new Date().toISOString() });
     await repo.solicitacoes.atualizar(c.solicitacao_id, { status: 'em_pedido' });
     await repo.historico.add(c.solicitacao_id, 'aprovacao_pedido', `${criados.length} pedido(s) gerado(s): ${criados.map((x) => `${x.fornecedor} ${x.moeda} ${fmtBr(x.total)}`).join('; ')}`, req.sup);
+    // itens sem fornecedor: retirados (com motivo) ou para recotar numa solicitação nova, já aprovada (vai para "Aguardando cotação")
+    const retirar = semForn.filter((it) => decisao.get(it.ordem).destino === 'retirar');
+    const recotar = semForn.filter((it) => decisao.get(it.ordem).destino === 'recotar');
+    for (const it of retirar) {
+      const motivo = txt(decisao.get(it.ordem).motivo, 500);
+      await repo.solicitacoes.marcarItem(c.solicitacao_id, it.ordem, 'retirado', motivo); // eslint-disable-line no-await-in-loop
+      await repo.historico.add(c.solicitacao_id, 'aprovacao_pedido', `Item ${it.ordem} retirado (sem fornecedor): ${it.descricao}`, req.sup, motivo); // eslint-disable-line no-await-in-loop
+    }
+    let recotacao = null;
+    if (recotar.length) {
+      const s0 = await repo.solicitacoes.obter(c.solicitacao_id);
+      const nid = await repo.solicitacoes.criar({ tipo: s0.tipo, prioridade: s0.prioridade, fazenda_id: s0.fazenda_id, safra_id: s0.safra_id, ponto_estoque_id: s0.ponto_estoque_id,
+        necessidade_em: s0.necessidade_em, observacao: s0.observacao, imobilizado_id: s0.imobilizado_id, imobilizado_codigo: s0.imobilizado_codigo,
+        imobilizado_descricao: s0.imobilizado_descricao, status: 'aprovada', solicitante_id: s0.solicitante_id, aprovado_por: s0.aprovado_por,
+        aprovado_em: new Date().toISOString(), enviado_em: s0.enviado_em, origem_id: s0.id, comprador_id: c.comprador_id || s0.comprador_id || null },
+      recotar.map((it) => ({ item_id: it.item_id, codigo: it.codigo, descricao: it.descricao, unidade: it.unidade, quantidade: it.quantidade, observacao: it.observacao })));
+      const nova = await repo.solicitacoes.obter(nid);
+      recotacao = { id: nid, numero: F.numeroFmt('SC', nova.numero) };
+      const de = F.numeroFmt('SC', s0.numero);
+      await repo.historico.add(nid, 'cotar', `Criada para recotar ${recotar.length} item(ns) da ${de} (sem fornecedor na cotação ${F.numeroFmt('CT', c.numero)}); já aprovada na ${de}`, req.sup);
+      for (const it of recotar) await repo.solicitacoes.marcarItem(c.solicitacao_id, it.ordem, 'recotado', `na ${recotacao.numero}`); // eslint-disable-line no-await-in-loop
+      await repo.historico.add(c.solicitacao_id, 'aprovacao_pedido', `${recotar.length} item(ns) sem fornecedor seguem para recotação na ${recotacao.numero}`, req.sup);
+    }
     for (const x of criados) await notificarAprovacao(req, 'pedido', x.pid); // eslint-disable-line no-await-in-loop
-    return res.json({ ok: true, pedidos: criados.length });
+    return res.json({ ok: true, pedidos: criados.length, retirados: retirar.length, recotacao });
   }));
 
   // --- decisões (as mesmas regras pelo portal e pelo link do e-mail)

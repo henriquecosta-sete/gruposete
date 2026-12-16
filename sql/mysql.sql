@@ -630,6 +630,15 @@ CREATE TABLE IF NOT EXISTS sup_aprovacao_email (
   expira_em          VARCHAR(30),
   usado_em           VARCHAR(30)
 ) DEFAULT CHARSET = utf8mb4;
+-- Distribuição das solicitações entre compradores: modo (categoria | primeiro) e comprador de cada categoria.
+CREATE TABLE IF NOT EXISTS sup_config (
+  chave              VARCHAR(60)   PRIMARY KEY,
+  valor              VARCHAR(2000)
+) DEFAULT CHARSET = utf8mb4;
+CREATE TABLE IF NOT EXISTS sup_comprador_categorias (
+  categoria_id       BIGINT        PRIMARY KEY,
+  usuario_id         VARCHAR(40)   NOT NULL
+) DEFAULT CHARSET = utf8mb4;
 -- Numeração por tipo (SC: solicitação, CT: cotação, PC: pedido).
 CREATE TABLE IF NOT EXISTS sup_numeracao (
   tipo               VARCHAR(4)    PRIMARY KEY,
@@ -667,6 +676,8 @@ CREATE TABLE IF NOT EXISTS sup_solicitacao_itens (
   unidade            VARCHAR(20),
   quantidade         NUMERIC(18,4) NOT NULL,
   observacao         VARCHAR(500),
+  situacao           VARCHAR(12),
+  situacao_motivo    VARCHAR(500),
   PRIMARY KEY (solicitacao_id, ordem)
 ) DEFAULT CHARSET = utf8mb4;
 -- Uma cotação por solicitação aprovada. status: aberta, mapa (respostas recebidas), fechada (pedidos gerados)
@@ -707,6 +718,7 @@ CREATE TABLE IF NOT EXISTS sup_cotacao_precos (
   marca              VARCHAR(160),
   observacao         VARCHAR(500),
   escolhido          SMALLINT      NOT NULL DEFAULT 0,
+  situacao           VARCHAR(12),
   PRIMARY KEY (cotacao_id, fornecedor_id, ordem)
 ) DEFAULT CHARSET = utf8mb4;
 -- Pedido de compra (um por fornecedor vencedor). status: em_aprovacao, aprovado, reprovado, faturado (NF anexada), cancelado

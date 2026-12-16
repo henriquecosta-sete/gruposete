@@ -105,7 +105,7 @@ export async function pedir(caminho, opcoes = {}) {
     headers: { Accept: 'application/json', ...(opcoes.body ? { 'Content-Type': 'application/json' } : {}) },
   });
   const dados = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(dados.error || `Erro ${resp.status}`);
+  if (!resp.ok) { const e = new Error(dados.error || `Erro ${resp.status}`); e.status = resp.status; e.dados = dados; throw e; }
   return dados;
 }
 

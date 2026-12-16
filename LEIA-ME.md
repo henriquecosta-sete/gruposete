@@ -118,10 +118,15 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
 3. **Cotação** (comprador): inclui os fornecedores (sugere os das notas de compra, com CNPJ) e baixa para cada um a
    **planilha** (Excel com as células amarelas para preço, marca e condições, e um código oculto
    `COT:<cotação>:<fornecedor>`) ou o **PDF** (página para imprimir). A resposta: subir a planilha devolvida (lida
-   sozinha; planilha de outro fornecedor é recusada) ou anexar o PDF e digitar os preços.
+   sozinha; planilha de outro fornecedor é recusada) ou anexar o PDF e digitar os preços. Cada item tem a
+   **situação**: cotado, **não tem** (sem preço) ou **similar** (outro item equivalente, descrito em marca/obs.).
 4. **Mapa de cotações**: itens × fornecedores, menor preço de cada item (US$ convertido pela PTAX; empate: menor
    prazo), total de cada proposta com frete, a sugestão (menor por item) e o melhor fornecedor único. O comprador
-   escolhe por item e gera **um pedido por fornecedor**.
+   escolhe por item e gera **um pedido por fornecedor**. Célula vazia: "não tem" (o fornecedor disse) ou "sem preço".
+   Quem não cotou tudo ganha o **total equalizado** (os itens que faltaram pelo menor preço dos outros), para
+   comparar igual com igual. Item sem fornecedor **nunca some**: ao gerar os pedidos, cada um é **recotado** (vai
+   para uma solicitação nova, já aprovada, com a origem anotada) ou **retirado** com motivo; os dois ficam marcados
+   nos itens e no histórico.
 5. **Aprovação do pedido** pela alçada (valor do pedido em R$). Reprovado ou cancelado: a cotação volta ao mapa.
    Com todos os pedidos ativos aprovados, a solicitação fica **concluída** (a impressão do pedido só sai aprovada,
    com o nome de quem aprovou).

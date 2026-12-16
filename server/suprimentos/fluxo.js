@@ -64,26 +64,35 @@ function montarMapa(itens, fornecedores, precos, { dolar = null } = {}) {
   const fator = (f) => (f.moeda === 'US$' ? Number(dolar) || 0 : 1);
   const resp = fornecedores.filter((f) => f.respondeu);
   const preco = new Map(precos.filter((p) => Number(p.preco_unitario) > 0).map((p) => [`${p.fornecedor_id}|${p.ordem}`, p]));
+  // o fornecedor avisou que não tem o item (diferente de não ter respondido o preço)
+  const naoTem = new Set(precos.filter((p) => p.situacao === 'nao_tem').map((p) => `${p.fornecedor_id}|${p.ordem}`));
   const linhas = itens.map((it) => {
     const ofertas = resp.map((f) => {
       const p = preco.get(`${f.id}|${it.ordem}`);
       if (!p || !fator(f)) return null;
       const pu = Number(p.preco_unitario);
       return { fornecedor_id: f.id, preco: pu, preco_brl: pu * fator(f), total_brl: pu * fator(f) * Number(it.quantidade),
-        marca: p.marca || null, escolhido: Boolean(Number(p.escolhido)) };
+        marca: p.marca || null, escolhido: Boolean(Number(p.escolhido)), similar: p.situacao === 'similar' };
     }).filter(Boolean);
     // menor preço; empate: menor prazo de entrega
     const prazo = (id) => { const f = resp.find((x) => x.id === id); return f && f.prazo_entrega_dias != null ? Number(f.prazo_entrega_dias) : 9999; };
     const melhor = [...ofertas].sort((a, b) => a.preco_brl - b.preco_brl || prazo(a.fornecedor_id) - prazo(b.fornecedor_id))[0] || null;
     for (const o of ofertas) o.menor = Boolean(melhor && o.fornecedor_id === melhor.fornecedor_id);
-    return { item: it, ofertas, menor_id: melhor ? melhor.fornecedor_id : null };
+    return { item: it, ofertas, menor_id: melhor ? melhor.fornecedor_id : null, nao_tem: resp.filter((f) => naoTem.has(`${f.id}|${it.ordem}`)).map((f) => f.id) };
   });
   const fsMapa = resp.map((f) => {
     const minhas = linhas.map((l) => l.ofertas.find((o) => o.fornecedor_id === f.id)).filter(Boolean);
     const total = minhas.reduce((t, o) => t + o.preco * Number((linhas.find((l) => l.ofertas.includes(o)) || {}).item.quantidade || 0), 0);
     const frete = Number(f.valor_frete) || 0;
-    return { ...f, total: arred(total + frete), total_brl: arred((total + frete) * fator(f)), itens_cotados: minhas.length,
-      cobre_todos: minhas.length === itens.length && itens.length > 0, menores: linhas.filter((l) => l.menor_id === f.id).length };
+    const totalBrl = (total + frete) * fator(f);
+    // total equalizado: os itens que este fornecedor não cotou entram pelo menor preço dos outros, para comparar
+    // propostas com o mesmo conjunto de itens (sem isso, quem cota menos itens parece mais barato)
+    const faltando = linhas.filter((l) => !l.ofertas.some((o) => o.fornecedor_id === f.id));
+    const semNinguem = faltando.filter((l) => !l.ofertas.length).length;
+    const complemento = faltando.reduce((t, l) => t + (l.ofertas.length ? Math.min(...l.ofertas.map((o) => o.total_brl)) : 0), 0);
+    return { ...f, total: arred(total + frete), total_brl: arred(totalBrl), itens_cotados: minhas.length,
+      cobre_todos: minhas.length === itens.length && itens.length > 0, menores: linhas.filter((l) => l.menor_id === f.id).length,
+      faltando: faltando.length, total_equalizado_brl: faltando.length ? arred(totalBrl + complemento) : null, equalizado_incompleto: semNinguem };
   });
   // sugestão por item (o menor de cada item) e a melhor proposta de um fornecedor só (cobre todos os itens)
   const porItem = new Map(linhas.filter((l) => l.menor_id).map((l) => [l.item.ordem, l.menor_id]));
@@ -99,6 +108,28 @@ function montarMapa(itens, fornecedores, precos, { dolar = null } = {}) {
       economia_brl: unico ? arred(unico.total_brl - totalPorItem) : null },
     sem_cotacao: linhas.filter((l) => !l.ofertas.length).map((l) => l.item.ordem),
   };
+}
+
+/**
+ * Comprador da solicitação pela categoria dos itens (modo "categoria"): a categoria com mais itens (empate: a do
+ * primeiro item) e o comprador dela, se ativo. itens: [{ ordem, item_id }]; categoriaDe: Map(item_id → categoria_id);
+ * regras: [{ categoria_id, usuario_id }]; compradores: ids ativos com papel de comprador. → usuario_id ou null (fila livre).
+ */
+function compradorPorCategoria(itens, categoriaDe, regras, compradores) {
+  const cont = new Map(); const primeiro = new Map();
+  for (const it of [...itens].sort((a, b) => a.ordem - b.ordem)) {
+    const c = categoriaDe.get(Number(it.item_id));
+    if (c == null) continue;
+    cont.set(c, (cont.get(c) || 0) + 1);
+    if (!primeiro.has(c)) primeiro.set(c, it.ordem);
+  }
+  const ordem = [...cont.keys()].sort((a, b) => cont.get(b) - cont.get(a) || primeiro.get(a) - primeiro.get(b));
+  const ativos = new Set(compradores);
+  for (const c of ordem) {
+    const r = regras.find((x) => Number(x.categoria_id) === c);
+    if (r && ativos.has(r.usuario_id)) return r.usuario_id;
+  }
+  return null;
 }
 
 /** Pedidos a gerar pelas escolhas: Map(fornecedor_id → [{ item, preco_unitario, marca }]). */
@@ -237,4 +268,4 @@ function situacaoLogistica(saldos) {
 
 const numeroFmt = (tipo, n) => `${tipo}-${String(n).padStart(5, '0')}`;
 
-module.exports = { acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

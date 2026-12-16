@@ -859,3 +859,20 @@ CREATE TABLE IF NOT EXISTS sup_faturamento (
   localizacao        VARCHAR(120),
   atualizado_em      VARCHAR(30)
 );
+
+-- Situação do preço (não tem / similar), do item (retirado / recotado, com o motivo), a solicitação de origem
+-- (recotação) e o comprador responsável (distribuição entre compradores).
+ALTER TABLE sup_cotacao_precos ADD COLUMN IF NOT EXISTS situacao VARCHAR(12);
+ALTER TABLE sup_solicitacao_itens ADD COLUMN IF NOT EXISTS situacao VARCHAR(12);
+ALTER TABLE sup_solicitacao_itens ADD COLUMN IF NOT EXISTS situacao_motivo VARCHAR(500);
+ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS origem_id VARCHAR(40);
+ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS comprador_id VARCHAR(40);
+-- Distribuição das solicitações entre compradores: modo (categoria | primeiro) e comprador de cada categoria.
+CREATE TABLE IF NOT EXISTS sup_config (
+  chave              VARCHAR(60)   PRIMARY KEY,
+  valor              VARCHAR(2000)
+);
+CREATE TABLE IF NOT EXISTS sup_comprador_categorias (
+  categoria_id       BIGINT        PRIMARY KEY,
+  usuario_id         VARCHAR(40)   NOT NULL
+);

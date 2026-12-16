@@ -103,6 +103,24 @@ test('mapa: menor preço por item e sugestão (US$ convertido pelo dólar)', () 
   assert.equal(m.sugestao.por_item.get(2), 'f1'); // 100 < 30 × 5 = 150
 });
 
+test('mapa: "não tem", similar e total equalizado', () => {
+  const itens = [{ ordem: 1, descricao: 'A', quantidade: 1 }, { ordem: 2, descricao: 'B', quantidade: 2 }, { ordem: 3, descricao: 'C', quantidade: 1 }];
+  const fs2 = [{ id: 'f1', nome: 'Um', moeda: 'R$', respondeu: 1 }, { id: 'f2', nome: 'Dois', moeda: 'R$', respondeu: 1 }];
+  const precos = [{ fornecedor_id: 'f1', ordem: 1, preco_unitario: 10 }, { fornecedor_id: 'f1', ordem: 2, preco_unitario: null, situacao: 'nao_tem' },
+    { fornecedor_id: 'f2', ordem: 1, preco_unitario: 12, situacao: 'similar' }, { fornecedor_id: 'f2', ordem: 2, preco_unitario: 50 }];
+  const m = F.montarMapa(itens, fs2, precos, {});
+  const l2 = m.linhas.find((l) => l.item.ordem === 2);
+  assert.deepEqual(l2.nao_tem, ['f1']);
+  assert.equal(l2.ofertas.length, 1); // "não tem" não vira oferta
+  assert.equal(m.linhas[0].ofertas.find((o) => o.fornecedor_id === 'f2').similar, true);
+  const f1 = m.fornecedores.find((f) => f.id === 'f1');
+  const f2 = m.fornecedores.find((f) => f.id === 'f2');
+  assert.equal(f1.total_brl, 10);
+  assert.equal(f1.total_equalizado_brl, 110); // 10 + item 2 pelo menor dos outros (2 × 50)
+  assert.equal(f1.equalizado_incompleto, 1); // item 3: ninguém cotou
+  assert.equal(f2.total_equalizado_brl, 112); // faltou só o item 3, sem preço de ninguém
+});
+
 test('etapas do painel', () => {
   assert.equal(F.etapaDe({ status: 'rascunho' }), 'rascunho');
   assert.equal(F.etapaDe({ status: 'em_aprovacao' }), 'aprovacao');
@@ -364,6 +382,48 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.deepEqual([Number(ie.quantidade_recebida), ie.divergencia, ie.obs_chegada], [58, 'falta', '2 galões vazando']);
     assert.ok((await chamar('sol', 'GET', `/envios/${env2.corpo.id}/romaneio`)).corpo.toString().includes('2 galões vazando'));
     assert.deepEqual(dl.envios.map((e) => e.status).sort(), ['cancelado', 'entregue']);
+
+    // item sem fornecedor: "não tem" na planilha; ao gerar os pedidos, cada um é recotado ou retirado (nunca some)
+    const s3 = (await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true,
+      itens: [{ descricao: 'Filtro', unidade: 'UN', quantidade: 2 }, { descricao: 'Correia', unidade: 'UN', quantidade: 1 }, { descricao: 'Rolamento', unidade: 'UN', quantidade: 4 }] })).corpo.id;
+    assert.equal((await chamar('adm', 'POST', `/solicitacoes/${s3}/acao`, { acao: 'aprovar' })).status, 200);
+    const c3 = (await chamar('adm', 'POST', `/solicitacoes/${s3}/cotacao`, {})).corpo.id;
+    const g1 = (await chamar('adm', 'POST', `/cotacoes/${c3}/fornecedores`, { nome: 'Peças Um' })).corpo.id;
+    const g2 = (await chamar('adm', 'POST', `/cotacoes/${c3}/fornecedores`, { nome: 'Peças Dois' })).corpo.id;
+    const pl = lerXlsx((await chamar('adm', 'GET', `/cotacoes/${c3}/planilha?fornecedor=${g1}`)).corpo);
+    const h3 = pl.findIndex((l) => (l || []).includes('Preço unitário'));
+    const cs = pl[h3].indexOf('Situação');
+    assert.ok(cs > 0);
+    pl[h3 + 1][5] = 40; pl[h3 + 2][cs] = 'Não tem'; pl[h3 + 3][5] = 15; pl[h3 + 3][cs] = 'Similar';
+    const r3 = await chamar('adm', 'POST', `/cotacoes/${c3}/fornecedores/${g1}/resposta`, { arquivo: { nome: 'c.xlsx', base64: gerarXlsx(pl).toString('base64') } });
+    assert.equal(r3.status, 200);
+    assert.deepEqual(r3.corpo.precos.map((x) => [x.ordem, x.situacao]), [[1, null], [2, 'nao_tem'], [3, 'similar']]);
+    assert.equal((await chamar('adm', 'POST', `/cotacoes/${c3}/fornecedores/${g2}/resposta`, {
+      precos: [{ ordem: 1, preco_unitario: 45 }, { ordem: 2, situacao: 'nao_tem' }], condicoes: { moeda: 'R$' } })).status, 200);
+    const m3 = (await chamar('adm', 'GET', `/solicitacoes/${s3}`)).corpo.cotacao.mapa;
+    assert.deepEqual(m3.linhas.find((l) => l.item.ordem === 2).nao_tem.sort(), [g1, g2].sort());
+    assert.equal(m3.linhas.find((l) => l.item.ordem === 3).ofertas[0].similar, true);
+    assert.equal(m3.fornecedores.find((f) => f.id === g2).total_equalizado_brl, 90 + 60); // + rolamento pelo preço do outro
+    await chamar('adm', 'POST', `/cotacoes/${c3}/escolhas`, { escolhas: [{ ordem: 1, fornecedor_id: g1 }] });
+    const sem = await chamar('adm', 'POST', `/cotacoes/${c3}/gerar-pedidos`, {});
+    assert.equal(sem.status, 409);
+    assert.deepEqual(sem.corpo.pendentes.map((x) => x.ordem), [2, 3]);
+    assert.equal((await chamar('adm', 'POST', `/cotacoes/${c3}/gerar-pedidos`, { pendentes: [{ ordem: 2, destino: 'retirar' }, { ordem: 3, destino: 'recotar' }] })).status, 409); // retirar sem motivo
+    const ger = await chamar('adm', 'POST', `/cotacoes/${c3}/gerar-pedidos`, { pendentes: [{ ordem: 2, destino: 'retirar', motivo: 'Fora de linha' }, { ordem: 3, destino: 'recotar' }] });
+    assert.equal(ger.status, 200);
+    assert.deepEqual([ger.corpo.pedidos, ger.corpo.retirados], [1, 1]);
+    const d3 = (await chamar('adm', 'GET', `/solicitacoes/${s3}`)).corpo;
+    assert.deepEqual(d3.itens.map((i) => i.situacao), [null, 'retirado', 'recotado']);
+    assert.equal(d3.itens[1].situacao_motivo, 'Fora de linha');
+    assert.equal(d3.itens[2].situacao_motivo, `na ${ger.corpo.recotacao.numero}`);
+    const dr = (await chamar('adm', 'GET', `/solicitacoes/${ger.corpo.recotacao.id}`)).corpo;
+    assert.equal(dr.solicitacao.status, 'aprovada'); // já aprovada: vai direto para "Aguardando cotação"
+    assert.equal(dr.solicitacao.origem_numero, d3.solicitacao.codigo);
+    assert.deepEqual(dr.itens.map((i) => [i.descricao, Number(i.quantidade)]), [['Rolamento', 4]]);
+    assert.ok(dr.historico.some((h) => /recotar 1 item/.test(h.acao)));
+    const mapaPdf = (await chamar('adm', 'GET', `/cotacoes/${c3}/mapa`)).corpo.toString();
+    assert.match(mapaPdf, /não tem/);
+    assert.match(mapaPdf, /similar/);
   } finally {
     srv.close();
     await db.close();

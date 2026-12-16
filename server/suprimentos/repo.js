@@ -57,6 +57,36 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     usar: (tokenHash) => q('UPDATE sup_aprovacao_email SET usado_em = ? WHERE token_hash = ? AND usado_em IS NULL', [agora(), tokenHash]),
   };
 
+  // --- distribuição entre compradores
+  const config = {
+    obter: async (chave) => (await um('SELECT valor FROM sup_config WHERE chave = ?', [chave]))?.valor ?? null,
+    gravar: async (chave, valor) => {
+      await q('DELETE FROM sup_config WHERE chave = ?', [chave]);
+      await inserir('sup_config', { chave, valor: valor == null ? null : String(valor) });
+    },
+  };
+  const distribuicao = {
+    /** Categorias dos itens compráveis (insumos, combustíveis, outros), com quantos itens cada. */
+    categorias: () => q(`SELECT c.id, c.nome, COUNT(t.id) AS n_itens FROM sscrop_tipos_despesa c
+      JOIN sscrop_tipos_despesa t ON t.categoria_id = c.id AND t.e_categoria = 0 AND t.ativo = 1 AND t.excluido_em IS NULL AND t.tipo_sistema IN ('I', 'F', 'O')
+      WHERE c.excluido_em IS NULL GROUP BY c.id, c.nome ORDER BY c.nome`),
+    regras: () => q('SELECT categoria_id, usuario_id FROM sup_comprador_categorias'),
+    gravarRegras: async (regras) => {
+      await q('DELETE FROM sup_comprador_categorias');
+      for (const r of regras) {
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('sup_comprador_categorias', { categoria_id: r.categoria_id, usuario_id: r.usuario_id });
+      }
+    },
+    /** Categoria de cada item da SSCrop: Map(item_id → categoria_id). */
+    categoriaDosItens: async (ids) => {
+      const lista = [...new Set(ids.filter(Boolean).map(Number))];
+      if (!lista.length) return new Map();
+      const r = await q(`SELECT id, categoria_id FROM sscrop_tipos_despesa WHERE id IN (${lista.map(() => '?').join(', ')})`, lista);
+      return new Map(r.map((x) => [Number(x.id), x.categoria_id == null ? null : Number(x.categoria_id)]));
+    },
+  };
+
   /** Próximo número do tipo (SC, CT, PC). */
   async function proximoNumero(tipo) {
     const atual = await um('SELECT ultimo FROM sup_numeracao WHERE tipo = ?', [tipo]);
@@ -104,12 +134,18 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
 
   // --- solicitações
   const solicitacoes = {
-    listar: () => q(`SELECT s.*, u.nome AS solicitante, a.nome AS aprovador,
+    listar: () => q(`SELECT s.*, u.nome AS solicitante, a.nome AS aprovador, cp.nome AS comprador,
       (SELECT COUNT(*) FROM sup_solicitacao_itens i WHERE i.solicitacao_id = s.id) AS n_itens
       FROM sup_solicitacoes s LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_usuarios a ON a.id = s.aprovado_por
+      LEFT JOIN sup_usuarios cp ON cp.id = s.comprador_id
       ORDER BY s.numero DESC`),
-    obter: (id) => um(`SELECT s.*, u.nome AS solicitante, a.nome AS aprovador FROM sup_solicitacoes s
-      LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_usuarios a ON a.id = s.aprovado_por WHERE s.id = ?`, [id]),
+    obter: (id) => um(`SELECT s.*, u.nome AS solicitante, a.nome AS aprovador, cp.nome AS comprador,
+      (SELECT o.numero FROM sup_solicitacoes o WHERE o.id = s.origem_id) AS origem_numero FROM sup_solicitacoes s
+      LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_usuarios a ON a.id = s.aprovado_por
+      LEFT JOIN sup_usuarios cp ON cp.id = s.comprador_id WHERE s.id = ?`, [id]),
+    /** Item retirado ou recotado (com o motivo): sai da compra sem sumir da solicitação. */
+    marcarItem: (id, ordem, situacao, motivo) => q('UPDATE sup_solicitacao_itens SET situacao = ?, situacao_motivo = ? WHERE solicitacao_id = ? AND ordem = ?',
+      [situacao, motivo ? String(motivo).slice(0, 500) : null, id, ordem]),
     itens: (id) => q('SELECT * FROM sup_solicitacao_itens WHERE solicitacao_id = ? ORDER BY ordem', [id]),
     criar: async (s, itens) => {
       const id = novoId();
@@ -170,7 +206,8 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       for (const p of precos) {
         // eslint-disable-next-line no-await-in-loop
         await inserir('sup_cotacao_precos', { cotacao_id: cotacaoId, fornecedor_id: fornecedorId, ordem: p.ordem, preco_unitario: p.preco_unitario,
-          quantidade: p.quantidade ?? null, marca: p.marca || null, observacao: p.observacao || null, escolhido: 0 });
+          quantidade: p.quantidade ?? null, marca: p.marca || null, observacao: p.observacao || null, escolhido: 0,
+          situacao: ['nao_tem', 'similar'].includes(p.situacao) ? p.situacao : null });
       }
     },
     /** escolhas: [{ ordem, fornecedor_id | null }]: marca o preço escolhido de cada item. */
@@ -296,7 +333,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { ...n, itens: await q('SELECT descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, usuarios, sessoes, aprovacaoEmail, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  return { q, usuarios, sessoes, aprovacaoEmail, config, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, recebimentos, envios, anexos, historico, notasCandidatas, nota };
 }
 
 module.exports = { criarRepoSuprimentos };
