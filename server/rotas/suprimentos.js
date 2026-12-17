@@ -337,7 +337,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   /** Modo "categoria": ao aprovar, a solicitação vai para o comprador da categoria dos itens (sem regra: fila livre). */
   async function distribuirPorCategoria(id) {
     if ((await modoDistribuicao()) !== 'categoria') return null;
-    const [itens, regras, compradores] = await Promise.all([repo.solicitacoes.itens(id), repo.distribuicao.regras(), compradoresAtivos()]);
+    const [todos, regras, compradores] = await Promise.all([repo.solicitacoes.itens(id), repo.distribuicao.regras(), compradoresAtivos()]);
+    const itens = todos.filter((i) => i.situacao !== 'recusado'); // recusado na aprovação não vai à compra
     const cat = await repo.distribuicao.categoriaDosItens(itens.map((i) => i.item_id));
     const cid = F.compradorPorCategoria(itens, cat, regras, compradores.map((x) => x.id));
     if (!cid) return null;
@@ -492,7 +493,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       await repo.historico.add(id, 'aprovacao', 'Enviada para aprovação', req.sup, comentario);
       await notificarAprovacao(req, 'solicitacao', id);
     } else if ((acao === 'aprovar' || acao === 'reprovar') && a.aprovar) {
-      const r = await decidirSolicitacao(id, req.sup, acao, comentario, 'portal', F.descreverDispositivo(req.get('user-agent')));
+      const r = await decidirSolicitacao(id, req.sup, acao, comentario, 'portal', F.descreverDispositivo(req.get('user-agent')), (req.body || {}).recusar);
       if (r.error) return res.status(r.status).json({ error: r.error });
     } else if (acao === 'cancelar' && a.cancelar) {
       await repo.solicitacoes.atualizar(id, { status: 'cancelada', motivo: txt(comentario, 1000) });
@@ -569,7 +570,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const f = c && (await repo.cotacoes.fornecedor(String(req.query.fornecedor || '')));
     if (!c || !f || f.cotacao_id !== c.id) return res.status(404).json({ error: 'Cotação ou fornecedor não encontrado.' });
     const s = await repo.solicitacoes.obter(c.solicitacao_id);
-    const itens = await repo.solicitacoes.itens(c.solicitacao_id);
+    const itens = (await repo.solicitacoes.itens(c.solicitacao_id)).filter((i) => i.situacao !== 'recusado'); // recusado na aprovação não é cotado
     const L = [];
     L.push([{ v: `Grupo Sete — Cotação ${F.numeroFmt('CT', c.numero)}`, s: 4 }, null, null, null, null, null, null, null, null, { v: `COT:${c.id}:${f.id}`, s: 8 }]);
     L.push([{ v: 'Fornecedor:', s: 5 }, f.nome]);
@@ -654,7 +655,7 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
     const f = c && (await repo.cotacoes.fornecedor(String(req.query.fornecedor || '')));
     if (!c || !f || f.cotacao_id !== c.id) return res.status(404).send('Cotação não encontrada.');
     const s = await repo.solicitacoes.obter(c.solicitacao_id);
-    const itens = await repo.solicitacoes.itens(c.solicitacao_id);
+    const itens = (await repo.solicitacoes.itens(c.solicitacao_id)).filter((i) => i.situacao !== 'recusado'); // recusado na aprovação não é cotado
     const maq = s.imobilizado_id ? await repo.maquina(s.imobilizado_id) : null;
     const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}</td><td>${esc(it.unidade || '')}</td>
       <td class="n">${fmtBr(it.quantidade, 2)}</td><td class="campo"></td><td class="campo"></td><td class="campo"></td></tr>`).join('');
@@ -739,7 +740,7 @@ ${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</di
 <table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
 <tr><th colspan="2">Total da proposta (com frete, em R$)</th>${totais}</tr><tr><td colspan="2">Condições</td>${cond}</tr></tbody></table>
 <div class="sub" style="margin-top:6px">★ menor preço do item (empate: menor prazo). Equalizado: o total somando, nos itens que faltaram, o menor preço dos outros fornecedores. Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
-${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
+${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado', recusado: 'recusado na aprovação' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
 <div class="resumo"><div class="esc"><b>Sugestão de compra</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
 <div class="aprov"><h2>Aprovação</h2>
 <div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}</div></div>`));
@@ -944,8 +945,11 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
   }));
 
   // --- decisões (as mesmas regras pelo portal e pelo link do e-mail)
-  /** Aprova/reprova a solicitação como `u`. → { ok } ou { status, error }. */
-  async function decidirSolicitacao(id, u, acao, comentario, origem = 'portal', dispositivo = '') {
+  /**
+   * Aprova/reprova a solicitação como `u`. recusar: ordens dos itens que o aprovador recusa (aprova o restante; os
+   * recusados ficam marcados com o motivo e não entram na cotação). → { ok, recusados } ou { status, error }.
+   */
+  async function decidirSolicitacao(id, u, acao, comentario, origem = 'portal', dispositivo = '', recusar = []) {
     const onde = `pelo ${origem}${dispositivo ? ` ${dispositivo}` : ''}`;
     if (!['aprovar', 'reprovar'].includes(acao)) return { status: 400, error: 'Ação inválida.' };
     const d = await detalhe(id, u);
@@ -957,9 +961,18 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
     if (acao === 'reprovar' && !txt(comentario)) return { status: 400, error: 'Informe o motivo da reprovação.' };
     const apr = d.solicitacao.aprovador_vinculado;
     const lugar = apr && apr.id !== u.id ? ` (no lugar de ${apr.nome})` : '';
+    // itens recusados na aprovação (o resto segue): só itens ainda na compra; recusar todos é reprovar
+    const ordens = acao === 'aprovar' ? F.ordensRecusadas(recusar) : [];
+    const abertos = d.itens.filter((it) => !it.situacao);
+    const recusados = abertos.filter((it) => ordens.includes(Number(it.ordem)));
+    if (ordens.length && recusados.length !== ordens.length) return { status: 400, error: 'Item inválido para recusar.' };
+    if (recusados.length && recusados.length === abertos.length) return { status: 400, error: 'Para recusar todos os itens, reprove a solicitação.' };
+    if (recusados.length && !txt(comentario)) return { status: 400, error: 'Informe o motivo da recusa dos itens.' };
     if (acao === 'aprovar') {
+      for (const it of recusados) await repo.solicitacoes.marcarItem(id, it.ordem, 'recusado', txt(comentario, 500)); // eslint-disable-line no-await-in-loop
       await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });
-      await repo.historico.add(id, 'cotar', `Solicitação aprovada ${onde}${lugar}`, u, comentario);
+      const parte = recusados.length ? `, sem ${recusados.length === 1 ? 'o item' : `${recusados.length} itens`} ${recusados.map((it) => `${it.ordem}. ${it.descricao}`).join('; ')} (recusado${recusados.length === 1 ? '' : 's'})` : '';
+      await repo.historico.add(id, 'cotar', `Solicitação aprovada ${onde}${lugar}${parte}`, u, comentario);
       if (!d.solicitacao.comprador_id) {
         const cp = await distribuirPorCategoria(id);
         if (cp) await repo.historico.add(id, 'cotar', `Encaminhada ao comprador ${cp.nome} (categoria dos itens)`, null);
@@ -968,7 +981,7 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
       await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
       await repo.historico.add(id, 'aprovacao', `Solicitação reprovada ${onde}${lugar} (volta ao solicitante)`, u, comentario);
     }
-    return { ok: true };
+    return { ok: true, recusados: recusados.length };
   }
 
   /**
@@ -1128,6 +1141,7 @@ ${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6
 <p style="margin:0 0 16px;font-size:14px;color:#1c211d">Olá, ${esc(u.nome)}. Este item aguarda a sua aprovação.</p>
 ${quadroHtml(r, { max: 25 })}
 <div style="margin:22px 0 4px">${botao('Aprovar', `${url}?acao=aprovar`, '#3c8f25')}${botao('Reprovar', `${url}?acao=reprovar`, '#b3261e')}</div>
+${r.tipo === 'solicitacao' && r.linhas.length > 1 ? `<div style="margin:4px 0 8px"><a href="${url}?acao=itens" style="color:#2853a8;font-weight:700;font-size:14px">Aprovar recusando algum item…</a> <span style="font-size:12.5px;color:#5f6b63">(abre a página para marcar os itens)</span></div>` : ''}
 <div style="margin:12px 0 0;font-size:13px;color:#5f6b63;font-weight:700">Reprovar com o motivo:</div>
 <div style="margin:6px 0 0">${Object.entries(F.MOTIVOS_REPROVACAO).map(([k, t]) => motivo(t, `${url}?acao=reprovar&motivo=${k}`)).join('')}${motivo('Outro motivo (escrever)', `${url}?acao=reprovar`)}</div>
 <p style="font-size:12px;color:#5f6b63;margin:10px 0 0">Aprovar registra a aprovação na hora; cada motivo acima reprova na hora com aquele motivo; Reprovar ou "Outro motivo" abre a página para você escrever. O link é só seu, vale por 7 dias e pode ser usado uma vez.
@@ -1258,14 +1272,18 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
       // o motivo curto (sem os dados do token) aparece no Outlook, para saber o que acertar
       return respostaOutlook(res, 401, `Nao foi possivel confirmar o seu usuario no Outlook (${String(e.message).split(' (')[0]}). Use o link do e-mail.`);
     }
-    const { token, acao, comentario, obs } = req.body || {};
+    const { token, acao, comentario, obs, recusar } = req.body || {};
     const l = await lerLinkAprovacao(token);
     if (l.erro) return respostaOutlook(res, 409, l.erro);
     if (String(l.u.email || '').toLowerCase() !== quem.email) return respostaOutlook(res, 403, 'Este e-mail de aprovacao e de outra pessoa.');
     // reprovar: o motivo escolhido na lista e o complemento escrito (opcional)
-    const com = [txt(comentario, 500), txt(obs, 500)].filter(Boolean).join(' · ');
+    const nRecusar = l.t.tipo === 'solicitacao' && acao === 'aprovar' ? F.ordensRecusadas(recusar).length : 0;
+    // aprovar sem recusar item: o motivo da lista não vale (era para reprovar); fica só o texto escrito
+    const com = acao === 'aprovar' && !nRecusar ? txt(obs, 500) : [txt(comentario, 500), txt(obs, 500)].filter(Boolean).join(' · ');
     if (acao === 'reprovar' && !com) return respostaOutlook(res, 200, 'Escolha ou escreva o motivo da reprovacao e clique em Reprovar de novo.'); // 200: o Outlook só mostra o aviso assim
-    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'Outlook') : await decidirPedido(l.r.p, l.u, acao, com, 'Outlook');
+    if (nRecusar && !com) return respostaOutlook(res, 200, 'Escolha ou escreva o motivo da recusa dos itens marcados e clique em Aprovar de novo.');
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'Outlook', '', recusar) : await decidirPedido(l.r.p, l.u, acao, com, 'Outlook');
+    if (r.error && r.status === 400) return respostaOutlook(res, 200, r.error);
     if (r.error) return respostaOutlook(res, r.status, r.error);
     await repo.aprovacaoEmail.usar(l.t.token_hash);
     if (r.proximo) {
@@ -1275,8 +1293,9 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     }
     const feito = acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada');
     const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
-    return respostaOutlook(res, 200, `${l.r.codigo} ${feito}.`,
-      outlook.cartaoDecidido(process.env.OUTLOOK_ORIGINATOR, `${acao === 'aprovar' ? '✓' : '✗'} ${l.r.codigo} ${feito} por ${l.u.nome} em ${quando}.${com ? ` ${acao === 'reprovar' ? 'Motivo' : 'Comentário'}: ${com}` : ''}`,
+    const semItens = r.recusados ? ` sem ${r.recusados} item(ns) recusado(s)` : '';
+    return respostaOutlook(res, 200, `${l.r.codigo} ${feito}${semItens}.`,
+      outlook.cartaoDecidido(process.env.OUTLOOK_ORIGINATOR, `${acao === 'aprovar' ? '✓' : '✗'} ${l.r.codigo} ${feito}${semItens} por ${l.u.nome} em ${quando}.${com ? ` ${acao === 'reprovar' ? 'Motivo' : r.recusados ? 'Motivo da recusa' : 'Comentário'}: ${com}` : ''}`,
         l.r, acao === 'aprovar' ? 'good' : 'attention'));
   }));
 
@@ -1291,18 +1310,29 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     // Acesso que parece automático (robô, navegador sem tela) não decide sozinho: vê os botões. Reprovar sem motivo
     // pronto abre a página para escrever.
     const autoAcao = (req.query.acao === 'aprovar' || motivoPronto) && !F.pareceAutomatico(req.get('user-agent')) ? req.query.acao : '';
+    // solicitação com 2+ itens: dá para recusar itens e aprovar o restante
+    const recusaveis = l.t.tipo === 'solicitacao' && l.r.linhas.length > 1 ? l.r.linhas.map((x) => ({ ordem: x[0], texto: x[1]?.texto || '', qtd: x[2] })) : [];
     const auto = Boolean(autoAcao);
     return res.type('html').send(paginaLink(l.r.titulo, `${auto ? `<div id="res"><div class="msg">${autoAcao === 'aprovar' ? 'Registrando a sua aprovação…' : 'Registrando a reprovação…'}</div></div>` : ''}${quadroResumo(l.r)}
-<div id="acoes"${auto ? ' style="display:none"' : ''}><textarea id="com" placeholder="Comentário (obrigatório para reprovar)"${reprovar ? ' autofocus' : ''}>${esc(motivoPronto)}</textarea>
+<div id="acoes"${auto ? ' style="display:none"' : ''}>${recusaveis.length ? `<div id="recusa" style="margin-top:16px;padding:12px 14px;border:1px solid #dfe5e0;border-radius:12px;background:#fff">
+<div style="font-weight:700;margin-bottom:6px">Recusar algum item? Marque e clique em Aprovar: o restante segue para a cotação.</div>
+${recusaveis.map((x) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;cursor:pointer"><input type="checkbox" class="rec" value="${x.ordem}" style="margin-top:3px;width:18px;height:18px"><span>${x.ordem}. ${esc(x.texto)} <span style="color:#5f6b63">· ${esc(x.qtd)}</span></span></label>`).join('')}
+</div>` : ''}<textarea id="com" placeholder="${recusaveis.length ? 'Comentário (obrigatório para reprovar ou recusar itens)' : 'Comentário (obrigatório para reprovar)'}"${reprovar ? ' autofocus' : ''}>${esc(motivoPronto)}</textarea>
 <button class="bt ap" data-acao="aprovar">Aprovar</button><button class="bt rp" data-acao="reprovar">Reprovar</button>
 <div class="pe">Decidindo como <b>${esc(l.u.nome)}</b>. A decisão fica registrada no histórico da solicitação.</div></div>${auto ? '' : '<div id="res"></div>'}
 <script>
 var AUTO = ${JSON.stringify(autoAcao)}, MOTIVO = ${JSON.stringify(motivoPronto).replace(/</g, '\u003c')};
 function botoes(on) { document.querySelectorAll('[data-acao]').forEach(function (x) { x.disabled = !on; }); }
+function marcados() { return Array.prototype.map.call(document.querySelectorAll('.rec:checked'), function (x) { return Number(x.value); }); }
+document.querySelectorAll('.rec').forEach(function (x) { x.onchange = function () {
+  var n = marcados().length, b = document.querySelector('[data-acao="aprovar"]');
+  b.textContent = n ? 'Aprovar sem ' + n + (n === 1 ? ' item' : ' itens') : 'Aprovar';
+}; });
+if (location.search.indexOf('acao=itens') >= 0 && document.getElementById('recusa')) document.getElementById('recusa').scrollIntoView();
 function decidir(acao, com) {
   var res = document.getElementById('res');
   botoes(false);
-  fetch(location.pathname, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: acao, comentario: com }) })
+  fetch(location.pathname, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: acao, comentario: com, recusar: acao === 'aprovar' ? marcados() : [] }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (j.ok) { document.getElementById('acoes').remove(); res.innerHTML = '<div class="msg ok">✓ ' + j.mensagem + '</div>'; }
@@ -1313,6 +1343,7 @@ function decidir(acao, com) {
 document.querySelectorAll('[data-acao]').forEach(function (b) { b.onclick = function () {
   var acao = b.getAttribute('data-acao'), com = document.getElementById('com').value.trim();
   if (acao === 'reprovar' && !com) { document.getElementById('res').innerHTML = '<div class="msg erro">Escreva o motivo da reprovação.</div>'; document.getElementById('com').focus(); return; }
+  if (acao === 'aprovar' && marcados().length && !com) { document.getElementById('res').innerHTML = '<div class="msg erro">Escreva o motivo da recusa dos itens marcados.</div>'; document.getElementById('com').focus(); return; }
   decidir(acao, com);
 }; });
 // decisão na hora: só com a página visível (aberta pela pessoa), depois de um instante
@@ -1324,10 +1355,10 @@ if (AUTO) decidirAoAbrir();
   router.post('/sup/email/:token', rota(async (req, res) => {
     const l = await lerLinkAprovacao(req.params.token);
     if (l.erro) return res.status(409).json({ error: l.erro });
-    const { acao, comentario } = req.body || {};
+    const { acao, comentario, recusar } = req.body || {};
     const com = txt(comentario, 1000);
     const disp = F.descreverDispositivo(req.get('user-agent'));
-    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'e-mail', disp)
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'e-mail', disp, recusar)
       : await decidirPedido(l.r.p, l.u, acao, com, 'e-mail', disp);
     if (r.error) return res.status(r.status).json({ error: r.error });
     await repo.aprovacaoEmail.usar(l.t.token_hash);
@@ -1335,7 +1366,7 @@ if (AUTO) decidirAoAbrir();
       await notificarAprovacao(req, 'pedido', l.t.alvo_id);
       return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} aprovado por você. Passa da sua alçada: segue para aprovação de ${esc(r.proximo.nome)}.` });
     }
-    return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} ${acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada')}. Obrigado, ${esc(l.u.nome)}.` });
+    return res.json({ ok: true, mensagem: `${esc(l.r.codigo)} ${acao === 'aprovar' ? (l.t.tipo === 'pedido' ? 'aprovado' : 'aprovada') : (l.t.tipo === 'pedido' ? 'reprovado' : 'reprovada')}${r.recusados ? `, sem ${r.recusados} item(ns) recusado(s)` : ''}. Obrigado, ${esc(l.u.nome)}.` });
   }));
 
   // --- pedidos

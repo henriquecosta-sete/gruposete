@@ -506,4 +506,10 @@ const MOTIVOS_REPROVACAO = {
   especificacao: 'Item ou especificação errada',
 };
 
-module.exports = { ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+/** Ordens dos itens a recusar na aprovação: lista ou texto ("1,,3" do cartão do Outlook). Sem repetidos. */
+function ordensRecusadas(v) {
+  const lista = Array.isArray(v) ? v : String(v ?? '').split(/[,;\s]+/);
+  return [...new Set(lista.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+}
+
+module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

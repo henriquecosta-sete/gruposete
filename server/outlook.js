@@ -166,19 +166,26 @@ function cartaoAprovacao(r, { originator, acaoUrl, token, portalUrl, motivos = {
     headers: [{ name: 'Content-Type', value: 'application/json' }],
     body: JSON.stringify({ token, acao, ...extra }),
   });
+  // solicitação com 2+ itens: marcar itens para recusar e aprovar o restante (o Aprovar manda as ordens marcadas)
+  const itensRecusaveis = r.tipo === 'solicitacao' && r.linhas.length > 1 ? r.linhas.slice(0, 25) : [];
+  const recusar = itensRecusaveis.map((l) => `{{rec_${l[0]}.value}}`).join(',');
   return {
     type: 'AdaptiveCard', version: '1.0', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     originator, hideOriginalBody: true,
     // motivo à vista (o Outlook não abriu o painel escondido do Action.ShowCard): Reprovar envia direto
     body: [...quadroCartao(r, { nome }),
+      ...(itensRecusaveis.length ? [{ type: 'Container', spacing: 'Medium', separator: true, items: [
+        txt('Recusar algum item? Marque e clique em Aprovar: o restante segue para a cotação.', { weight: 'Bolder', size: 'Small' }),
+        ...itensRecusaveis.map((l) => ({ type: 'Input.Toggle', id: `rec_${l[0]}`, title: `Recusar ${l[0]}. ${String(l[1]?.texto || '').slice(0, 80)}`, valueOn: String(l[0]), valueOff: '' })),
+      ] }] : []),
       { type: 'Container', spacing: 'Medium', separator: true, items: [
-        txt('Se for reprovar, informe o motivo:', { weight: 'Bolder', size: 'Small' }),
+        txt(itensRecusaveis.length ? 'Motivo (para reprovar ou recusar itens):' : 'Se for reprovar, informe o motivo:', { weight: 'Bolder', size: 'Small' }),
         { type: 'Input.ChoiceSet', id: 'motivo', style: 'compact', placeholder: 'Escolha o motivo',
           choices: Object.values(motivos).map((t) => ({ title: t, value: t })) },
         { type: 'Input.Text', id: 'obs', placeholder: 'Ou escreva o motivo / complemento (opcional)', isMultiline: true },
       ] }],
     actions: [
-      http('aprovar', 'Aprovar', { comentario: '' }, 'positive'),
+      http('aprovar', 'Aprovar', itensRecusaveis.length ? { comentario: '{{motivo.value}}', obs: '{{obs.value}}', recusar } : { comentario: '' }, 'positive'),
       http('reprovar', 'Reprovar', { comentario: '{{motivo.value}}', obs: '{{obs.value}}' }, 'destructive'),
       ...(portalUrl ? [{ type: 'Action.OpenUrl', title: 'Abrir no portal', url: portalUrl }] : []),
     ],

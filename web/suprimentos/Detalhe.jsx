@@ -182,7 +182,9 @@ function EtiquetaVinculo({ v, ligado }) {
 }
 
 /** Janela para registrar a resposta de um fornecedor: a planilha devolvida (lida sozinha) ou PDF + preços digitados. */
-function Resposta({ d, f, aoFechar, aoSalvar }) {
+function Resposta({ d: dTodos, f, aoFechar, aoSalvar }) {
+  // item recusado na aprovação não é cotado
+  const d = useMemo(() => ({ ...dTodos, itens: dTodos.itens.filter((i) => i.situacao !== 'recusado') }), [dTodos]);
   const precosDe = Object.fromEntries(d.cotacao.precos.filter((p) => p.fornecedor_id === f.id).map((p) => [p.ordem, p]));
   const [precos, setPrecos] = useState(() => Object.fromEntries(d.itens.map((i) => [i.ordem, { preco: precosDe[i.ordem] && precosDe[i.ordem].preco_unitario != null ? String(Number(precosDe[i.ordem].preco_unitario)).replace('.', ',') : '', marca: precosDe[i.ordem]?.marca || '', situacao: precosDe[i.ordem]?.situacao || '' }])));
   const [cond, setCond] = useState({ moeda: f.moeda || 'R$', prazo_entrega_dias: f.prazo_entrega_dias ?? '', condicao_pagamento: f.condicao_pagamento || '', frete: f.frete || 'CIF',
@@ -613,7 +615,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
             <div key={x.ordem} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '4px 0', fontSize: 13.5 }}>
               <span><b>{x.ordem}.</b> {x.descricao} <span style={{ color: COR.suave }}>· {fmtNum(x.quantidade, 2)} {x.unidade}</span></span>
               <span style={{ padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: x.situacao === 'recotado' ? '#e6efff' : '#fdecea', color: x.situacao === 'recotado' ? '#2853a8' : COR.vermelho }}>
-                {{ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado' }[x.situacao] || x.situacao}</span>
+                {{ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado', recusado: 'recusado na aprovação' }[x.situacao] || x.situacao}</span>
               {x.motivo && <span style={{ color: COR.suave }}>{x.motivo}</span>}
               {x.situacao === 'nao_autorizado' && podeMexer && !fechada && <button type="button" style={botaoPeq} disabled={ocupado} onClick={() => autorizar(x)}>Autorizar de novo</button>}
             </div>
@@ -880,7 +882,8 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
   const [enviando, setEnviando] = useState(false); // reenvio da aprovação por e-mail
-  const recarregar = () => setRecarga((r) => r + 1);
+  const [recusar, setRecusar] = useState(() => new Set()); // itens marcados para recusar na aprovação (o resto segue)
+  const recarregar = () => { setRecusar(new Set()); setRecarga((r) => r + 1); };
   useEffect(() => { sup(`/solicitacoes/${id}`).then(setD).catch((e) => setErro(e.message)); }, [id, recarga]);
   if (!d) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : <div style={s.aviso}>Carregando…</div>}</Painel>;
   const sol = d.solicitacao;
@@ -888,10 +891,18 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
 
   const acao = async (a, pedirMotivo) => {
     let comentario = '';
-    if (pedirMotivo) { comentario = perguntar(pedirMotivo, a !== 'aprovar'); if (comentario === null) return; }
+    const nRec = a === 'aprovar' ? recusar.size : 0;
+    if (nRec) {
+      const nomes = d.itens.filter((i) => recusar.has(i.ordem)).map((i) => `${i.ordem}. ${i.descricao}`).join('\n');
+      comentario = perguntar(`Aprovar sem ${nRec === 1 ? 'o item' : `os ${nRec} itens`}:\n${nomes}\n\nMotivo da recusa:`, true);
+      if (comentario === null) return;
+    } else if (pedirMotivo) { comentario = perguntar(pedirMotivo, a !== 'aprovar'); if (comentario === null) return; }
     setErro('');
-    try { await postar(`/solicitacoes/${id}/acao`, { acao: a, comentario }); recarregar(); } catch (x) { setErro(x.message); }
+    try { await postar(`/solicitacoes/${id}/acao`, { acao: a, comentario, ...(nRec ? { recusar: [...recusar] } : {}) }); recarregar(); } catch (x) { setErro(x.message); }
   };
+  const abertosSol = d.itens.filter((i) => !i.situacao);
+  const marcarRecusa = d.acoes.aprovar && abertosSol.length > 1; // com 1 item só: reprovar
+  const alternarRecusa = (ordem) => setRecusar((atual) => { const n = new Set(atual); if (n.has(ordem)) n.delete(ordem); else n.add(ordem); return n; });
   const excluir = async () => {
     const r = window.prompt(`Excluir ${sol.codigo} e tudo dela (itens, cotação, fornecedores, preços, pedidos não aprovados, anexos e histórico)? Não dá para desfazer.\n\nDigite ${sol.codigo} para confirmar:`);
     if (r === null) return;
@@ -925,7 +936,8 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
             {d.acoes.editar && <button type="button" style={s.botaoSec} onClick={() => aoEditar(d)}>Editar</button>}
             {d.acoes.enviar && <button type="button" style={s.botao} onClick={() => acao('enviar')}>Enviar para aprovação</button>}
             {d.acoes.reenviar && <button type="button" style={{ ...s.botaoSec, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail com os botões Aprovar e Reprovar para os aprovadores">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
-            {d.acoes.aprovar && <button type="button" style={s.botao} onClick={() => acao('aprovar', 'Comentário (opcional):')}>Aprovar</button>}
+            {d.acoes.aprovar && <button type="button" style={s.botao} onClick={() => acao('aprovar', 'Comentário (opcional):')}
+              title={marcarRecusa ? 'Para recusar só alguns itens, marque "Recusar" na lista de itens abaixo' : undefined}>{recusar.size ? `Aprovar sem ${recusar.size} ${recusar.size === 1 ? 'item' : 'itens'}` : 'Aprovar'}</button>}
             {d.acoes.aprovar && <button type="button" style={botaoPerigo} onClick={() => acao('reprovar', 'Motivo da reprovação:')}>Reprovar</button>}
             {d.acoes.cotar && <button type="button" style={s.botao} onClick={abrirCotacao}>Abrir cotação</button>}
             {d.acoes.cancelar && <button type="button" style={botaoPerigo} onClick={() => window.confirm('Cancelar esta solicitação?') && acao('cancelar', 'Motivo do cancelamento:')}>Cancelar</button>}
@@ -951,11 +963,12 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
         resumo={`${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}${sol.aprovado_em && sol.status !== 'reprovada' ? ` · aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}` : ''}${sol.observacao ? ` · obs.: ${sol.observacao}` : ''}`}>
         <DadosSolicitacao sol={sol} imobilizado={d.imobilizado} nome={nome} trocaComprador={d.acoes.trocar_comprador ? <TrocaComprador d={d} aoMudar={recarregar} setErro={setErro} /> : null} />
         <table style={s.tabela}>
-          <thead><tr><th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
-          <tbody>{d.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}{i.situacao && (
+          <thead><tr>{marcarRecusa && <th style={{ ...s.th, width: 70 }} title="Marque os itens a recusar e clique em Aprovar: o restante segue para a cotação">Recusar</th>}<th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
+          <tbody>{d.itens.map((i) => <tr key={i.ordem} style={recusar.has(i.ordem) ? { background: '#fdecea' } : undefined}>{marcarRecusa && <td style={s.td}>{!i.situacao && (
+            <input type="checkbox" aria-label={`Recusar o item ${i.ordem}`} checked={recusar.has(i.ordem)} onChange={() => alternarRecusa(i.ordem)} style={{ width: 18, height: 18, cursor: 'pointer' }} />)}</td>}<td style={s.td}>{i.ordem}</td><td style={{ ...s.td, color: COR.suave }}>{i.codigo || 'livre'}</td><td style={s.td}>{i.descricao}{i.situacao && (
             <span title={i.situacao_motivo || ''} style={{ marginLeft: 8, display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
               background: i.situacao === 'recotado' ? '#e6efff' : '#fdecea', color: i.situacao === 'recotado' ? '#2853a8' : COR.vermelho }}>
-              {i.situacao === 'recotado' ? `recotado ${i.situacao_motivo || ''}`.trim() : `${i.situacao === 'nao_autorizado' ? 'não autorizado' : 'retirado'}${i.situacao_motivo ? ` · ${i.situacao_motivo}` : ''}`}
+              {i.situacao === 'recotado' ? `recotado ${i.situacao_motivo || ''}`.trim() : `${({ nao_autorizado: 'não autorizado', recusado: 'recusado na aprovação' })[i.situacao] || 'retirado'}${i.situacao_motivo ? ` · ${i.situacao_motivo}` : ''}`}
             </span>)}</td><td style={{ ...s.td, ...s.num, ...(i.situacao ? { textDecoration: 'line-through', color: COR.suave } : {}) }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, color: COR.suave }}>{i.observacao}</td></tr>)}</tbody>
         </table>
         <div style={{ marginTop: 12 }}><Anexos lista={d.anexos} entidade="solicitacao" entidadeId={sol.id} aoMudar={recarregar} /></div>

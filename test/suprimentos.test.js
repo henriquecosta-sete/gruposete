@@ -107,6 +107,21 @@ test('Outlook: token da Microsoft conferido (assinatura, emissor, endereço, val
   assert.ok(!scriptDoCartao(c).slice(0, -9).includes('</script>'));
 });
 
+test('cartão do Outlook: recusar itens da solicitação (marcar e aprovar o restante)', () => {
+  const { cartaoAprovacao } = require('../server/outlook');
+  const r = { tipo: 'solicitacao', codigo: 'SC-1', titulo: 'x', secao: 's', sub: '', dados: [], linhas: [[1, { texto: 'A' }, '1'], [2, { texto: 'B' }, '2']] };
+  const c = cartaoAprovacao(r, { originator: 'o', acaoUrl: 'https://p/x', token: 't' });
+  const toggles = JSON.stringify(c.body).match(/"Input.Toggle"/g) || [];
+  assert.equal(toggles.length, 2);
+  const aprovar = JSON.parse(c.actions.find((a) => a.title === 'Aprovar').body);
+  assert.equal(aprovar.recusar, '{{rec_1.value}},{{rec_2.value}}');
+  // um item só (ou pedido): sem marcar itens
+  assert.equal(JSON.stringify(cartaoAprovacao({ ...r, linhas: [r.linhas[0]] }, { originator: 'o', acaoUrl: 'u', token: 't' })).includes('Input.Toggle'), false);
+  const F = require('../server/suprimentos/fluxo');
+  assert.deepEqual(F.ordensRecusadas('1,,3,'), [1, 3]);
+  assert.deepEqual(F.ordensRecusadas([2, '2', 'x']), [2]);
+});
+
 test('dispositivo da decisão e acesso automático', () => {
   assert.equal(F.descreverDispositivo('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'), 'no celular (iPhone · Safari)');
   assert.equal(F.descreverDispositivo('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'), 'no computador (Windows · Edge)');
@@ -820,6 +835,30 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pdc.corpo.id);
     assert.deepEqual([lg.situacao, lg.saldos[0].entregue], ['entregue', 10]);
     assert.equal((await chamar('adm', 'POST', '/envios', { itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 1 }] })).status, 400); // romaneio só de solicitação
+
+    // aprovar recusando itens: o restante segue; os recusados ficam marcados com o motivo e não vão para a cotação
+    const tres = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true,
+      itens: [{ descricao: 'Item A', quantidade: 1 }, { descricao: 'Item B', quantidade: 2 }, { descricao: 'Item C', quantidade: 3 }] });
+    const tid = tres.corpo.id;
+    const codT = (await chamar('apr', 'GET', `/solicitacoes/${tid}`)).corpo.solicitacao.codigo;
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${tid}/acao`, { acao: 'aprovar', recusar: [2] })).status, 400); // sem motivo
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${tid}/acao`, { acao: 'aprovar', comentario: 'x', recusar: [1, 2, 3] })).status, 400); // todos: reprovar
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${tid}/acao`, { acao: 'aprovar', comentario: 'x', recusar: [9] })).status, 400);
+    const mailT = emails.filter((e) => e.para === 'apr@x.com' && e.assunto.includes(codT)).pop();
+    assert.match(mailT.html, /acao=itens"[^>]*>Aprovar recusando algum item/);
+    const linkT = linkDe('apr@x.com', codT);
+    assert.match((await chamar('x', 'GET', linkT)).corpo.toString(), /class="rec" value="2"/);
+    const okT = await chamar('x', 'POST', linkT, { acao: 'aprovar', comentario: 'já tem no estoque', recusar: [2] });
+    assert.equal(okT.status, 200);
+    assert.match(okT.corpo.mensagem, /aprovada, sem 1 item\(ns\) recusado/);
+    const dT = (await chamar('apr', 'GET', `/solicitacoes/${tid}`)).corpo;
+    assert.equal(dT.solicitacao.status, 'aprovada');
+    assert.deepEqual(dT.itens.map((i) => [i.ordem, i.situacao || null, i.situacao_motivo || null]), [[1, null, null], [2, 'recusado', 'já tem no estoque'], [3, null, null]]);
+    assert.ok(dT.historico.some((h) => /aprovada pelo e-mail.*sem o item 2\. Item B \(recusado\)/.test(h.acao) && h.comentario === 'já tem no estoque'));
+    const cotT = (await chamar('adm', 'POST', `/solicitacoes/${tid}/cotacao`, {})).corpo.id;
+    const fT = (await chamar('adm', 'POST', `/cotacoes/${cotT}/fornecedores`, { nome: 'Forn T' })).corpo.id;
+    const gT = lerXlsx((await chamar('adm', 'GET', `/cotacoes/${cotT}/planilha?fornecedor=${fT}`)).corpo).flat().map(String);
+    assert.ok(gT.includes('Item A') && gT.includes('Item C') && !gT.includes('Item B'));
   } finally {
     srv.close();
     await db.close();

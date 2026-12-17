@@ -229,6 +229,15 @@ aprovação, para quem pediu ou o administrador; no pedido em aprovação, para 
 aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovacao`, `/sup/pedidos/:id/reenviar-aprovacao`). Reenviar o
 mesmo item é travado por 1 minuto (clique duplo).
 
+**Aprovar recusando itens** (solicitação com 2 ou mais itens): o aprovador marca os itens que não quer e aprova o
+restante, com o motivo (obrigatório). No portal, a coluna "Recusar" na lista de itens (o botão vira "Aprovar sem N
+itens"); no e-mail, o link "Aprovar recusando algum item…" abre a página do link com as caixas de marcar; no cartão do
+Outlook, uma caixa "Recusar" por item, e o Aprovar manda os marcados. Os recusados ficam com a situação
+`recusado` (e o motivo) em `sup_solicitacao_itens`, aparecem riscados "recusado na aprovação", não vão para a
+planilha/impressão da cotação, para a digitação dos preços, para o mapa nem para o pedido, e não contam na
+distribuição por categoria. Recusar todos não vale: aí é reprovar. O histórico diz "Solicitação aprovada pelo e-mail
+…, sem o item 2. X (recusado)" com o motivo.
+
 **Aprovar dentro do Outlook** (`server/outlook.js`): com `OUTLOOK_ORIGINATOR` no ambiente (e sem `OUTLOOK_CARTAO=nao`),
 o e-mail leva também um
 cartão (Adaptive Card, "mensagem acionável") com o quadro do e-mail redesenhado para o cartão (número grande, campos
