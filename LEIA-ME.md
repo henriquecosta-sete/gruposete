@@ -121,7 +121,7 @@ memória (salvar limpa no mesmo servidor; nos outros, a mudança vale em até 30
 
 Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
 
-1. **Solicitação**: aplicação direta ou estoque (com o ponto de estoque), prioridade, fazenda, safra, data de
+1. **Solicitação**: aplicação direta ou estoque (com o ponto de estoque), prioridade (normal ou urgente), fazenda, safra, data de
    necessidade e itens do cadastro da SSCrop (tipos de despesa de insumo, combustível e outros, com a unidade) ou
    item livre. Aplicação direta: o **imobilizado** (máquina) do cadastro da SSCrop, com código (IMOB…), descrição,
    marca, chassi/placa e ano de fabricação (vêm no bloco `machine` dos tipos de despesa do grupo Máquinas; também saem na

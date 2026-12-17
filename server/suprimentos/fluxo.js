@@ -25,6 +25,8 @@ const PAPEIS_SUPRIMENTOS = ['solicitante', 'aprovador', 'comprador', 'gestor_com
 /** Como a solicitação aprovada chega ao comprador: pela categoria dos itens ou para quem abrir a cotação primeiro. */
 const MODOS_DISTRIBUICAO = { primeiro: 'Quem abrir a cotação primeiro', categoria: 'Pela categoria dos itens' };
 const PRIORIDADES = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
+/** Prioridades que se escolhem numa solicitação nova (baixa e alta ficam só para mostrar as antigas). */
+const PRIORIDADES_ESCOLHA = ['normal', 'urgente'];
 const TIPOS = { aplicacao: 'Aplicação direta', estoque: 'Estoque' };
 
 /**
@@ -515,4 +517,4 @@ function ordensRecusadas(v) {
   return [...new Set(lista.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
 }
 
-module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, PRIORIDADES_ESCOLHA, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

@@ -166,7 +166,7 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
         </div>
         <div style={rotulo}>Prioridade
           <div style={{ display: 'flex', gap: 6 }}>
-            {Object.entries(PRIORIDADE_NOME).map(([k, v]) => <button key={k} type="button" style={{ ...escolha(cab.prioridade === k, PRIORIDADE_COR[k]), padding: '0 4px', fontSize: 13, flex: '1 1 0', minWidth: 0 }} onClick={() => mudar('prioridade', k)}>{v}</button>)}
+            {['normal', 'urgente', ...(['baixa', 'alta'].includes(cab.prioridade) ? [cab.prioridade] : [])].map((k) => [k, PRIORIDADE_NOME[k]]).map(([k, v]) => <button key={k} type="button" style={{ ...escolha(cab.prioridade === k, PRIORIDADE_COR[k]), padding: '0 4px', fontSize: 13, flex: '1 1 0', minWidth: 0 }} onClick={() => mudar('prioridade', k)}>{v}</button>)}
           </div>
         </div>
         <label style={rotulo}>Necessário até

@@ -290,7 +290,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
 
   // --- cadastros e buscas
   router.get('/sup/cadastros', logado(async (req, res) => {
-    res.json({ ...(await repo.cadastros()), papeis: F.PAPEIS, prioridades: F.PRIORIDADES, tipos: F.TIPOS, etapas: F.ETAPAS, dolar: await repo.dolarPtax() });
+    res.json({ ...(await repo.cadastros()), papeis: F.PAPEIS, prioridades: F.PRIORIDADES, prioridades_escolha: F.PRIORIDADES_ESCOLHA, tipos: F.TIPOS, etapas: F.ETAPAS, dolar: await repo.dolarPtax() });
   }));
   router.get('/sup/itens', logado(async (req, res) => res.json({ itens: await repo.itensSscrop(String(req.query.q || '').slice(0, 60)) })));
   router.get('/sup/maquinas', logado(async (req, res) => res.json({ maquinas: await repo.maquinas(String(req.query.q || '').slice(0, 60)) })));
@@ -453,7 +453,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   router.post('/sup/solicitacoes', logado(async (req, res) => {
     const b = req.body || {};
     if (!F.pode(req.sup, 'solicitacoes', b.id ? 'editar' : 'incluir')) return res.status(403).json({ error: b.id ? 'Seu perfil de acesso não edita solicitações.' : 'Seu perfil de acesso não abre solicitações.' });
-    if (!(b.tipo in F.TIPOS) || !(b.prioridade in F.PRIORIDADES)) return res.status(400).json({ error: 'Informe o tipo (aplicação direta ou estoque) e a prioridade.' });
+    // Normal ou urgente; na edição, a antiga (baixa/alta) pode ficar como estava.
+    const prioridadeOk = F.PRIORIDADES_ESCOLHA.includes(b.prioridade) || (b.id && b.prioridade in F.PRIORIDADES);
+    if (!(b.tipo in F.TIPOS) || !prioridadeOk) return res.status(400).json({ error: 'Informe o tipo (aplicação direta ou estoque) e a prioridade (normal ou urgente).' });
     if (b.necessidade_em && !DATA.test(b.necessidade_em)) return res.status(400).json({ error: 'Data de necessidade inválida.' });
     const itens = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ item_id: Number(i.item_id) || null, codigo: txt(i.codigo, 40), descricao: txt(i.descricao),
       unidade: txt(i.unidade, 20), quantidade: numBr(i.quantidade), observacao: txt(i.observacao, 500) })).filter((i) => i.descricao);

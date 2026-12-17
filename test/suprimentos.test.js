@@ -415,8 +415,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await salvarUsuario('sol@x.com', { aprovador_sol_id: idApr, aprovador_ped_id: idApr })).status, 200);
     assert.equal((await salvarUsuario('apr@x.com', { superior_id: idApr })).status, 400); // superior de si mesmo
 
-    // solicitação
-    const nova = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'alta', enviar: true,
+    // solicitação (baixa/alta não se escolhem mais: só normal ou urgente)
+    assert.equal((await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'alta', itens: [{ descricao: 'X', quantidade: 1 }] })).status, 400);
+    const nova = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'urgente', enviar: true,
       itens: [{ descricao: 'Glifosato', unidade: 'L', quantidade: '100', observacao: 'para o pivô 3' }, { descricao: 'Óleo', unidade: 'L', quantidade: 20 }] });
     assert.equal(nova.status, 200);
     const sid = nova.corpo.id;
