@@ -53,7 +53,7 @@ function EscolherFornecedor({ lista, doc, aoEscolher }) {
         value={aberto ? texto : atual ? `${atual.fornecedor} · ${fmtDoc(atual.doc)}` : texto}
         onFocus={() => { setAberto(true); setTexto(''); }} onChange={(e) => { setTexto(e.target.value); setAberto(true); }} />
       {aberto && (
-        <div style={{ position: 'absolute', zIndex: 20, top: 48, left: 0, width: 620, maxHeight: 420, overflowY: 'auto', background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)' }}>
+        <div style={{ position: 'absolute', zIndex: 20, top: 48, left: 0, width: 620, maxHeight: 420, overflowY: 'auto', background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', textTransform: 'none', letterSpacing: 0, color: COR.texto, fontWeight: 400 }}>
           {achados.length === 0 && <div style={{ padding: 14, ...s.aviso }}>Nenhum fornecedor.</div>}
           {achados.map((f) => (
             <button key={f.doc} type="button" onClick={() => { aoEscolher(f.doc); setAberto(false); }}
@@ -157,7 +157,7 @@ export default function Auditoria() {
     <>
       <TopoTela titulo="Auditoria" descricao="Recebimentos de insumos na SSCrop × notas fiscais emitidas para a fazenda" sync={sync} />
       {erro && <div style={s.erro}>{erro}</div>}
-      <Painel titulo="Recebimento de insumos × notas fiscais"
+      <Painel semRolagem titulo="Recebimento de insumos × notas fiscais"
         subtitulo={`Escolha o fornecedor (pelo CNPJ): cada nota dele é procurada nos recebimentos de insumos da compra dele pelo nº da NF (documento do recebimento).${info ? ` ${info.recebimentos_total.toLocaleString('pt-BR')} recebimentos sincronizados.` : ''}`}>
         <div style={s.filtros}>
           <label style={s.campo}>Fornecedor{lista ? <EscolherFornecedor lista={lista} doc={doc} aoEscolher={setDoc} /> : <span style={s.aviso}>Carregando…</span>}</label>
