@@ -108,6 +108,12 @@ test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra)
     l = await sitDe('82473');
     assert.equal(l.situacao, 'sem_recebimento');
     assert.deepEqual(l.historico.map((h) => h.classificacao), ['nao_insumo', 'desfeita']);
+    // o lançamento da compra como está na SSCrop: itens, recebido e recebimentos de cada um
+    const lanc = await (await fetch(`${url}/auditoria/insumos/lancamento/1949066`)).json();
+    assert.equal(lanc.pessoa, 'STRATOS LTDA');
+    assert.deepEqual(lanc.itens.map((i) => [i.insumo, i.quantidade, i.recebido, i.recebimentos.length]), [['Cloreto de Potássio em Pó', 1000000, 48329, 2]]);
+    assert.equal((await fetch(`${url}/auditoria/insumos/lancamento/123`)).status, 404);
+    assert.equal((await fetch(`${url}/auditoria/insumos/lancamento/x`)).status, 400);
     // nota da filial (mesma raiz de CNPJ) casa com o recebimento lançado na pessoa da matriz
     assert.deepEqual((await painel()).sem_nota.map((x) => [x.id, x.forma]), [[3, 'nota']]);
     await query("INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, destinatario, valor_total) VALUES ('n4', 'nfe', '99999', '2026-11-18', 'Mosaic Filial', '31.009.644/0002-55', 'Tomas', 2500)");

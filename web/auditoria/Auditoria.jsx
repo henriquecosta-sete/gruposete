@@ -236,6 +236,32 @@ function conclusaoRecebimento(r) {
   if (outros.length) return `${base}, citando a NF ${r.documento}. Essa NF está no receptor, mas emitida por ${outros.map((n) => n.emitente).join(', ')}, não por este fornecedor: o recebimento pode ter sido lançado no pedido errado ou com o nº errado.`;
   return `${base}, citando a NF ${r.documento}, que não está no receptor de notas da fazenda: a nota pode ter sido emitida contra outro CNPJ, estar com outro número ou não existir.`;
 }
+/** O que não bate entre o recebimento, o lançamento da compra na SSCrop e as notas do receptor. */
+function divergencias(r, lanc) {
+  const ds = [];
+  const hoje = new Date().toLocaleDateString('sv-SE');
+  const ano = Number(String(r.data || '').slice(0, 4));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.data || '')) || ano < 2000) ds.push({ forte: true, texto: `Data do recebimento inválida (${r.data || 'vazia'}): erro de digitação na SSCrop.` });
+  else if (r.data > hoje) ds.push({ forte: true, texto: `Data do recebimento no futuro: ${fmtData(r.data)}.` });
+  const semNotaNoReceptor = r.forma === 'pedido' || r.forma === 'sem_documento' || r.forma === 'outro' || (r.forma === 'nota' && !r.notas_citadas?.length);
+  if (lanc) {
+    const dl = lanc.data; const dias = dl && /^\d{4}/.test(String(r.data)) ? Math.round((Date.parse(r.data) - Date.parse(dl)) / 864e5) : null;
+    if (dias != null && dias > 365) ds.push({ texto: `Recebimento ${dias} dias depois do lançamento da compra (${fmtData(dl)}).` });
+    if (dias != null && dias < -60) ds.push({ texto: `Recebimento ${-dias} dias antes do lançamento da compra (${fmtData(dl)}).` });
+    const moeda = lanc.cotacao > 1 ? 'US$' : 'R$';
+    const pago = lanc.parcelas.filter((x) => x.pago).reduce((a, x) => a + (x.valor_pago ?? x.valor ?? 0), 0);
+    if (pago > 0 && semNotaNoReceptor) ds.push({ forte: true, texto: `Despesa paga (${fmtMoeda(pago, moeda)}) sem a nota fiscal no receptor.` });
+    if (!lanc.nota && /nota|nf/i.test(String(lanc.doc_tipo || ''))) ds.push({ texto: `Lançamento com documento ${lanc.doc_tipo} ${lanc.doc_numero || ''}, mas sem NF-e vinculada na SSCrop.` });
+    if (/lan[cç]amento antes/i.test(String(lanc.observacao || ''))) ds.push({ texto: 'A data do lançamento foi alterada (ver a observação).' });
+    for (const it of lanc.itens) {
+      if (it.recebido - it.quantidade > 0.5) ds.push({ forte: true, texto: `${it.insumo}: recebido ${fmtQ(it.recebido)}, mais que o comprado (${fmtQ(it.quantidade)}).` });
+      else if (!it.recebimentos.length && it.insumo_sistema) ds.push({ texto: `${it.insumo} (${fmtQ(it.quantidade)}) está no mesmo lançamento e não tem recebimento.` });
+    }
+    if (r.item_comprado != null && lanc.itens.every((it) => String(it.id) !== String(r.item_id))) ds.push({ texto: 'O item deste recebimento não está mais no lançamento (excluído ou alterado).' });
+  }
+  if (r.quantidade_origem != null && Math.abs(r.quantidade_origem - r.quantidade) > 0.5) ds.push({ texto: `Quantidade na origem (${fmtQ(r.quantidade_origem)}) diferente da recebida (${fmtQ(r.quantidade)}).` });
+  return ds;
+}
 function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao, aoFornecedor, aoAbrirNota, notaNoPainel }) {
   useEffect(() => {
     const tecla = (e) => { if (e.key === 'Escape') aoFechar(); if (e.key === 'ArrowLeft' && aoAnterior) aoAnterior(); if (e.key === 'ArrowRight' && aoProxima) aoProxima(); };
@@ -243,6 +269,15 @@ function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao,
     return () => window.removeEventListener('keydown', tecla);
   }, [aoFechar, aoAnterior, aoProxima]);
   const f = FORMA[r.forma] || FORMA.outro;
+  const [lanc, setLanc] = useState(null);
+  const [erroLanc, setErroLanc] = useState('');
+  useEffect(() => {
+    setLanc(null); setErroLanc('');
+    if (!r.lancamento_id) return undefined;
+    let vivo = true;
+    pedir(`/auditoria/insumos/lancamento/${r.lancamento_id}`).then((x) => { if (vivo) setLanc(x); }).catch((e) => { if (vivo) setErroLanc(e.message); });
+    return () => { vivo = false; };
+  }, [r.lancamento_id]);
   const secao = (titulo, conteudo) => (
     <div style={{ marginTop: 22 }}>
       <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: COR.suave, marginBottom: 8 }}>{titulo}</div>
@@ -307,32 +342,67 @@ function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao,
           <b style={{ color: SIT.sem_nota.cor }}>Conclusão.</b> {conclusaoRecebimento(r)}
         </div>
 
-        {/* o pedido de compra na SSCrop */}
+        {/* divergências entre o recebimento, o lançamento da compra e as notas */}
+        {(() => {
+          const ds = divergencias(r, lanc);
+          if (!ds.length) return null;
+          return (
+            <div style={{ marginTop: 14, padding: '12px 16px', borderRadius: 12, background: '#fff3d6', border: `1px solid #f0c36a` }}>
+              <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.07em', color: AMBAR, marginBottom: 6 }}>DIVERGÊNCIAS ({ds.length})</div>
+              {ds.map((d, k) => <div key={k} style={{ fontSize: 14, lineHeight: 1.45, padding: '3px 0', color: d.forte ? COR.vermelho : COR.texto, fontWeight: d.forte ? 700 : 400 }}>• {d.texto}</div>)}
+            </div>
+          );
+        })()}
+
+        {/* o lançamento da compra na SSCrop, como está lá */}
         {r.lancamento_id ? (
           <div style={{ marginTop: 16, borderRadius: 14, overflow: 'hidden', border: `1px solid ${COR.borda}` }}>
-            <div style={{ background: '#e8f0ec', color: VERDE_SSCROP, padding: '8px 16px', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-              <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.08em' }}>SSCROP · PEDIDO DE COMPRA {r.pedido || ''}</span>
-              <span style={{ fontSize: 12 }}>{r.pedido_tipo || ''}{r.pedido_data ? ` · ${fmtData(r.pedido_data)}` : ''} · lançamento {r.lancamento_id}</span>
+            <div style={{ background: '#e8f0ec', color: VERDE_SSCROP, padding: '8px 16px', display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.08em' }}>SSCROP · LANÇAMENTO DA COMPRA {lanc?.doc_numero || r.pedido || ''}</span>
+              <span style={{ fontSize: 12 }}>{lanc?.doc_tipo || r.pedido_tipo || ''} · lançamento {r.lancamento_id}</span>
             </div>
-            <div style={{ padding: '12px 16px' }}>
-              {(() => {
-                const comprado = compra ? compra.comprado : r.item_comprado;
-                const recebido = compra ? compra.recebido : null;
-                const parte = comprado && recebido != null ? Math.min(1, recebido / comprado) : null;
-                return (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 14 }}>
-                      <span>Comprado <b>{fmtQ(comprado)}</b></span>
-                      <span>Recebido <b>{fmtQ(recebido)}</b></span>
-                      <span>Saldo <b style={{ color: compra ? (compra.saldo > 0.5 ? AMBAR : compra.saldo < -0.5 ? COR.vermelho : COR.verdeForte) : COR.texto }}>{compra ? fmtQ(compra.saldo) : '–'}</b></span>
-                      <span>{compra ? fmtMoeda(compra.valor, compra.moeda) : r.item_valor == null ? '' : fmtMoeda(r.item_valor)}</span>
+            {!lanc ? <div style={{ padding: '12px 16px', fontSize: 13, color: COR.suave }}>{erroLanc || 'Carregando o lançamento…'}</div> : (() => {
+              const moeda = lanc.cotacao > 1 ? 'US$' : 'R$';
+              const pagas = lanc.parcelas.filter((x) => x.pago);
+              const status = !lanc.parcelas.length ? '–' : pagas.length === lanc.parcelas.length ? 'Pago' : pagas.length ? `Pago em parte (${pagas.length} de ${lanc.parcelas.length})` : 'Em aberto';
+              const th = { ...s.th, padding: '6px 8px' };
+              const td = { ...s.td, padding: '8px', fontSize: 13 };
+              return (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, padding: '12px 16px' }}>
+                    {campo('Data do lançamento', <b>{fmtData(lanc.data)}</b>)}
+                    {campo('Safra · fazenda', [lanc.safra, lanc.fazenda].filter(Boolean).join(' · ') || '–')}
+                    {campo('Total', <b>{fmtMoeda(lanc.valor_itens, moeda)}</b>)}
+                    {campo('Pagamento', <b style={{ color: status === 'Pago' ? COR.verdeForte : status === 'Em aberto' ? AMBAR : COR.texto }}>{status}</b>)}
+                    {campo('Pessoa', lanc.pessoa)}
+                    {campo('Documento', `${lanc.doc_tipo || ''} ${lanc.doc_numero || ''}`.trim() || '–')}
+                    <div style={{ gridColumn: 'span 2' }}>{campo('NF-e vinculada', lanc.nota ? `NF ${lanc.nota.numero} · ${fmtData(lanc.nota.emissao)} · ${fmtMoeda(Number(lanc.nota.valor_total), 'R$')}` : <span style={{ color: COR.vermelho, fontWeight: 700 }}>nenhuma</span>)}</div>
+                  </div>
+                  <div style={{ padding: '0 16px 12px', overflowX: 'auto' }}>
+                    <table style={s.tabela}><thead><tr><th style={th}>Item</th><th style={{ ...th, textAlign: 'right' }}>Quantidade × unitário</th><th style={{ ...th, textAlign: 'right' }}>Valor</th><th style={{ ...th, textAlign: 'right' }}>Recebido</th><th style={th}>Recebimentos</th></tr></thead>
+                      <tbody>{lanc.itens.map((it) => {
+                        const este = String(it.id) === String(r.item_id);
+                        return (
+                          <tr key={it.id} style={{ background: este ? '#f3e8ff' : undefined }}>
+                            <td style={{ ...td, fontWeight: este ? 800 : 600 }}>{it.insumo}{este && <div style={{ fontSize: 11, color: '#7a2fc0' }}>← este recebimento</div>}</td>
+                            <td style={{ ...td, ...s.num }}>{fmtQ(it.quantidade)} × {it.quantidade ? fmtMoeda(it.valor / it.quantidade, moeda) : '–'}</td>
+                            <td style={{ ...td, ...s.num }}>{fmtMoeda(it.valor, moeda)}</td>
+                            <td style={{ ...td, ...s.num, fontWeight: 700, color: it.recebido - it.quantidade > 0.5 ? COR.vermelho : it.quantidade - it.recebido > 0.5 ? AMBAR : COR.verdeForte }}>{fmtQ(it.recebido)}</td>
+                            <td style={{ ...td, fontSize: 12 }}>{it.recebimentos.length ? it.recebimentos.map((x) => <div key={x.id}>{fmtData(x.data)} · {x.documento || 's/ doc'} · {fmtQ(x.quantidade)}</div>) : <span style={{ color: AMBAR }}>nenhum</span>}</td>
+                          </tr>
+                        );
+                      })}</tbody></table>
+                  </div>
+                  {lanc.parcelas.length > 0 && (
+                    <div style={{ padding: '0 16px 12px', fontSize: 13 }}>
+                      <span style={{ color: COR.suave }}>Parcelas: </span>
+                      {lanc.parcelas.map((x, k) => <span key={k} style={{ marginRight: 12 }}>{fmtData(x.vencimento)} {fmtMoeda(x.valor, moeda)} <b style={{ color: x.pago ? COR.verdeForte : AMBAR }}>{x.pago ? `pago${x.data_baixa ? ` em ${fmtData(x.data_baixa)}` : ''}` : 'em aberto'}</b></span>)}
                     </div>
-                    {parte != null && <div style={{ marginTop: 8, height: 8, borderRadius: 999, background: '#eef0f3', overflow: 'hidden' }}><div style={{ width: `${parte * 100}%`, height: '100%', background: parte >= 0.999 ? COR.verdeForte : AMBAR }} /></div>}
-                  </>
-                );
-              })()}
-              {r.pedido_obs && <div style={{ marginTop: 10 }}>{campo('Observação do lançamento', <span style={{ whiteSpace: 'pre-wrap' }}>{r.pedido_obs}</span>)}</div>}
-            </div>
+                  )}
+                  {lanc.observacao && <div style={{ padding: '0 16px 14px' }}>{campo('Observação do lançamento', <span style={{ whiteSpace: 'pre-wrap' }}>{lanc.observacao}</span>)}</div>}
+                </>
+              );
+            })()}
           </div>
         ) : <div style={{ marginTop: 16, fontSize: 14, color: COR.vermelho }}>Recebimento sem item de compra ligado.</div>}
 

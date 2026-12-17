@@ -308,6 +308,11 @@ estoque.
 - A ficha do recebimento sem nota mostra o lançamento da SSCrop em destaque (a forma em letras grandes, data,
   documento, quantidade, insumo) e o pedido com a barra comprado × recebido. Compra lançada pela NF (tipo de documento
   Nota Fiscal) conta como "por nota fiscal", não como pedido.
+- A ficha traz também o **lançamento da compra inteiro**, como na SSCrop (data, safra, fazenda, total, pagamento, NF-e
+  vinculada, todos os itens com quantidade × unitário, o recebido e os recebimentos de cada um, parcelas, observação), e
+  um quadro de **divergências**: data do recebimento inválida ou no futuro, recebimento muito longe do lançamento,
+  despesa paga sem nota no receptor, documento NF sem NF-e vinculada, data do lançamento alterada, item recebido a mais,
+  item do mesmo lançamento sem recebimento, quantidade na origem diferente.
 - Planilha (CSV) da lista aberta, com a conclusão de cada nota.
 - Dados: `sscrop_recebimentos_insumos` (carga inteira a cada sincronização, ~20 s) e `sscrop_itens_compra` (itens dos
   lançamentos, vêm com `/debt_credits`; no dia a dia só os lançamentos alterados). O relatório

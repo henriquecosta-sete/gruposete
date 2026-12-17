@@ -122,6 +122,15 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarA
     res.json({ periodo: { de, ate }, receptor_desde: inicioReceptor, sem_nota_desde: semNotaDesde, resumo, linhas, sem_nota: semNota, fornecedores, pode_classificar: Boolean(await podeClassificarAuditoria(req.sscropUsuario)) });
   }));
 
+  /** O lançamento da compra na SSCrop (itens, recebimentos, parcelas), para a ficha do recebimento. */
+  router.get('/auditoria/insumos/lancamento/:id', exigir(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Lançamento inválido.' });
+    const l = await repo.auditoriaLancamento(id);
+    if (!l) return res.status(404).json({ error: 'Lançamento não encontrado.' });
+    res.json(l);
+  }));
+
   /** Classifica a nota à mão: { chave, classificacao: 'nao_insumo' | 'desfeita', motivo }. Fica o histórico (quem, quando, por quê). */
   router.post('/auditoria/insumos/classificar', exigir(async (req, res) => {
     if (!(await podeClassificarAuditoria(req.sscropUsuario))) return res.status(403).json({ error: 'Sem permissão para classificar notas na auditoria.' });

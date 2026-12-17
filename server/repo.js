@@ -846,6 +846,36 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     await q('INSERT INTO auditoria_classificacoes (id, nota_chave, classificacao, motivo, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?)',
       [crypto.randomUUID(), String(chave).slice(0, 255), classificacao, motivo ? String(motivo).slice(0, 500) : null, agoraISO(), quem]);
   }
+  /**
+   * O lançamento da compra como está na SSCrop: cabeçalho (data, pessoa, documento, safra, fazenda, total, nota
+   * vinculada), todos os itens (insumo, quantidade, valor, o recebido e os recebimentos) e as parcelas (pago ou não).
+   */
+  async function auditoriaLancamento(id) {
+    const [cab] = await q(`SELECT l.id, l.data, l.doc_numero, td.nome AS doc_tipo, p.nome AS pessoa, p.documento AS pessoa_doc, sa.nome AS safra,
+        f.nome AS fazenda, l.valor_itens, l.cotacao, l.nfe_id, l.observacao
+      FROM sscrop_lancamentos l LEFT JOIN sscrop_tipos_documento td ON td.id = l.doc_tipo_id LEFT JOIN sscrop_pessoas p ON p.id = l.pessoa_id
+        LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id LEFT JOIN sscrop_fazendas f ON f.id = l.fazenda_id
+      WHERE l.id = ?`, [id]);
+    if (!cab) return null;
+    const itens = await q(`SELECT i.id, t.nome AS insumo, t.tipo_sistema, i.quantidade, i.valor FROM sscrop_itens_compra i
+      LEFT JOIN sscrop_tipos_despesa t ON t.id = i.tipo_id WHERE i.lancamento_id = ? AND i.excluido_em IS NULL ORDER BY i.id`, [id]);
+    const recs = !itens.length ? [] : await q(`SELECT r.id, r.item_id, r.data, r.quantidade, r.doc_numero AS documento, td.nome AS documento_tipo, pe.nome AS ponto_estoque
+      FROM sscrop_recebimentos_insumos r LEFT JOIN sscrop_tipos_documento td ON td.id = r.doc_tipo_id LEFT JOIN sscrop_pontos_estoque pe ON pe.id = r.ponto_estoque_id
+      WHERE r.excluido_em IS NULL AND r.item_id IN (${itens.map(() => '?').join(',')}) ORDER BY r.data, r.id`, itens.map((i) => i.id));
+    const parcelas = await q(`SELECT numero, vencimento, valor, pago, data_baixa, valor_pago FROM sscrop_lancamentos_parcelas
+      WHERE lancamento_id = ? AND excluido_em IS NULL ORDER BY vencimento, numero`, [id]);
+    const nota = cab.nfe_id == null ? null : (await q('SELECT chave, numero, emissao, fornecedor, valor_total FROM sscrop_notas_compra WHERE id_sscrop = ? AND excluido_em IS NULL', [cab.nfe_id]))[0] || null;
+    const n = (v) => (v == null ? null : Number(v));
+    return {
+      ...cab, valor_itens: n(cab.valor_itens), cotacao: n(cab.cotacao), nota,
+      itens: itens.map((i) => {
+        const rs = recs.filter((r) => String(r.item_id) === String(i.id)).map((r) => ({ ...r, quantidade: n(r.quantidade) }));
+        const recebido = rs.reduce((a, r) => a + (r.quantidade || 0), 0);
+        return { id: i.id, insumo: i.insumo, insumo_sistema: i.tipo_sistema === 'I', quantidade: n(i.quantidade), valor: n(i.valor), recebido, recebimentos: rs };
+      }),
+      parcelas: parcelas.map((x) => ({ ...x, valor: n(x.valor), valor_pago: n(x.valor_pago), pago: Number(x.pago) === 1 })),
+    };
+  }
   /** Emissão da nota NF-e mais antiga do receptor: antes disso não dá para cruzar recebimento com nota. */
   async function auditoriaInicioReceptor() {
     return (await q("SELECT MIN(emissao) AS inicio FROM sscrop_notas_compra WHERE excluido_em IS NULL AND tipo = 'nfe'"))[0]?.inicio || null;
@@ -893,7 +923,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
 
   return {
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
-    auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor,
+    auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
     colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, contratosVenda, cotacoesDolar,
     notasComXml, notasSemXml, marcarXml, andamentoXml, itensNotasCompra, filtrosNotasCompra,
