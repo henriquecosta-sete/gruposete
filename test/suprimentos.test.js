@@ -671,6 +671,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
       itens: [{ descricao: 'Filtro', unidade: 'UN', quantidade: 2 }, { descricao: 'Correia', unidade: 'UN', quantidade: 1 }, { descricao: 'Rolamento', unidade: 'UN', quantidade: 4 }] })).corpo.id;
     assert.equal((await chamar('adm', 'POST', `/solicitacoes/${s3}/acao`, { acao: 'aprovar' })).status, 200);
     const c3 = (await chamar('adm', 'POST', `/solicitacoes/${s3}/cotacao`, {})).corpo.id;
+    // anexo do mapa: fica com a cotação e aparece no detalhe
+    assert.equal((await chamar('adm', 'POST', '/anexos', { entidade: 'cotacao', entidade_id: c3, arquivo: { nome: 'justificativa.pdf', tipo: 'application/pdf', base64: Buffer.from('%PDF-1').toString('base64') } })).status, 200);
+    assert.deepEqual((await chamar('adm', 'GET', `/solicitacoes/${s3}`)).corpo.cotacao.anexos_mapa.map((a) => a.nome), ['justificativa.pdf']);
     const g1 = (await chamar('adm', 'POST', `/cotacoes/${c3}/fornecedores`, { nome: 'Peças Um' })).corpo.id;
     const g2 = (await chamar('adm', 'POST', `/cotacoes/${c3}/fornecedores`, { nome: 'Peças Dois' })).corpo.id;
     const pl = lerXlsx((await chamar('adm', 'GET', `/cotacoes/${c3}/planilha?fornecedor=${g1}`)).corpo);

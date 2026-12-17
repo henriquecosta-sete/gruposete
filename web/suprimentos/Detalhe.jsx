@@ -761,6 +761,12 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
             : c.status === 'aberta' ? `${nResp} de ${c.fornecedores.length} proposta(s) até agora · menor preço por item ${R(c.mapa.sugestao.total_brl)} · completa quando todos responderem`
               : `${c.mapa.fornecedores.length} proposta(s) · menor preço por item ${R(c.mapa.sugestao.total_brl)}`}>
           <Mapa d={d} podeMexer={comprador} aoMudar={aoMudar} setErro={setErro} />
+          <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${COR.borda}` }}>
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Anexos do mapa{(c.anexos_mapa || []).length ? ` (${c.anexos_mapa.length})` : ''}
+              <span style={{ fontWeight: 400, color: COR.suave }}> · justificativa da escolha, proposta extra, catálogo… (as propostas de cada fornecedor ficam na cotação, acima)</span></div>
+            <Anexos lista={c.anexos_mapa || []} entidade="cotacao" entidadeId={c.id} aoMudar={aoMudar} podeEnviar={comprador} />
+            {!comprador && !(c.anexos_mapa || []).length && <div style={{ fontSize: 13, color: COR.suave }}>Nenhum anexo.</div>}
+          </div>
         </Secao>
       )}
       {resp && <Resposta d={d} f={resp} aoFechar={() => setResp(null)} aoSalvar={(fechar) => { if (fechar) setResp(null); aoMudar(); }} />}

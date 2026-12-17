@@ -243,6 +243,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       await q('DELETE FROM sup_pedidos WHERE solicitacao_id = ?', [id]);
       if (cot) {
         await q("DELETE FROM sup_anexos WHERE entidade = 'fornecedor' AND entidade_id IN (SELECT id FROM sup_cotacao_fornecedores WHERE cotacao_id = ?)", [cot.id]);
+        await q("DELETE FROM sup_anexos WHERE entidade = 'cotacao' AND entidade_id = ?", [cot.id]);
         await q('DELETE FROM sup_cotacao_precos WHERE cotacao_id = ?', [cot.id]);
         await q('DELETE FROM sup_cotacao_fornecedores WHERE cotacao_id = ?', [cot.id]);
         await q('DELETE FROM sup_cotacoes WHERE id = ?', [cot.id]);

@@ -154,6 +154,8 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    Item que a direção **não autoriza** (caro demais, por exemplo): "Não autorizar" no mapa, com o motivo obrigatório.
    Ele sai das linhas, dos totais e da escolha, não entra em nenhum pedido e aparece em "Itens fora da compra" (na
    tela e no mapa em PDF); até gerar os pedidos, dá para autorizar de novo.
+   **Anexos do mapa** (abaixo do mapa): o comprador anexa arquivos à cotação (justificativa da escolha, proposta extra,
+   catálogo); todos que abrem a solicitação veem e baixam. As propostas de cada fornecedor continuam na cotação.
 5. **Aprovação do pedido** pela alçada (valor do pedido em R$). Reprovado ou cancelado: a cotação volta ao mapa.
    **Pedido direto** (botão "+ Pedido direto" no topo de Suprimentos, ao lado de "+ Nova solicitação"; depois de lançado aparece em Pedidos aprovados · NF): compra feita fora da solicitação de compras,
    registrada quando a nota chega. Escolhe a nota do receptor da SSCrop (fornecedor, valor e itens vêm dela; fica

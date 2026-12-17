@@ -402,7 +402,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       const mapa = F.montarMapa(itens, fs, precos, { dolar });
       cotacao = { ...cot, codigo: F.numeroFmt('CT', cot.numero), fornecedores: fs, precos, dolar,
         mapa: { ...mapa, sugestao: { ...mapa.sugestao, por_item: Object.fromEntries(mapa.sugestao.por_item) } },
-        anexos: await repo.anexos.listar('fornecedor', fs.map((f) => f.id)) };
+        anexos: await repo.anexos.listar('fornecedor', fs.map((f) => f.id)),
+        // anexos do mapa (justificativa da escolha, propostas extras, catálogo…): ficam com a cotação
+        anexos_mapa: await repo.anexos.listar('cotacao', [cot.id]) };
     }
     const pedidos = [];
     for (const p of peds) {
@@ -1923,7 +1925,7 @@ ${bloco('Recebimento no destino', e.recebedor || e.destinatario || '', e.entregu
   }));
   router.post('/sup/anexos', logado(async (req, res) => {
     const b = req.body || {};
-    if (!['solicitacao', 'fornecedor', 'pedido', 'recebimento'].includes(b.entidade) || !txt(b.entidade_id, 40) || !b.arquivo || !b.arquivo.base64) return res.status(400).json({ error: 'Arquivo inválido.' });
+    if (!['solicitacao', 'fornecedor', 'cotacao', 'pedido', 'recebimento'].includes(b.entidade) || !txt(b.entidade_id, 40) || !b.arquivo || !b.arquivo.base64) return res.status(400).json({ error: 'Arquivo inválido.' });
     const buf = Buffer.from(String(b.arquivo.base64), 'base64');
     if (buf.length > MAX_ARQUIVO) return res.status(413).json({ error: 'Arquivo acima de 10 MB.' });
     await repo.anexos.criar({ entidade: b.entidade, entidade_id: b.entidade_id, nome: txt(b.arquivo.nome) || 'arquivo', tipo: txt(b.arquivo.tipo, 120),
