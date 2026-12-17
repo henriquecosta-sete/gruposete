@@ -13,6 +13,7 @@ import { TopoTela, useSincronizacao, naUrl } from '../ui';
 const fmtDoc = (d) => {
   const x = String(d || '').replace(/\D/g, '');
   if (x.length === 14) return `${x.slice(0, 2)}.${x.slice(2, 5)}.${x.slice(5, 8)}/${x.slice(8, 12)}-${x.slice(12)}`;
+  if (x.length === 8) return `${x.slice(0, 2)}.${x.slice(2, 5)}.${x.slice(5, 8)}`;
   if (x.length === 11) return `${x.slice(0, 3)}.${x.slice(3, 6)}.${x.slice(6, 9)}-${x.slice(9)}`;
   return x;
 };
@@ -50,7 +51,7 @@ const Link = ({ children, aoClicar, titulo, cor = AZUL, forte }) => (
 const Dias = ({ d }) => (d == null ? null : <span style={{ fontSize: 12, fontWeight: 700, color: d > 30 ? COR.vermelho : d > 10 ? AMBAR : COR.suave }}>há {d} dia{d === 1 ? '' : 's'}</span>);
 
 // ---------- estado no endereço
-const lerUrl = () => { const u = naUrl(); return { safra: u.get('safra'), doc: u.get('doc') || '', sit: u.get('sit') || 'sem_recebimento', q: u.get('q') || '', nf: u.get('nf') || '', rec: u.get('rec') || '' }; };
+const lerUrl = () => { const u = naUrl(); const d = (u.get('doc') || '').replace(/\D/g, ''); return { safra: u.get('safra'), doc: d.length === 14 ? d.slice(0, 8) : d, sit: u.get('sit') || 'sem_recebimento', q: u.get('q') || '', nf: u.get('nf') || '', rec: u.get('rec') || '' }; };
 function gravarUrl(est) {
   const u = new URL(window.location.href);
   for (const [k, v] of Object.entries(est)) { if (v) u.searchParams.set(k, v); else u.searchParams.delete(k); }
@@ -126,7 +127,7 @@ function Dossie({ l, compras, aoFechar, aoAnterior, aoProxima, posicao, aoFornec
         <div style={{ marginTop: 14 }}>
           <Selo sit={sit} />
           <h2 style={{ margin: '10px 0 2px', fontSize: 22, fontWeight: 800 }}>NF {l.numero}{l.serie ? `-${l.serie}` : ''}</h2>
-          <div style={{ fontSize: 14 }}><Link aoClicar={() => aoFornecedor(l.doc)} titulo="Ver só este fornecedor">{l.fornecedor}</Link> <span style={{ color: COR.suave }}>· {fmtDoc(l.doc)}</span></div>
+          <div style={{ fontSize: 14 }}><Link aoClicar={() => aoFornecedor(l.doc)} titulo="Ver só este fornecedor">{l.fornecedor}</Link> <span style={{ color: COR.suave }}>· {fmtDoc(l.emitente_doc || l.doc)}</span></div>
           {l.nome_sscrop && l.nome_sscrop.toUpperCase() !== String(l.fornecedor).toUpperCase() && <div style={{ fontSize: 12, color: COR.suave, marginTop: 2 }}>Na SSCrop o mesmo CNPJ está como <b>{l.nome_sscrop}</b></div>}
         </div>
 
@@ -215,11 +216,12 @@ function Dossie({ l, compras, aoFechar, aoAnterior, aoProxima, posicao, aoFornec
 }
 
 // ---------- ficha do recebimento sem nota (painel lateral)
+const VERDE_SSCROP = '#0f3d2e';
 const FORMA = {
-  pedido: { nome: 'Pelo nº do pedido', cor: AZUL },
-  nota: { nome: 'Por nota fiscal', cor: '#7a2fc0' },
-  outro: { nome: 'Outro documento', cor: AMBAR },
-  sem_documento: { nome: 'Sem documento', cor: COR.vermelho },
+  pedido: { nome: 'Pelo nº do pedido', cor: AZUL, fundo: '#e6efff' },
+  nota: { nome: 'Por nota fiscal', cor: '#7a2fc0', fundo: '#f3e8ff' },
+  outro: { nome: 'Outro documento', cor: AMBAR, fundo: '#fff3d6' },
+  sem_documento: { nome: 'Sem documento', cor: COR.vermelho, fundo: '#fdecea' },
 };
 function conclusaoRecebimento(r) {
   const doc = `${r.documento_tipo ? `${r.documento_tipo} ` : ''}${r.documento || ''}`.trim();
@@ -264,41 +266,75 @@ function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao,
         <div style={{ marginTop: 14 }}>
           <Selo sit="sem_nota" /> <span style={{ marginLeft: 6, padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, color: f.cor, border: `1px solid ${f.cor}` }}>{f.nome}</span>
           <h2 style={{ margin: '10px 0 2px', fontSize: 22, fontWeight: 800 }}>Recebimento {r.documento || 'sem documento'}</h2>
-          <div style={{ fontSize: 14 }}><Link aoClicar={() => aoFornecedor(r.doc)} titulo="Ver só este fornecedor">{r.fornecedor_nota}</Link> <span style={{ color: COR.suave }}>· {fmtDoc(r.doc)}</span></div>
+          <div style={{ fontSize: 14 }}><Link aoClicar={() => aoFornecedor(r.doc)} titulo="Ver só este fornecedor">{r.fornecedor_nota}</Link> <span style={{ color: COR.suave }}>· {fmtDoc(r.pessoa_doc || r.doc)}</span></div>
         </div>
-        <div style={{ marginTop: 16, padding: '14px 16px', borderRadius: 12, background: SIT.sem_nota.fundo, borderLeft: `4px solid ${SIT.sem_nota.cor}`, fontSize: 14, lineHeight: 1.5 }}>
-          <b style={{ color: SIT.sem_nota.cor }}>Conclusão.</b> {conclusaoRecebimento(r)}
-        </div>
-
-        {secao('Lançamento do recebimento na SSCrop', (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
-            {campo('Data', fmtData(r.data))}
-            {campo('Documento', <>{r.documento || '–'} <span style={{ color: COR.suave, fontSize: 12 }}>{r.documento_tipo}</span></>)}
-            {campo('Forma', <b style={{ color: f.cor }}>{f.nome}</b>)}
-            {campo('Quantidade', <b>{fmtQ(r.quantidade)}</b>)}
-            {campo('Quantidade na origem', r.quantidade_origem == null ? '–' : fmtQ(r.quantidade_origem))}
-            {campo('Insumo', r.insumo)}
+        {/* o lançamento na SSCrop, em destaque */}
+        <div style={{ marginTop: 16, borderRadius: 14, overflow: 'hidden', border: `2px solid ${VERDE_SSCROP}`, boxShadow: '0 6px 18px rgba(15,61,46,0.12)' }}>
+          <div style={{ background: VERDE_SSCROP, color: '#fff', padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.08em' }}>SSCROP · RECEBIMENTO DE INSUMO</span>
+            <span style={{ fontSize: 12, opacity: 0.85 }}>nº {r.id}</span>
+          </div>
+          <div style={{ background: f.fundo, color: f.cor, padding: '12px 16px', fontSize: 18, fontWeight: 800, borderBottom: `1px solid ${COR.linha}` }}>
+            {r.forma === 'pedido' ? <>Lançado pelo nº do pedido <span style={{ textDecoration: 'underline' }}>{r.pedido}</span></>
+              : r.forma === 'nota' ? <>Lançado pela NF <span style={{ textDecoration: 'underline' }}>{r.documento}</span>{r.notas_citadas?.length ? (r.notas_citadas.some((n) => n.mesmo_fornecedor) ? ' · nota do fornecedor, não ligada' : ' · NF de outro emitente') : ' · NF fora do receptor'}</>
+              : r.forma === 'sem_documento' ? 'Lançado sem documento'
+              : <>Lançado por {r.documento_tipo || 'documento'} <span style={{ textDecoration: 'underline' }}>{r.documento}</span></>}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto 1fr', background: '#fff' }}>
+            {[
+              ['Data', fmtData(r.data)],
+              ['Documento', <>{r.documento || '–'}<div style={{ fontSize: 12, fontWeight: 600, color: COR.suave }}>{r.documento_tipo || ''}</div></>],
+              ['Quantidade', fmtQ(r.quantidade)],
+              ['Insumo', <span style={{ fontSize: 15 }}>{r.insumo || '–'}</span>],
+            ].map(([rot, val], k) => (
+              <div key={rot} style={{ padding: '12px 16px', borderLeft: k ? `1px solid ${COR.linha}` : 'none' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: COR.suave }}>{rot}</div>
+                <div style={{ fontSize: 19, fontWeight: 800, marginTop: 4, lineHeight: 1.2, whiteSpace: rot === 'Insumo' ? 'normal' : 'nowrap' }}>{val}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, padding: '12px 16px', background: '#f7faf8', borderTop: `1px solid ${COR.linha}` }}>
             {campo('Ponto de estoque', r.ponto_estoque)}
             {campo('Fazenda · safra', [r.fazenda, r.safra].filter(Boolean).join(' · ') || '–')}
+            {campo('Quantidade na origem', r.quantidade_origem == null ? '–' : fmtQ(r.quantidade_origem))}
             {campo('Placa', r.placa || '–')}
             {campo('Frete', r.frete ? fmtMoeda(r.frete, 'R$') : '–')}
             {campo('Valor da NF informado', r.valor_nf ? fmtMoeda(r.valor_nf, 'R$') : '–')}
-            {campo('Nº do recebimento (SSCrop)', r.id)}
           </div>
-        ))}
+        </div>
 
-        {secao('Pedido de compra (lançamento da despesa)', r.lancamento_id ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
-            {campo('Pedido', <>{r.pedido || '–'} <span style={{ color: COR.suave, fontSize: 12 }}>{r.pedido_tipo}</span></>)}
-            {campo('Data', fmtData(r.pedido_data))}
-            {campo('Lançamento (SSCrop)', r.lancamento_id)}
-            {campo('Item comprado', r.item_comprado == null ? '–' : fmtQ(r.item_comprado))}
-            {campo('Recebido no item', compra ? fmtQ(compra.recebido) : '–')}
-            {campo('Saldo a receber', compra ? <b style={{ color: compra.saldo > 0.5 ? AMBAR : compra.saldo < -0.5 ? COR.vermelho : COR.verdeForte }}>{fmtQ(compra.saldo)}</b> : '–')}
-            {campo('Valor do item', compra ? fmtMoeda(compra.valor, compra.moeda) : r.item_valor == null ? '–' : fmtMoeda(r.item_valor))}
-            {r.pedido_obs && <div style={{ gridColumn: '1 / -1' }}>{campo('Observação do lançamento', <span style={{ whiteSpace: 'pre-wrap' }}>{r.pedido_obs}</span>)}</div>}
+        <div style={{ marginTop: 14, padding: '14px 16px', borderRadius: 12, background: SIT.sem_nota.fundo, borderLeft: `4px solid ${SIT.sem_nota.cor}`, fontSize: 14, lineHeight: 1.5 }}>
+          <b style={{ color: SIT.sem_nota.cor }}>Conclusão.</b> {conclusaoRecebimento(r)}
+        </div>
+
+        {/* o pedido de compra na SSCrop */}
+        {r.lancamento_id ? (
+          <div style={{ marginTop: 16, borderRadius: 14, overflow: 'hidden', border: `1px solid ${COR.borda}` }}>
+            <div style={{ background: '#e8f0ec', color: VERDE_SSCROP, padding: '8px 16px', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+              <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.08em' }}>SSCROP · PEDIDO DE COMPRA {r.pedido || ''}</span>
+              <span style={{ fontSize: 12 }}>{r.pedido_tipo || ''}{r.pedido_data ? ` · ${fmtData(r.pedido_data)}` : ''} · lançamento {r.lancamento_id}</span>
+            </div>
+            <div style={{ padding: '12px 16px' }}>
+              {(() => {
+                const comprado = compra ? compra.comprado : r.item_comprado;
+                const recebido = compra ? compra.recebido : null;
+                const parte = comprado && recebido != null ? Math.min(1, recebido / comprado) : null;
+                return (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 14 }}>
+                      <span>Comprado <b>{fmtQ(comprado)}</b></span>
+                      <span>Recebido <b>{fmtQ(recebido)}</b></span>
+                      <span>Saldo <b style={{ color: compra ? (compra.saldo > 0.5 ? AMBAR : compra.saldo < -0.5 ? COR.vermelho : COR.verdeForte) : COR.texto }}>{compra ? fmtQ(compra.saldo) : '–'}</b></span>
+                      <span>{compra ? fmtMoeda(compra.valor, compra.moeda) : r.item_valor == null ? '' : fmtMoeda(r.item_valor)}</span>
+                    </div>
+                    {parte != null && <div style={{ marginTop: 8, height: 8, borderRadius: 999, background: '#eef0f3', overflow: 'hidden' }}><div style={{ width: `${parte * 100}%`, height: '100%', background: parte >= 0.999 ? COR.verdeForte : AMBAR }} /></div>}
+                  </>
+                );
+              })()}
+              {r.pedido_obs && <div style={{ marginTop: 10 }}>{campo('Observação do lançamento', <span style={{ whiteSpace: 'pre-wrap' }}>{r.pedido_obs}</span>)}</div>}
+            </div>
           </div>
-        ) : <div style={{ fontSize: 14, color: COR.vermelho }}>Recebimento sem item de compra ligado.</div>)}
+        ) : <div style={{ marginTop: 16, fontSize: 14, color: COR.vermelho }}>Recebimento sem item de compra ligado.</div>}
 
         {r.forma === 'nota' && secao(`Nota citada no receptor (${r.notas_citadas?.length || 0})`, r.notas_citadas?.length ? (
           <table style={s.tabela}><thead><tr><th style={th}>NF</th><th style={th}>Emissão</th><th style={th}>Emitente</th><th style={th}>Destinatário</th><th style={{ ...th, textAlign: 'right' }}>Valor</th></tr></thead>
@@ -306,7 +342,7 @@ function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao,
               <tr key={n.chave}>
                 <td style={td}>{notaNoPainel(n.chave) ? <Link forte aoClicar={() => aoAbrirNota(n.chave)}>{n.numero}</Link> : n.numero}{n.serie ? `-${n.serie}` : ''}</td>
                 <td style={td}>{fmtData(n.emissao)}</td>
-                <td style={td}>{n.emitente}<div style={{ fontSize: 11, color: n.mesmo_fornecedor ? COR.verdeForte : COR.vermelho, fontWeight: 700 }}>{fmtDoc(n.emitente_doc)} · {n.mesmo_fornecedor ? 'mesmo fornecedor' : 'outro emitente'}</div></td>
+                <td style={td}>{n.emitente}<div style={{ fontSize: 11, color: n.mesmo_fornecedor ? COR.verdeForte : COR.vermelho, fontWeight: 700 }}>{fmtDoc(n.emitente_doc)} · {n.mesmo_fornecedor && r.pessoa_doc && n.emitente_doc !== r.pessoa_doc ? 'filial do mesmo fornecedor' : n.mesmo_fornecedor ? 'mesmo fornecedor' : 'outro emitente'}</div></td>
                 <td style={td}>{n.destinatario}</td>
                 <td style={{ ...td, ...s.num }}>{fmtMoeda(n.valor, 'R$')}</td>
               </tr>
@@ -331,7 +367,7 @@ function EscolherFornecedor({ lista, doc, aoEscolher }) {
   const achados = useMemo(() => {
     const p = semAcento(texto).split(/\s+/).filter(Boolean);
     const dig = texto.replace(/\D/g, '');
-    return lista.filter((f) => (!p.length || p.every((x) => semAcento(`${f.fornecedor} ${f.nome_sscrop || ''}`).includes(x))) || (dig.length >= 3 && f.doc.includes(dig))).slice(0, 50);
+    return lista.filter((f) => (!p.length || p.every((x) => semAcento(`${f.fornecedor} ${f.nome_sscrop || ''}`).includes(x))) || (dig.length >= 3 && (f.cnpjs || [f.doc]).some((c) => c.includes(dig)))).slice(0, 50);
   }, [lista, texto]);
   return (
     <div ref={caixa} style={{ position: 'relative' }}>
@@ -347,7 +383,7 @@ function EscolherFornecedor({ lista, doc, aoEscolher }) {
                 <b style={{ fontSize: 14 }}>{f.fornecedor}</b>
                 {f.sem_recebimento > 0 && <span style={{ fontSize: 12, fontWeight: 700, color: COR.vermelho, whiteSpace: 'nowrap' }}>{f.sem_recebimento} sem recebimento</span>}
               </div>
-              <div style={{ fontSize: 12, color: COR.suave, marginTop: 2 }}>{fmtDoc(f.doc)}{f.nome_sscrop ? ` · na SSCrop: ${f.nome_sscrop}` : ''} · {f.notas} nota(s)</div>
+              <div style={{ fontSize: 12, color: COR.suave, marginTop: 2 }}>{(f.cnpjs?.length ? f.cnpjs : [f.doc]).map(fmtDoc).join(', ')}{f.nome_sscrop ? ` · na SSCrop: ${f.nome_sscrop}` : ''} · {f.notas} nota(s)</div>
             </button>
           ))}
         </div>
@@ -360,11 +396,11 @@ function EscolherFornecedor({ lista, doc, aoEscolher }) {
 function baixarCsv(linhas, semNota, nome) {
   const l = [['Situação', 'NF', 'Emissão', 'Fornecedor', 'CNPJ', 'Produto', 'CFOP', 'Qtd nota', 'Unid.', 'Recebido', 'Diferença', 'Recebimentos (data · documento · pedido)', 'Valor da nota', 'Despesa na SSCrop', 'Chave de acesso', 'Conclusão']];
   for (const x of linhas) {
-    l.push([SIT[sitDa(x)]?.nome, x.numero, x.emissao, x.fornecedor, fmtDoc(x.doc), x.produtos.join(' / '), x.cfop, x.quantidade, x.unidade, x.recebido ?? '', x.diferenca ?? '',
+    l.push([SIT[sitDa(x)]?.nome, x.numero, x.emissao, x.fornecedor, fmtDoc(x.emitente_doc || x.doc), x.produtos.join(' / '), x.cfop, x.quantidade, x.unidade, x.recebido ?? '', x.diferenca ?? '',
       (x.recebimentos || []).map((r) => `${r.data} · ${r.documento || ''}${r.pedido ? ` · pedido ${r.pedido}` : ''}`).join(' | '), x.valor,
       x.despesa ? (x.despesa.insumo ? 'insumo' : x.despesa.tipos.join(', ')) : 'não lançada', x.chave_acesso || '', conclusao(x).texto]);
   }
-  for (const r of semNota) l.push(['Recebido sem nota', '', r.data, r.fornecedor_nota, fmtDoc(r.doc), r.insumo, '', '', '', r.quantidade, '', `${r.data} · ${r.documento || ''}`, '', '', '', '']);
+  for (const r of semNota) l.push(['Recebido sem nota', '', r.data, r.fornecedor_nota, fmtDoc(r.pessoa_doc || r.doc), r.insumo, '', '', '', r.quantidade, '', `${r.data} · ${r.documento || ''}`, '', '', '', '']);
   const num = (v) => (typeof v === 'number' ? String(v).replace('.', ',') : v);
   const csv = l.map((r) => r.map((v) => `"${String(num(v) ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
   const a = document.createElement('a');
@@ -524,7 +560,7 @@ export default function Auditoria() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', margin: '0 2px 10px' }}>
               <div>
                 <span style={{ fontSize: 18, fontWeight: 800 }}>{forn.fornecedor}</span>
-                <span style={{ fontSize: 13, color: COR.suave }}> · {fmtDoc(forn.doc)}{forn.nome_sscrop ? <> · na SSCrop o mesmo CNPJ está como <b>{forn.nome_sscrop}</b></> : ''}</span>
+                <span style={{ fontSize: 13, color: COR.suave }}> · {(forn.cnpjs?.length ? forn.cnpjs : [forn.doc]).map(fmtDoc).join(', ')}{forn.cnpjs?.length > 1 ? ' (matriz e filiais)' : ''}{forn.nome_sscrop ? <> · na SSCrop está como <b>{forn.nome_sscrop}</b></> : ''}</span>
               </div>
               <Link aoClicar={() => escolherForn('')}>× ver todos os fornecedores</Link>
             </div>

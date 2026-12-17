@@ -24,7 +24,8 @@ function formaRecebimento(r) {
   const doc = String(r.doc_recebimento || '').trim();
   if (!doc) return 'sem_documento';
   const nums = numerosDoc(doc);
-  if (r.doc_compra && nums.length && numerosDoc(r.doc_compra).some((n) => nums.includes(n))) return 'pedido';
+  // o documento é o nº do lançamento da compra: pedido; se a compra foi lançada pela NF, é a nota
+  if (r.doc_compra && nums.length && numerosDoc(r.doc_compra).some((n) => nums.includes(n))) return /nota|nf/i.test(String(r.doc_compra_tipo || '')) ? 'nota' : 'pedido';
   if (/nota|nf/i.test(String(r.doc_recebimento_tipo || '')) || /^[\d\s./-]+$/.test(doc)) return 'nota';
   return 'outro';
 }
@@ -232,4 +233,7 @@ function pareceInsumo(produtos, emitente, catalogo) {
   return norm(produtos.join(' ')).split(/[^A-Z0-9]+/).some((p) => p.length >= 4 && !/^\d+$/.test(p) && !doFornecedor.has(p) && catalogo.has(p));
 }
 
-module.exports = { cruzarInsumos, resumoCompras, numerosDoc, quantidadeEstoque, norm, so, catalogoInsumos, pareceInsumo };
+/** Fornecedor pela raiz do CNPJ (8 dígitos: matriz e filiais); CPF inteiro. */
+const raizDoc = (d) => { const x = so(d); return x.length === 14 ? x.slice(0, 8) : x; };
+
+module.exports = { raizDoc, cruzarInsumos, resumoCompras, numerosDoc, quantidadeEstoque, norm, so, catalogoInsumos, pareceInsumo };

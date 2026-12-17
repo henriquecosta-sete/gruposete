@@ -3,7 +3,7 @@
  * Rotas da tela Auditoria: recebimentos de insumos (SSCrop) × notas fiscais de compra do fornecedor. Ver server/auditoria.js.
  */
 
-const { cruzarInsumos, resumoCompras, so, catalogoInsumos, pareceInsumo, numerosDoc } = require('../auditoria');
+const { cruzarInsumos, resumoCompras, so, catalogoInsumos, pareceInsumo, numerosDoc, raizDoc } = require('../auditoria');
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -47,17 +47,18 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarA
     const catalogo = catalogoInsumos(nomesInsumo);
     const historicoDe = new Map(); // nota → classificações (a última vale)
     for (const c of classificacoes) { if (!historicoDe.has(c.nota_chave)) historicoDe.set(c.nota_chave, []); historicoDe.get(c.nota_chave).push(c); }
-    const docs = [...new Set([...docsInsumo.map((d) => so(d.documento)), ...recebimentos.map((r) => so(r.fornecedor_doc))].filter((d) => d.length >= 11))];
+    // fornecedor = raiz do CNPJ (matriz e filiais juntas: a nota vem da filial, a pessoa na SSCrop é a matriz)
+    const docs = [...new Set([...docsInsumo.map((d) => so(d.documento)), ...recebimentos.map((r) => so(r.fornecedor_doc))].filter((d) => d.length >= 11).map(raizDoc))];
     // notas emitidas até 120 dias antes do período também entram no cruzamento (o recebimento do começo do período pode
     // ser de uma nota emitida antes); na lista só ficam as emitidas no período
     const deAntes = de ? new Date(Date.parse(`${de}T12:00:00Z`) - 120 * 864e5).toISOString().slice(0, 10) : '';
     const { notas, itens, lancamentos } = await repo.auditoriaNotas(docs, { de: deAntes, ate });
     const agrupar = (lista, chave) => { const m = new Map(); for (const x of lista) { const k = chave(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
-    const notasDe = agrupar(notas, (n) => so(n.fornecedor_doc));
+    const notasDe = agrupar(notas, (n) => raizDoc(n.fornecedor_doc));
     const itensDe = agrupar(itens, (i) => i.nota_chave);
     const lancDe = agrupar(lancamentos, (l) => String(l.nfe_id));
-    const recDe = agrupar(recebimentos, (r) => so(r.fornecedor_doc));
-    const pessoasDe = agrupar(pessoas, (p) => so(p.documento));
+    const recDe = agrupar(recebimentos, (r) => raizDoc(r.fornecedor_doc));
+    const pessoasDe = agrupar(pessoas, (p) => raizDoc(p.documento));
     const noPeriodo = (d) => (!de || String(d) >= de) && (!ate || String(d) <= ate);
     // recebido sem nota só a partir de 30 dias depois da nota mais antiga do receptor (antes, a nota não está lá)
     const semNotaDesde = inicioReceptor ? new Date(Date.parse(`${inicioReceptor}T12:00:00Z`) + 30 * 864e5).toISOString().slice(0, 10) : '';
@@ -67,8 +68,9 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarA
     const dias = (d) => (d ? Math.floor((hoje - new Date(`${d}T12:00:00`).getTime()) / 864e5) : null);
     const linhas = []; const semNota = []; const fornecedores = [];
     // fornecedores com nota no período ou com recebimento no período
-    const ativos = new Set([...notasDe.keys(), ...recebimentos.filter((r) => noPeriodo(r.data)).map((r) => so(r.fornecedor_doc))]);
-    const comprasTodas = await repo.auditoriaCompras(pessoas.filter((p) => ativos.has(so(p.documento))).map((p) => p.id));
+    const ativos = new Set([...notasDe.keys(), ...recebimentos.filter((r) => noPeriodo(r.data)).map((r) => raizDoc(r.fornecedor_doc))]);
+    const comprasTodas = await repo.auditoriaCompras(pessoas.filter((p) => ativos.has(raizDoc(p.documento))).map((p) => p.id));
+    const docDaNota = new Map(notas.map((n) => [n.chave, so(n.fornecedor_doc)]));
     for (const d of ativos) {
       if (!d) continue;
       const ns = notasDe.get(d) || [];
@@ -87,12 +89,13 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarA
       }
       const nomeSscrop = (pessoasDe.get(d) || [])[0]?.nome || null;
       const emitente = ns.at(-1)?.fornecedor || nomeSscrop || d;
-      for (const l of r.linhas) linhas.push({ ...l, doc: d, fornecedor: emitente, nome_sscrop: nomeSscrop, dias: dias(l.emissao) });
-      for (const x of r.sem_nota.filter((y) => semNotaConta(y.data))) semNota.push({ ...x, doc: d, fornecedor_nota: emitente, dias: dias(x.data) });
+      for (const l of r.linhas) linhas.push({ ...l, doc: d, emitente_doc: docDaNota.get(l.chave) || null, fornecedor: emitente, nome_sscrop: nomeSscrop, dias: dias(l.emissao) });
+      for (const x of r.sem_nota.filter((y) => semNotaConta(y.data))) semNota.push({ ...x, doc: d, pessoa_doc: so(recebimentos.find((y) => y.id === x.id)?.fornecedor_doc) || null, fornecedor_nota: emitente, dias: dias(x.data) });
       const idsPessoa = new Set((pessoasDe.get(d) || []).map((p) => String(p.id)));
       const compras = resumoCompras(comprasTodas.filter((c) => idsPessoa.has(String(c.pessoa_id))), recDe.get(d) || []);
       const conta = (sit) => r.linhas.filter((l) => l.compra && l.situacao === sit).length;
-      fornecedores.push({ doc: d, fornecedor: emitente, nome_sscrop: nomeSscrop && nomeSscrop.toUpperCase() !== String(emitente).toUpperCase() ? nomeSscrop : null,
+      const cnpjs = [...new Set([...ns.map((n) => so(n.fornecedor_doc)), ...(pessoasDe.get(d) || []).map((p) => so(p.documento))].filter(Boolean))].sort();
+      fornecedores.push({ doc: d, cnpjs, fornecedor: emitente, nome_sscrop: nomeSscrop && nomeSscrop.toUpperCase() !== String(emitente).toUpperCase() ? nomeSscrop : null,
         notas: r.linhas.filter((l) => l.compra).length, sem_recebimento: conta('sem_recebimento'), diferenca: conta('diferenca'), pelo_pedido: conta('pelo_pedido'),
         sem_nota: r.sem_nota.filter((y) => semNotaConta(y.data)).length, valor: soma(r.linhas.filter((l) => l.compra)), valor_sem_recebimento: soma(r.linhas.filter((l) => l.compra && l.situacao === 'sem_recebimento')), compras });
     }
@@ -103,7 +106,7 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarA
       const nums = numerosDoc(x.documento);
       x.notas_citadas = citadas.filter((n) => nums.includes(String(n.numero).replace(/^0+/, '')))
         .map((n) => ({ chave: n.chave, numero: n.numero, serie: n.serie, emissao: n.emissao, emitente: n.fornecedor, emitente_doc: so(n.fornecedor_doc),
-          destinatario: n.destinatario, valor: Number(n.valor_total) || 0, mesmo_fornecedor: so(n.fornecedor_doc) === x.doc }));
+          destinatario: n.destinatario, valor: Number(n.valor_total) || 0, mesmo_fornecedor: raizDoc(n.fornecedor_doc) === x.doc }));
     }
     const compra = linhas.filter((l) => l.compra);
     const resumo = {};

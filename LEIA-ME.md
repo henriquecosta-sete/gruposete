@@ -303,6 +303,11 @@ estoque.
   fornecedor ou de outro emitente). Só entram recebimentos a partir de 30 dias depois da nota mais antiga do receptor
   (antes disso a nota não está lá). O cruzamento usa também as notas emitidas até 120 dias antes do período: o
   recebimento do começo da safra pode ser de nota emitida na anterior.
+- Fornecedor = **raiz do CNPJ** (8 primeiros dígitos: matriz e filiais juntas). A nota costuma vir da filial e a pessoa
+  na SSCrop é a matriz (Mosaic, Sumitomo, Ballagro, L Sete...); o cabeçalho do fornecedor lista os CNPJs.
+- A ficha do recebimento sem nota mostra o lançamento da SSCrop em destaque (a forma em letras grandes, data,
+  documento, quantidade, insumo) e o pedido com a barra comprado × recebido. Compra lançada pela NF (tipo de documento
+  Nota Fiscal) conta como "por nota fiscal", não como pedido.
 - Planilha (CSV) da lista aberta, com a conclusão de cada nota.
 - Dados: `sscrop_recebimentos_insumos` (carga inteira a cada sincronização, ~20 s) e `sscrop_itens_compra` (itens dos
   lançamentos, vêm com `/debt_credits`; no dia a dia só os lançamentos alterados). O relatório

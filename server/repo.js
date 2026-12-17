@@ -862,11 +862,19 @@ function criarRepo({ query, dialeto = 'postgres' }) {
   async function auditoriaCatalogoInsumos() {
     return (await q("SELECT nome FROM sscrop_tipos_despesa WHERE tipo_sistema = 'I' AND excluido_em IS NULL")).map((r) => r.nome);
   }
-  /** Notas NF-e do fornecedor (CNPJ só com dígitos) no período, e os itens delas. */
+  /**
+   * Notas NF-e do fornecedor no período, e os itens delas. doc: CNPJ/CPF só com dígitos, ou a raiz do CNPJ (8 dígitos:
+   * matriz e todas as filiais).
+   */
   async function auditoriaNotas(doc, { de, ate } = {}) {
     const docs = Array.isArray(doc) ? doc : [doc];
     if (!docs.length) return { notas: [], itens: [] };
-    const cond = ['excluido_em IS NULL', "tipo = 'nfe'", `${DOC_LIMPO} IN (${docs.map(() => '?').join(',')})`]; const params = [...docs];
+    const raizes = docs.filter((d) => String(d).length === 8);
+    const inteiros = docs.filter((d) => String(d).length !== 8);
+    const ou = [];
+    if (inteiros.length) ou.push(`${DOC_LIMPO} IN (${inteiros.map(() => '?').join(',')})`);
+    if (raizes.length) ou.push(`(LENGTH(${DOC_LIMPO}) = 14 AND SUBSTR(${DOC_LIMPO}, 1, 8) IN (${raizes.map(() => '?').join(',')}))`);
+    const cond = ['excluido_em IS NULL', "tipo = 'nfe'", `(${ou.join(' OR ')})`]; const params = [...inteiros, ...raizes];
     if (de) { cond.push('emissao >= ?'); params.push(de); }
     if (ate) { cond.push('emissao <= ?'); params.push(ate); }
     const notas = await q(`SELECT chave, id_sscrop, numero, serie, chave_acesso, emissao, fornecedor, fornecedor_doc, destinatario, destinatario_doc, valor_total

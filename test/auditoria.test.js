@@ -103,11 +103,20 @@ test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra)
     assert.equal(l.situacao, 'nao_insumo');
     assert.equal(l.situacao_calculada, 'sem_recebimento');
     assert.deepEqual([l.marcada.por, l.marcada.motivo], ['Auditor', 'utensílio']);
-    assert.equal((await painel()).fornecedores.find((f) => f.doc === '31009644000174').sem_recebimento, 0);
+    assert.equal((await painel()).fornecedores.find((f) => f.doc === '31009644').sem_recebimento, 0);
     assert.equal((await post({ chave: 'n2', classificacao: 'desfeita' })).status, 200);
     l = await sitDe('82473');
     assert.equal(l.situacao, 'sem_recebimento');
     assert.deepEqual(l.historico.map((h) => h.classificacao), ['nao_insumo', 'desfeita']);
+    // nota da filial (mesma raiz de CNPJ) casa com o recebimento lançado na pessoa da matriz
+    assert.deepEqual((await painel()).sem_nota.map((x) => [x.id, x.forma]), [[3, 'nota']]);
+    await query("INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, destinatario, valor_total) VALUES ('n4', 'nfe', '99999', '2026-11-18', 'Mosaic Filial', '31.009.644/0002-55', 'Tomas', 2500)");
+    await query("INSERT INTO sscrop_notas_itens (chave, nota_chave, n_item, descricao, cfop, unidade, quantidade) VALUES ('n4-1', 'n4', 1, 'KCL', '6101', 'TO', 1)");
+    const p2 = await painel();
+    assert.equal(p2.sem_nota.length, 0);
+    assert.equal(p2.linhas.find((x) => x.numero === '99999').situacao, 'ok');
+    assert.equal(p2.linhas.find((x) => x.numero === '99999').emitente_doc, '31009644000255');
+    assert.deepEqual(p2.fornecedores.find((f) => f.doc === '31009644').cnpjs, ['31009644000174', '31009644000255']);
     libera = false;
     assert.equal((await fetch(`${url}/auditoria/insumos?doc=31009644000174`)).status, 403);
   } finally { srv.close(); }
