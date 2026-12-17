@@ -35,7 +35,7 @@ const FILTROS = [['todas', 'Todas'], ['sem_recebimento', 'Sem recebimento'], ['d
  * Alerta no topo (todos os fornecedores de insumo, sem escolher nada): nota fiscal de compra emitida sem o
  * recebimento lançado na SSCrop, e as com quantidade diferente. Clicar abre o cruzamento do fornecedor.
  */
-function Alertas({ dados, aoAbrir }) {
+function Alertas({ dados, aoAbrir, periodo }) {
   const [aba, setAba] = useState('sem');
   const [ordem, setOrdem] = useState('antigas');
   if (!dados) return <section style={{ ...s.painel, borderColor: '#f3c4c0' }}><div style={s.aviso}>Procurando notas sem recebimento…</div></section>;
@@ -48,7 +48,7 @@ function Alertas({ dados, aoAbrir }) {
         <div>
           <h2 style={{ ...s.secao, color: nada ? COR.verdeForte : COR.vermelho, fontSize: 20 }}>{nada ? '✓ Nenhuma nota sem recebimento' : '⚠ Notas fiscais emitidas sem recebimento na SSCrop'}</h2>
           <div style={{ ...s.aviso, marginTop: 4, maxWidth: 820 }}>
-            Notas de compra dos {dados.fornecedores} fornecedores de insumo ({dados.notas_conferidas.toLocaleString('pt-BR')} notas conferidas) sem nenhum recebimento de insumo
+            {periodo && <b>{periodo}. </b>}Notas de compra dos {dados.fornecedores} fornecedores de insumo ({dados.notas_conferidas.toLocaleString('pt-BR')} notas conferidas) sem nenhum recebimento de insumo
             lançado com o nº da NF nem no item da despesa da nota. Nota recente pode estar em trânsito; a antiga é a que precisa de explicação.
           </div>
         </div>
@@ -180,27 +180,40 @@ export default function Auditoria() {
   const [outras, setOutras] = useState(true);
   const [erro, setErro] = useState('');
   const [alertas, setAlertas] = useState(null);
+  const [safra, setSafra] = useState(null); // null: ainda não escolheu (abre na safra atual); '' todas; 'livre' datas à mão
   const cruzamento = useRef(null);
 
+  const pronto = safra !== null;
   useEffect(() => {
+    if (!pronto) return;
     setAlertas(null);
     const q = new URLSearchParams({ ...(de ? { de } : {}), ...(ate ? { ate } : {}) });
     pedir(`/auditoria/insumos/alertas?${q}`).then(setAlertas).catch((e) => setErro(e.message));
-  }, [de, ate, sync.ultima]);
+  }, [pronto, de, ate, sync.ultima]);
+  const escolherSafra = (id, lista = info?.safras || []) => {
+    setSafra(id);
+    if (id === 'livre') return;
+    const x = lista.find((y) => String(y.id) === String(id));
+    setDe(x ? x.de : ''); setAte(x ? x.ate : '');
+  };
   const abrirFornecedor = (d) => { setDoc(d); setFiltro('todas'); setTimeout(() => cruzamento.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300); };
 
   useEffect(() => {
-    pedir('/auditoria/insumos/fornecedores').then((r) => { setLista(r.fornecedores); setInfo(r); }).catch((e) => setErro(e.message));
+    pedir('/auditoria/insumos/fornecedores').then((r) => {
+      setLista(r.fornecedores); setInfo(r);
+      setSafra((atual) => { if (atual === null) { const x = r.safras.find((y) => String(y.id) === r.safra_atual); if (x) { setDe(x.de); setAte(x.ate); } return x ? String(x.id) : ''; } return atual; });
+    }).catch((e) => { setErro(e.message); setSafra((a) => (a === null ? '' : a)); });
   }, [sync.ultima]);
   useEffect(() => {
     const u = new URL(window.location.href);
     if (doc) u.searchParams.set('doc', doc); else u.searchParams.delete('doc');
     window.history.replaceState(null, '', u);
     if (!doc) { setDados(null); return; }
+    if (!pronto) return;
     setCarregando(true); setErro('');
     const q = new URLSearchParams({ doc, ...(de ? { de } : {}), ...(ate ? { ate } : {}), ...(destinatario ? { destinatario } : {}) });
     pedir(`/auditoria/insumos?${q}`).then(setDados).catch((e) => setErro(e.message)).finally(() => setCarregando(false));
-  }, [doc, de, ate, destinatario, sync.ultima]);
+  }, [pronto, doc, de, ate, destinatario, sync.ultima]);
 
   const t = dados?.totais;
   const un = t?.unidade || '';
@@ -251,14 +264,23 @@ export default function Auditoria() {
     <>
       <TopoTela titulo="Auditoria" descricao="Recebimentos de insumos na SSCrop × notas fiscais emitidas para a fazenda" sync={sync} />
       {erro && <div style={s.erro}>{erro}</div>}
-      <Alertas dados={alertas} aoAbrir={abrirFornecedor} />
+      <Alertas dados={alertas} aoAbrir={abrirFornecedor}
+        periodo={safra && safra !== 'livre' ? `${info?.safras.find((x) => String(x.id) === safra)?.nome || 'Safra'} (emissão de ${fmtData(de)} a ${fmtData(ate)})`
+          : de || ate ? `Emissão ${de ? `de ${fmtData(de)} ` : ''}${ate ? `até ${fmtData(ate)}` : ''}` : 'Todas as safras'} />
       <div ref={cruzamento} />
       <Painel semRolagem titulo="Recebimento de insumos × notas fiscais"
         subtitulo={`Escolha o fornecedor (pelo CNPJ): cada nota dele é procurada nos recebimentos de insumos da compra dele pelo nº da NF (documento do recebimento).${info ? ` ${info.recebimentos_total.toLocaleString('pt-BR')} recebimentos sincronizados.` : ''}`}>
         <div style={s.filtros}>
           <label style={s.campo}>Fornecedor{lista ? <EscolherFornecedor lista={lista} doc={doc} aoEscolher={setDoc} /> : <span style={s.aviso}>Carregando…</span>}</label>
-          <label style={s.campo}>Emissão de (vale também para o alerta)<input type="date" style={{ ...s.select, width: 170 }} value={de} onChange={(e) => setDe(e.target.value)} /></label>
-          <label style={s.campo}>até<input type="date" style={{ ...s.select, width: 170 }} value={ate} onChange={(e) => setAte(e.target.value)} /></label>
+          <label style={s.campo}>Safra (emissão da nota)
+            <select style={{ ...s.lista, width: 200 }} value={safra ?? ''} onChange={(e) => escolherSafra(e.target.value)}>
+              <option value="">Todas as safras</option>
+              {(info?.safras || []).map((x) => <option key={x.id} value={x.id}>{x.nome}{String(x.id) === info.safra_atual ? ' (atual)' : ''}</option>)}
+              <option value="livre">Período livre</option>
+            </select>
+          </label>
+          <label style={s.campo}>Emissão de<input type="date" style={{ ...s.select, width: 170 }} value={de} onChange={(e) => { setDe(e.target.value); setSafra('livre'); }} /></label>
+          <label style={s.campo}>até<input type="date" style={{ ...s.select, width: 170 }} value={ate} onChange={(e) => { setAte(e.target.value); setSafra('livre'); }} /></label>
           {dados?.destinatarios?.length > 1 && (
             <label style={s.campo}>Destinatário
               <select style={{ ...s.lista, width: 220 }} value={destinatario} onChange={(e) => setDestinatario(e.target.value)}>

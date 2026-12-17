@@ -24,7 +24,13 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria }) {
       return { doc: f.doc, fornecedor: f.fornecedor, nome_sscrop: nome && nome.toUpperCase() !== String(f.fornecedor || '').toUpperCase() ? nome : null,
         notas: Number(f.notas), valor: Number(f.valor) || 0, de: f.de, ate: f.ate, recebimentos: porDoc.get(f.doc) || 0 };
     }).sort((a, b) => (b.recebimentos > 0) - (a.recebimentos > 0) || String(a.fornecedor).localeCompare(String(b.fornecedor)));
-    res.json({ fornecedores: lista, recebimentos_total: recebimentos.length, recebimentos_sem_compra: recebimentos.filter((r) => !r.lancamento_id).length });
+    // safras para o filtro: o período de emissão; padrão = a safra padrão da SSCrop, senão a que contém hoje
+    const safras = (await repo.safras()).filter((x) => x.data_inicial && x.data_final)
+      .map(({ id, nome, data_inicial, data_final, padrao }) => ({ id, nome, de: data_inicial, ate: data_final, padrao: Number(padrao) === 1 }));
+    const hoje = new Date().toLocaleDateString('sv-SE');
+    const atual = safras.find((x) => x.padrao) || safras.find((x) => x.de <= hoje && x.ate >= hoje) || null;
+    res.json({ fornecedores: lista, recebimentos_total: recebimentos.length, recebimentos_sem_compra: recebimentos.filter((r) => !r.lancamento_id).length,
+      safras, safra_atual: atual ? String(atual.id) : '' });
   }));
 
   /**

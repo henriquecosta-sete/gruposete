@@ -282,6 +282,7 @@ fiscais de compra dele (receptor da SSCrop) com os **recebimentos de insumos** l
   entram nos totais.
 - "Compras de insumo lançadas na SSCrop": quantidade comprada em cada item de insumo do fornecedor (ex.: o contrato) ×
   o já recebido e o saldo a receber.
+- Filtro de safra (período de emissão da nota), aberto na safra atual (a padrão da SSCrop, senão a que contém hoje); vale também para o alerta. "Período livre" para datas à mão.
 - Planilha (CSV) com o cruzamento.
 - Dados: `sscrop_recebimentos_insumos` (carga inteira a cada sincronização, ~20 s) e `sscrop_itens_compra` (itens dos
   lançamentos, vêm com `/debt_credits`; no dia a dia só os lançamentos alterados). O relatório
