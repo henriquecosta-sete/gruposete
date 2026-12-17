@@ -819,6 +819,11 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     WHERE r.excluido_em IS NULL ORDER BY r.data, r.id`);
   /** Pessoas da SSCrop com documento. */
   const auditoriaPessoas = () => q("SELECT id, nome, documento FROM sscrop_pessoas WHERE excluido_em IS NULL AND documento IS NOT NULL AND documento <> ''");
+  /** CNPJ/CPF (como gravado) dos fornecedores com compra de insumo lançada na SSCrop. */
+  const auditoriaDocsInsumo = () => q(`SELECT DISTINCT p.documento FROM sscrop_itens_compra i
+    JOIN sscrop_tipos_despesa t ON t.id = i.tipo_id AND t.tipo_sistema = 'I'
+    JOIN sscrop_lancamentos l ON l.id = i.lancamento_id AND l.tipo_dc = 'D' AND l.excluido_em IS NULL
+    JOIN sscrop_pessoas p ON p.id = l.pessoa_id WHERE i.excluido_em IS NULL AND p.documento IS NOT NULL AND p.documento <> ''`);
   /** Compras de insumo (itens de lançamento de despesa com insumo) das pessoas: quantidade comprada e o recebido. */
   function auditoriaCompras(pessoaIds) {
     if (!pessoaIds.length) return Promise.resolve([]);
@@ -830,19 +835,27 @@ function criarRepo({ query, dialeto = 'postgres' }) {
   }
   /** Notas NF-e do fornecedor (CNPJ só com dígitos) no período, e os itens delas. */
   async function auditoriaNotas(doc, { de, ate } = {}) {
-    const cond = ['excluido_em IS NULL', "tipo = 'nfe'", `${DOC_LIMPO} = ?`]; const params = [doc];
+    const docs = Array.isArray(doc) ? doc : [doc];
+    if (!docs.length) return { notas: [], itens: [] };
+    const cond = ['excluido_em IS NULL', "tipo = 'nfe'", `${DOC_LIMPO} IN (${docs.map(() => '?').join(',')})`]; const params = [...docs];
     if (de) { cond.push('emissao >= ?'); params.push(de); }
     if (ate) { cond.push('emissao <= ?'); params.push(ate); }
-    const notas = await q(`SELECT chave, numero, serie, emissao, fornecedor, fornecedor_doc, destinatario, destinatario_doc, valor_total
+    const notas = await q(`SELECT chave, id_sscrop, numero, serie, emissao, fornecedor, fornecedor_doc, destinatario, destinatario_doc, valor_total
       FROM sscrop_notas_compra WHERE ${cond.join(' AND ')} ORDER BY emissao, numero`, params);
-    if (!notas.length) return { notas, itens: [] };
+    if (!notas.length) return { notas, itens: [], lancamentos: [] };
     const itens = await q(`SELECT nota_chave, descricao, cfop, unidade, quantidade, valor_total FROM sscrop_notas_itens
       WHERE excluido_em IS NULL AND nota_chave IN (${notas.map(() => '?').join(',')}) ORDER BY nota_chave, n_item`, notas.map((n) => n.chave));
-    return { notas, itens };
+    // despesa lançada na SSCrop a partir da nota: os itens (insumo ou não) e o id do item, que o recebimento aponta
+    const ids = notas.map((n) => n.id_sscrop).filter((x) => x != null);
+    const lancamentos = !ids.length ? [] : await q(`SELECT l.nfe_id, i.id AS item_id, t.tipo_sistema, t.nome AS tipo_nome
+      FROM sscrop_lancamentos l JOIN sscrop_itens_compra i ON i.lancamento_id = l.id AND i.excluido_em IS NULL
+        LEFT JOIN sscrop_tipos_despesa t ON t.id = i.tipo_id
+      WHERE l.excluido_em IS NULL AND l.tipo_dc = 'D' AND l.nfe_id IN (${ids.map(() => '?').join(',')})`, ids);
+    return { notas, itens, lancamentos };
   }
 
   return {
-    auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras,
+    auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
     colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, contratosVenda, cotacoesDolar,
     notasComXml, notasSemXml, marcarXml, andamentoXml, itensNotasCompra, filtrosNotasCompra,

@@ -269,8 +269,14 @@ fiscais de compra dele (receptor da SSCrop) com os **recebimentos de insumos** l
 
 - O fornecedor do recebimento é a pessoa do lançamento de despesa (o item da compra), pelo CNPJ: o nome do emitente no
   receptor pode ser outro que o da pessoa na SSCrop (ex.: notas da Mosaic Potássio, pessoa "STRATOS LTDA", mesmo CNPJ).
-- Situação de cada nota: recebida, quantidade diferente (mostra a diferença em kg e %), recebimento conjunto (um
-  recebimento com várias NFs) ou sem recebimento. Tonelada (TO) da nota vira kg. Recebimentos do fornecedor que não
+- **Alerta no topo** (sem escolher fornecedor): todas as notas de compra dos fornecedores de insumo (com compra de
+  insumo lançada ou recebimento de insumo) emitidas sem recebimento na SSCrop, com há quantos dias e se a despesa da
+  nota foi lançada como insumo (o sinal mais forte); aba com as de quantidade diferente. Clicar abre o fornecedor.
+- Situação de cada nota: recebida, quantidade diferente (mostra a diferença em kg e %), unidade a conferir (diferença
+  acima de 20%: unidades que não se comparam), recebimento conjunto (um recebimento com várias NFs), despesa que não é
+  insumo (a nota foi lançada como despesa de outro tipo: não entra no estoque) ou sem recebimento. O recebimento que
+  aponta o item da despesa lançada a partir da nota também conta, mesmo com outro nº no documento; recebimento em t
+  para nota em kg (ou o contrário) é convertido. Tonelada (TO) da nota vira kg. Recebimentos do fornecedor que não
   citam nenhuma nota dele aparecem em "Recebido sem nota".
 - Notas cujo CFOP não é compra (remessa por conta e ordem x.923, bonificação x.910...) aparecem separadas e não
   entram nos totais.

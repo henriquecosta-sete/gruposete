@@ -23,10 +23,91 @@ const SITUACAO = {
   diferenca: ['Quantidade diferente', '#9a5800', '#fff3d6'],
   conjunto: ['Recebimento conjunto', '#2853a8', '#e6efff'],
   sem_recebimento: ['Sem recebimento', COR.vermelho, '#fdecea'],
+  unidade: ['Unidade a conferir', '#5b6470', '#eef0f3'],
+  nao_insumo: ['Despesa, não insumo', '#5b6470', '#eef0f3'],
 };
 const Etq = ({ sit }) => { const [t, c, f] = SITUACAO[sit] || [sit, COR.suave, '#eee']; return <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, color: c, background: f, whiteSpace: 'nowrap' }}>{t}</span>; };
 
-const FILTROS = [['todas', 'Todas'], ['sem_recebimento', 'Sem recebimento'], ['diferenca', 'Quantidade diferente'], ['ok', 'Recebidas'], ['sem_nota', 'Recebido sem nota']];
+const FILTROS = [['todas', 'Todas'], ['sem_recebimento', 'Sem recebimento'], ['diferenca', 'Quantidade diferente'], ['ok', 'Recebidas'], ['unidade', 'Unidade a conferir'],
+  ['nao_insumo', 'Despesa, não insumo'], ['sem_nota', 'Recebido sem nota']];
+
+/**
+ * Alerta no topo (todos os fornecedores de insumo, sem escolher nada): nota fiscal de compra emitida sem o
+ * recebimento lançado na SSCrop, e as com quantidade diferente. Clicar abre o cruzamento do fornecedor.
+ */
+function Alertas({ dados, aoAbrir }) {
+  const [aba, setAba] = useState('sem');
+  const [ordem, setOrdem] = useState('antigas');
+  if (!dados) return <section style={{ ...s.painel, borderColor: '#f3c4c0' }}><div style={s.aviso}>Procurando notas sem recebimento…</div></section>;
+  const sem = [...dados.sem_recebimento].sort((a, b) => (ordem === 'valor' ? b.valor - a.valor : String(a.emissao).localeCompare(String(b.emissao))));
+  const lista = aba === 'sem' ? sem : dados.diferencas;
+  const nada = dados.sem_recebimento.length === 0;
+  return (
+    <section style={{ ...s.painel, border: `2px solid ${nada ? COR.verde : COR.vermelho}`, background: nada ? '#fff' : '#fffafa' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div>
+          <h2 style={{ ...s.secao, color: nada ? COR.verdeForte : COR.vermelho, fontSize: 20 }}>{nada ? '✓ Nenhuma nota sem recebimento' : '⚠ Notas fiscais emitidas sem recebimento na SSCrop'}</h2>
+          <div style={{ ...s.aviso, marginTop: 4, maxWidth: 820 }}>
+            Notas de compra dos {dados.fornecedores} fornecedores de insumo ({dados.notas_conferidas.toLocaleString('pt-BR')} notas conferidas) sem nenhum recebimento de insumo
+            lançado com o nº da NF nem no item da despesa da nota. Nota recente pode estar em trânsito; a antiga é a que precisa de explicação.
+          </div>
+        </div>
+        {!nada && (
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 34, fontWeight: 800, color: COR.vermelho, lineHeight: 1 }}>{dados.sem_recebimento.length}</div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: COR.vermelho, marginTop: 4 }}>{fmtMoeda(dados.valor_sem_recebimento, 'R$')}</div>
+          </div>
+        )}
+      </div>
+      {(dados.sem_recebimento.length > 0 || dados.diferencas.length > 0) && (
+        <>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '14px 0 10px', alignItems: 'center' }}>
+            <button type="button" style={estiloAba(aba === 'sem')} onClick={() => setAba('sem')}>Sem recebimento ({dados.sem_recebimento.length})</button>
+            <button type="button" style={estiloAba(aba === 'dif')} onClick={() => setAba('dif')}>Quantidade diferente ({dados.diferencas.length})</button>
+            {aba === 'sem' && (
+              <span style={{ marginLeft: 'auto', fontSize: 13, color: COR.suave }}>Ordenar:{' '}
+                <select style={{ ...s.lista, width: 160, height: 34, lineHeight: '32px' }} value={ordem} onChange={(e) => setOrdem(e.target.value)}>
+                  <option value="antigas">mais antigas</option><option value="valor">maior valor</option>
+                </select>
+              </span>
+            )}
+          </div>
+          <div style={{ maxHeight: 440, overflowY: 'auto', border: `1px solid ${COR.linha}`, borderRadius: 10, background: '#fff' }}>
+            <table style={s.tabela}>
+              <thead style={{ position: 'sticky', top: 0, background: '#fff', zIndex: 1 }}><tr>
+                <th style={s.th}>Fornecedor</th><th style={s.th}>NF</th><th style={s.th}>Emissão</th><th style={s.th}>Produto</th>
+                <th style={{ ...s.th, textAlign: 'right' }}>Qtd da nota</th>
+                {aba === 'dif' && <><th style={{ ...s.th, textAlign: 'right' }}>Recebido</th><th style={{ ...s.th, textAlign: 'right' }}>Diferença</th></>}
+                <th style={{ ...s.th, textAlign: 'right' }}>Valor</th>{aba === 'sem' && <th style={s.th}>Na SSCrop</th>}
+              </tr></thead>
+              <tbody>
+                {lista.map((x) => (
+                  <tr key={`${x.doc}-${x.numero}`} onClick={() => aoAbrir(x.doc)} style={{ cursor: 'pointer' }} title="Abrir o cruzamento deste fornecedor">
+                    <td style={s.td}><b>{x.fornecedor}</b><div style={{ fontSize: 12, color: COR.suave }}>{fmtDoc(x.doc)}</div></td>
+                    <td style={{ ...s.td, fontWeight: 700 }}>{x.numero}</td>
+                    <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{fmtData(x.emissao)}
+                      {x.dias != null && <div style={{ fontSize: 12, fontWeight: 700, color: x.dias > 15 ? COR.vermelho : '#9a5800' }}>há {x.dias} dia(s)</div>}</td>
+                    <td style={{ ...s.td, fontSize: 13 }}>{x.produtos.join(' / ') || '–'}</td>
+                    <td style={{ ...s.td, ...s.num }}>{fmtQ(x.quantidade, x.unidade)}</td>
+                    {aba === 'dif' && <>
+                      <td style={{ ...s.td, ...s.num }}>{fmtQ(x.recebido, x.unidade)}</td>
+                      <td style={{ ...s.td, ...s.num, fontWeight: 700, color: '#9a5800' }}>{x.diferenca > 0 ? '+' : ''}{fmtQ(x.diferenca, x.unidade)}
+                        <div style={{ fontSize: 11 }}>{x.quantidade ? ((x.diferenca / x.quantidade) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : 0}%</div></td>
+                    </>}
+                    <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{fmtMoeda(x.valor, 'R$')}</td>
+                    {aba === 'sem' && <td style={{ ...s.td, fontSize: 12 }}>{x.despesa?.insumo
+                      ? <b style={{ color: COR.vermelho }}>despesa de insumo lançada, sem entrada</b>
+                      : <span style={{ color: COR.suave }}>nota sem despesa lançada</span>}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
 
 /** Caixa de busca do fornecedor: digita nome, nome na SSCrop ou CNPJ; os que têm recebimento de insumo vêm primeiro. */
 function EscolherFornecedor({ lista, doc, aoEscolher }) {
@@ -98,6 +179,15 @@ export default function Auditoria() {
   const [filtro, setFiltro] = useState('todas');
   const [outras, setOutras] = useState(true);
   const [erro, setErro] = useState('');
+  const [alertas, setAlertas] = useState(null);
+  const cruzamento = useRef(null);
+
+  useEffect(() => {
+    setAlertas(null);
+    const q = new URLSearchParams({ ...(de ? { de } : {}), ...(ate ? { ate } : {}) });
+    pedir(`/auditoria/insumos/alertas?${q}`).then(setAlertas).catch((e) => setErro(e.message));
+  }, [de, ate, sync.ultima]);
+  const abrirFornecedor = (d) => { setDoc(d); setFiltro('todas'); setTimeout(() => cruzamento.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300); };
 
   useEffect(() => {
     pedir('/auditoria/insumos/fornecedores').then((r) => { setLista(r.fornecedores); setInfo(r); }).catch((e) => setErro(e.message));
@@ -145,7 +235,11 @@ export default function Auditoria() {
                 ))}
               </td>
               <td style={{ ...s.td, ...s.num }}>{fmtMoeda(x.valor, 'R$')}</td>
-              <td style={s.td}><Etq sit={x.situacao} /></td>
+              <td style={s.td}><Etq sit={x.situacao} />
+                {x.situacao === 'sem_recebimento' && x.despesa?.insumo && <div style={{ fontSize: 11, color: COR.vermelho, marginTop: 4, fontWeight: 700 }}>despesa lançada como insumo</div>}
+                {x.situacao === 'nao_insumo' && <div style={{ fontSize: 11, color: COR.suave, marginTop: 4 }}>{x.despesa.tipos.join(', ')}</div>}
+                {x.escala && <div style={{ fontSize: 11, color: COR.suave, marginTop: 4 }}>{x.escala}</div>}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -157,11 +251,13 @@ export default function Auditoria() {
     <>
       <TopoTela titulo="Auditoria" descricao="Recebimentos de insumos na SSCrop × notas fiscais emitidas para a fazenda" sync={sync} />
       {erro && <div style={s.erro}>{erro}</div>}
+      <Alertas dados={alertas} aoAbrir={abrirFornecedor} />
+      <div ref={cruzamento} />
       <Painel semRolagem titulo="Recebimento de insumos × notas fiscais"
         subtitulo={`Escolha o fornecedor (pelo CNPJ): cada nota dele é procurada nos recebimentos de insumos da compra dele pelo nº da NF (documento do recebimento).${info ? ` ${info.recebimentos_total.toLocaleString('pt-BR')} recebimentos sincronizados.` : ''}`}>
         <div style={s.filtros}>
           <label style={s.campo}>Fornecedor{lista ? <EscolherFornecedor lista={lista} doc={doc} aoEscolher={setDoc} /> : <span style={s.aviso}>Carregando…</span>}</label>
-          <label style={s.campo}>Emissão de<input type="date" style={{ ...s.select, width: 170 }} value={de} onChange={(e) => setDe(e.target.value)} /></label>
+          <label style={s.campo}>Emissão de (vale também para o alerta)<input type="date" style={{ ...s.select, width: 170 }} value={de} onChange={(e) => setDe(e.target.value)} /></label>
           <label style={s.campo}>até<input type="date" style={{ ...s.select, width: 170 }} value={ate} onChange={(e) => setAte(e.target.value)} /></label>
           {dados?.destinatarios?.length > 1 && (
             <label style={s.campo}>Destinatário

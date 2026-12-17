@@ -91,3 +91,31 @@ test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra)
     assert.equal((await fetch(`${url}/auditoria/insumos?doc=31009644000174`)).status, 403);
   } finally { srv.close(); }
 });
+
+test('despesa lançada pela nota: não insumo sai do alerta; recebimento no item da despesa conta; t × kg; unidade a conferir', () => {
+  const nota = (chave, numero, id) => ({ chave, numero, id_sscrop: id, emissao: '2026-10-01', fornecedor: 'F', valor_total: '10' });
+  const notas = [nota('a', '1', 11), nota('b', '2', 12), nota('c', '3', 13), nota('d', '4', 14), nota('e', '5', 15)];
+  const itens = [
+    { nota_chave: 'a', descricao: 'PEÇA', cfop: '5102', unidade: 'UN', quantidade: '2' },
+    { nota_chave: 'b', descricao: 'ADUBO', cfop: '5102', unidade: 'KG', quantidade: '51000' },
+    { nota_chave: 'c', descricao: 'CALCARIO', cfop: '5102', unidade: 'tn', quantidade: '52.24' },
+    { nota_chave: 'd', descricao: 'SEMENTE', cfop: '5102', unidade: 'BG5M', quantidade: '10' },
+    { nota_chave: 'e', descricao: 'HERBICIDA', cfop: '5102', unidade: 'LT', quantidade: '100' },
+  ];
+  const lancamentos = [
+    { nfe_id: 11, item_id: 901, tipo_sistema: 'O', tipo_nome: 'Peças' },
+    { nfe_id: 12, item_id: 902, tipo_sistema: 'I', tipo_nome: 'Adubo' },
+    { nfe_id: 15, item_id: 905, tipo_sistema: 'I', tipo_nome: 'Herbicida' },
+  ];
+  const recebimentos = [
+    { id: 1, item_id: 902, data: '2026-10-02', doc_recebimento: 'romaneio 77', quantidade: '51' }, // pelo item da despesa, em t
+    { id: 2, item_id: 999, data: '2026-10-02', doc_recebimento: '3', quantidade: '52240' },
+    { id: 3, item_id: 999, data: '2026-10-02', doc_recebimento: '4', quantidade: '200' },
+  ];
+  const r = cruzarInsumos({ notas, itens, recebimentos, lancamentos });
+  const sit = Object.fromEntries(r.linhas.map((l) => [l.numero, l.situacao]));
+  assert.deepEqual(sit, { 1: 'nao_insumo', 2: 'ok', 3: 'ok', 4: 'unidade', 5: 'sem_recebimento' });
+  assert.equal(r.linhas[1].escala, 'recebimento em t, nota em kg');
+  assert.equal(r.linhas[4].despesa.insumo, true); // lançada como insumo e sem entrada: o alerta mais forte
+  assert.equal(r.totais.pendentes, 1);
+});
