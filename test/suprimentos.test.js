@@ -946,12 +946,16 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.deepEqual(cop.corpo.links.map((x) => x.nome), ['apr@x.com']);
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${lkId}/reenviar-aprovacao`, {})).status, 200); // o link não trava o reenvio do e-mail
     const caminhoLk = new URL(cop.corpo.links[0].link).pathname.replace(/^.*\/sup/, '');
+    assert.match(caminhoLk, /^\/aprovacao\/solicitacao-SC-\d{5}\/[\w-]{20,}$/); // o nome diz o que é e o número
     const pagLk = await chamar('x', 'GET', caminhoLk);
     assert.equal(pagLk.status, 200);
     assert.match(pagLk.corpo.toString(), /Correia/);
     assert.match(pagLk.corpo.toString(), /width=device-width/);
-    assert.equal((await chamar('x', 'POST', caminhoLk, { acao: 'aprovar' })).status, 200);
+    assert.equal((await chamar('x', 'POST', caminhoLk, { acao: 'aprovar', comentario: 'Precisamos para a primeira semana de janeiro' })).status, 200);
     assert.equal((await chamar('x', 'POST', caminhoLk, { acao: 'aprovar' })).status, 409); // uso único
+    // o comentário do aprovador fica na solicitação (o comprador vê nas etapas seguintes)
+    const solLk = (await chamar('adm', 'GET', `/solicitacoes/${lkId}`)).corpo.solicitacao;
+    assert.equal(solLk.aprovacao_obs, 'Precisamos para a primeira semana de janeiro');
     const hLk = (await chamar('sol', 'GET', `/solicitacoes/${lkId}`)).corpo.historico.map((h) => h.acao).join(' | ');
     assert.match(hLk, /Link de aprovação copiado para apr@x\.com/);
     assert.match(hLk, /pelo link/);

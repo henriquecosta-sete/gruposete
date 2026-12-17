@@ -66,7 +66,7 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
   return (
     <Janela titulo={p.direto ? `Ciência do recebimento · ${p.codigo}` : aguardaFazenda ? `Confirmar recebimento na fazenda · ${p.codigo}` : `Receber pedido · ${p.codigo}`}
       subtitulo={`${p.direto ? `${p.fornecedor} · ${p.destino}${p.responsavel ? ` · comprou: ${p.responsavel}` : ''}` : `${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`}${nfDoPedido ? ` · NF ${nfDoPedido}` : ''}`} largura={980} aoFechar={aoFechar}>
-      <ObsSolicitacao t={p.sol_observacao} />
+      <ObsSolicitacao t={p.sol_observacao} apr={p.sol_aprovacao_obs} aprNome={p.sol_aprovador} />
       {escolheLocal && (
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Onde o fornecedor entregou?</div>
@@ -172,7 +172,7 @@ function JanelaRomaneio({ grupo, usuarios = [], aoFechar, aoSalvar }) {
   };
   return (
     <Janela titulo={`Romaneio de envio · ${grupo.solicitacao}`} subtitulo={`Do CD para: ${grupo.destino}`} largura={860} aoFechar={aoFechar}>
-      <ObsSolicitacao t={grupo.pedidos[0]?.sol_observacao} />
+      <ObsSolicitacao t={grupo.pedidos[0]?.sol_observacao} apr={grupo.pedidos[0]?.sol_aprovacao_obs} aprNome={grupo.pedidos[0]?.sol_aprovador} />
       {erro && <div style={s.erro}>{erro}</div>}
       <table style={s.tabela}>
         <thead><tr><th style={s.th}>Item</th><th style={s.th}>Pedido</th><th style={{ ...s.th, textAlign: 'right' }}>No CD</th><th style={s.th}>Enviar</th></tr></thead>

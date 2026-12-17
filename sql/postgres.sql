@@ -987,3 +987,5 @@ ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_obs VARCHAR(1000);
 ALTER TABLE sup_pedido_itens ADD COLUMN IF NOT EXISTS observacao VARCHAR(500);
 -- Aprovação: canal do link (NULL = e-mail; 'link' = copiado no portal e mandado ao aprovador).
 ALTER TABLE sup_aprovacao_email ADD COLUMN IF NOT EXISTS canal VARCHAR(10);
+-- Observação do aprovador ao aprovar a solicitação (segue para o comprador em todas as etapas).
+ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS aprovacao_obs VARCHAR(1000);

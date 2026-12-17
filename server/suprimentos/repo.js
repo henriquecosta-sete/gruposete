@@ -308,10 +308,11 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     aprovados: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
         p.prazo_entrega_dias, a.nome AS aprovador, s.numero AS sol_numero, s.tipo, s.prioridade, s.imobilizado_codigo, s.imobilizado_descricao,
         s.imobilizado_id, s.ponto_estoque_id, s.fazenda_id, s.solicitante_id, s.necessidade_em, u.nome AS solicitante, s.observacao AS sol_observacao,
+        s.aprovacao_obs AS sol_aprovacao_obs, sa.nome AS sol_aprovador,
         n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor,
         p.fazenda_confirmador_id, fc.nome AS fazenda_confirmador, p.fazenda_informado_em, fi.nome AS fazenda_informado_por, p.fazenda_obs
       FROM sup_pedidos p JOIN sup_solicitacoes s ON s.id = p.solicitacao_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
-      LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
+      LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_usuarios sa ON sa.id = s.aprovado_por LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
       LEFT JOIN sup_usuarios fc ON fc.id = p.fazenda_confirmador_id LEFT JOIN sup_usuarios fi ON fi.id = p.fazenda_informado_por
       WHERE p.status IN ('aprovado', 'faturado') ORDER BY p.aprovado_em DESC`),
     itens: (id) => q('SELECT * FROM sup_pedido_itens WHERE pedido_id = ? ORDER BY ordem', [id]),

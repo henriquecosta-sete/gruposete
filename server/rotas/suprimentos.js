@@ -780,7 +780,7 @@ table.mapa{margin-top:0;font-size:11.5px}table.mapa thead{display:table-header-g
 <h1>Mapa de cotações ${F.numeroFmt('CT', c.numero)}</h1>
 <div class="sub">Grupo Sete · ${forn.length} proposta(s) · ${mapa.linhas.length} item(ns) · emitido em ${hoje}</div>
 <div class="info">${dados}</div>
-${s.observacao ? `<div class="obsm"><b>Observação da solicitação:</b> ${esc(s.observacao)}</div>` : ''}
+${s.observacao ? `<div class="obsm"><b>Observação da solicitação:</b> ${esc(s.observacao)}</div>` : ''}${s.aprovacao_obs ? `<div class="obsm" style="border-left-color:#2853a8;background:#eef3ff"><b>Observação do aprovador${s.aprovador ? ` (${esc(s.aprovador)})` : ''}:</b> ${esc(s.aprovacao_obs)}</div>` : ''}
 <div class="cards">
 <div class="card"><div class="r">Menor preço por item</div><div class="v">${R(mapa.sugestao.total_brl)}</div><div class="d">${mapa.sugestao.fornecedores} fornecedor(es)</div></div>
 <div class="card"><div class="r">Melhor fornecedor único</div>${unico ? `<div class="v">${R(unico.total_brl)}</div><div class="d">${esc(nomeF(unico.fornecedor_id))}${mapa.sugestao.economia_brl > 0 ? ` · ${R(mapa.sugestao.economia_brl)} a mais que o menor preço por item` : ''}</div>` : '<div class="v">–</div><div class="d">nenhum fornecedor cotou todos os itens</div>'}</div>
@@ -1018,7 +1018,8 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
     if (recusados.length && !txt(comentario)) return { status: 400, error: 'Informe o motivo da recusa dos itens.' };
     if (acao === 'aprovar') {
       for (const it of recusados) await repo.solicitacoes.marcarItem(id, it.ordem, 'recusado', txt(comentario, 500)); // eslint-disable-line no-await-in-loop
-      await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null });
+      // o comentário do aprovador fica na solicitação: o comprador vê em todas as etapas
+      await repo.solicitacoes.atualizar(id, { status: 'aprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: null, aprovacao_obs: txt(comentario, 1000) || null });
       const parte = recusados.length ? `, sem ${recusados.length === 1 ? 'o item' : `${recusados.length} itens`} ${recusados.map((it) => `${it.ordem}. ${it.descricao}`).join('; ')} (recusado${recusados.length === 1 ? '' : 's'})` : '';
       await repo.historico.add(id, 'cotar', `Solicitação aprovada ${onde}${lugar}${parte}`, u, comentario);
       if (!d.solicitacao.comprador_id) {
@@ -1026,7 +1027,7 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
         if (cp) await repo.historico.add(id, 'cotar', `Encaminhada ao comprador ${cp.nome} (categoria dos itens)`, null);
       }
     } else {
-      await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000) });
+      await repo.solicitacoes.atualizar(id, { status: 'reprovada', aprovado_por: u.id, aprovado_em: new Date().toISOString(), motivo: txt(comentario, 1000), aprovacao_obs: null });
       await repo.historico.add(id, 'aprovacao', `Solicitação reprovada ${onde}${lugar} (volta ao solicitante)`, u, comentario);
     }
     return { ok: true, recusados: recusados.length };
@@ -1139,6 +1140,7 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
         { rotulo: 'Frete', valor: [p.frete, Number(p.valor_frete) ? `${m} ${fmtBr(p.valor_frete)}` : null].filter(Boolean).join(' · ') || '–' },
         { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, equip, { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
       observacao: s.observacao || null,
+      aprovacaoObs: s.aprovacao_obs ? { texto: s.aprovacao_obs, quem: s.aprovador || '' } : null,
       colunas: [{ t: '#' }, { t: 'Item' }, { t: 'Total', dir: true }],
       linhas: itens.map((it) => [it.ordem, { codigo: it.codigo || it.item_id || '', texto: it.descricao, obs: [it.marca, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''} × ${m} ${fmtBr(it.preco_unitario)}`, it.observacao && `obs.: ${it.observacao}`].filter(Boolean).join(' · ') },
         `${m} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}`]),
@@ -1170,6 +1172,7 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
 <div style="padding:4px 12px 14px">
 <div style="background:#f4f7f4;border:1px solid #e4e9e4;border-radius:12px;padding:6px 4px;margin:10px 0 6px;font-size:0">${campos}</div>
 ${r.observacao ? `<div style="font-size:13px;color:#5f6b63;margin:6px 4px 0"><b>Observação:</b> ${esc(r.observacao)}</div>` : ''}
+${r.aprovacaoObs ? `<div style="font-size:13px;color:#5f6b63;margin:6px 4px 0"><b>Observação do aprovador da solicitação${r.aprovacaoObs.quem ? ` (${esc(r.aprovacaoObs.quem)})` : ''}:</b> ${esc(r.aprovacaoObs.texto)}</div>` : ''}
 <table role="presentation" style="width:100%;border-collapse:collapse;margin-top:10px"><tr>${r.colunas.map(th).join('')}</tr>${linhas}
 ${r.total ? `<tr><td colspan="${r.colunas.length - 1}" style="padding:11px 8px;text-align:right;font-size:14px;color:#1c211d"><b>Total</b></td><td style="padding:11px 8px;text-align:right;font-size:15px;white-space:nowrap;color:#1c211d"><b>${esc(r.total)}</b></td></tr>` : ''}</table>
 ${r.linhas.length > max ? `<div style="font-size:12px;color:#5f6b63;margin-top:6px">… e mais ${r.linhas.length - max} item(ns): veja todos na página de aprovação.</div>` : ''}
@@ -1317,7 +1320,8 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     if (!r || !r.emAprovacao) return { status: 409, error: 'Não está em aprovação.' };
     const quem = await quemAprova(tipo, r);
     if (!quem.length) return { status: 409, error: 'Nenhum aprovador ativo para este item. Confira a tela Usuários.' };
-    const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
+    // endereço que diz o que é: …/sup/aprovacao/solicitacao-SC-00030/<token> ou …/pedido-de-compra-PC-00021/<token>
+    const base = `${origemPortal(req)}${req.baseUrl}/sup/aprovacao/${tipo === 'pedido' ? 'pedido-de-compra' : 'solicitacao'}-${r.codigo}/`;
     const links = await Promise.all(quem.map(async (u) => {
       const token = crypto.randomBytes(32).toString('base64url');
       await repo.aprovacaoEmail.criar(hashToken(token), tipo, alvoId, u.id, 7, 'link');
@@ -1387,7 +1391,8 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
         l.r, acao === 'aprovar' ? 'good' : 'attention'));
   }));
 
-  router.get('/sup/email/:token', rota(async (req, res) => {
+  // o mesmo link com nome (o link copiado): /sup/aprovacao/<o que é e o número>/<token>; o nome não é conferido
+  router.get(['/sup/email/:token', '/sup/aprovacao/:nome/:token'], rota(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const l = await lerLinkAprovacao(req.params.token);
     if (l.erro) return res.type('html').send(paginaLink('Aprovação', `${l.r ? quadroResumo(l.r) : ''}<div class="msg">${esc(l.erro)}</div>`));
@@ -1440,7 +1445,7 @@ if (AUTO) decidirAoAbrir();
 </script>`));
   }));
 
-  router.post('/sup/email/:token', rota(async (req, res) => {
+  router.post(['/sup/email/:token', '/sup/aprovacao/:nome/:token'], rota(async (req, res) => {
     const l = await lerLinkAprovacao(req.params.token);
     if (l.erro) return res.status(409).json({ error: l.erro });
     const { acao, comentario, recusar } = req.body || {};

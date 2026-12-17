@@ -700,6 +700,7 @@ CREATE TABLE IF NOT EXISTS sup_solicitacoes (
   aprovado_por       VARCHAR(40),
   aprovado_em        VARCHAR(30),
   motivo             VARCHAR(1000),
+  aprovacao_obs      VARCHAR(1000),
   atualizado_em      VARCHAR(30),
   imobilizado_id     BIGINT,
   imobilizado_codigo VARCHAR(40),

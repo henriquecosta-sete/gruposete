@@ -144,6 +144,7 @@ function quadroCartao(r, { nome = '', aviso = null, max = 25 } = {}) {
     ] },
     { type: 'Container', style: 'emphasis', spacing: 'Small', items: grade },
     ...(r.observacao ? [txt(`**Observação:** ${r.observacao}`, { isSubtle: true, spacing: 'Medium' })] : []),
+    ...(r.aprovacaoObs ? [txt(`**Observação do aprovador da solicitação${r.aprovacaoObs.quem ? ` (${r.aprovacaoObs.quem})` : ''}:** ${r.aprovacaoObs.texto}`, { isSubtle: true })] : []),
     { type: 'ColumnSet', spacing: 'Medium', columns: [col('20px', [rotulo(cab[0].t)]), col('stretch', [rotulo(cab[1].t)]),
       col('auto', [{ ...rotulo(cab[2].t), horizontalAlignment: 'Right' }])] },
     ...itens,

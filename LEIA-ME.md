@@ -256,7 +256,14 @@ aprovador da vez, sem mandar e-mail, para quem copia mandar pelo WhatsApp, Teams
 "Mandar pelo WhatsApp" e, no celular, "Compartilhar…". O link abre só o quadro com Aprovar/Reprovar (cabe no celular),
 decide como aquele aprovador, vale 7 dias e uma vez. O histórico registra "Link de aprovação copiado para …" e a
 decisão "pelo link" (`POST /sup/solicitacoes/:id/link-aprovacao`, `/sup/pedidos/:id/link-aprovacao`; coluna
-`sup_aprovacao_email.canal = 'link'`, que não conta na trava de reenvio do e-mail).
+`sup_aprovacao_email.canal = 'link'`, que não conta na trava de reenvio do e-mail). O endereço diz o que é:
+`…/sup/aprovacao/solicitacao-SC-00030/<token>` ou `…/sup/aprovacao/pedido-de-compra-PC-00021/<token>` (o nome não é
+conferido; vale o token).
+
+**Observação do aprovador**: o comentário escrito ao aprovar a solicitação (portal, e-mail, link ou Outlook) fica em
+`sup_solicitacoes.aprovacao_obs` e aparece, em azul, no quadro de dados da solicitação e no alto de cada etapa
+(cotação, mapa, pedidos, recebimento, romaneio), no mapa em PDF e no quadro de aprovação do pedido. Não vai para os
+documentos do fornecedor (planilha de cotação, pedido impresso). Reprovar apaga.
 
 **Aprovar recusando itens** (solicitação com 2 ou mais itens): o aprovador marca os itens que não quer e aprova o
 restante, com o motivo (obrigatório). No portal, a coluna "Recusar" na lista de itens (o botão vira "Aprovar sem N
