@@ -748,8 +748,10 @@ ${quadroMaquina(maq)}${obsGeral(s.observacao)}
       (s.tipo === 'aplicacao' || maq) && [s.tipo === 'aplicacao' ? 'Equipamento' : 'Máquina de uso', maq ? [maq.codigo, maq.descricao].filter(Boolean).join(' · ') : '–'],
     ].filter(Boolean).map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('');
     const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
-    const assin = (titulo, nome) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div><div class="assin-l"></div>
-<div class="assin-r">Assinatura · Data: ____/____/______</div></div>`;
+    const assin = (titulo, nome, data) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div><div class="assin-l"></div>
+<div class="assin-r">Assinatura · Data: ${data || '____/____/______'}</div></div>`;
+    // o comprador assina na impressão: a data vem preenchida com o dia em que o mapa foi impresso
+    const dataImpressao = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 
     res.type('html').send(pagina(`Mapa de cotações ${F.numeroFmt('CT', c.numero)}`, `<style>@page{size:A4 landscape;margin:9mm}
 @media print{body{margin:0}}body{font-size:12px}h1{font-size:19px;margin:0}.sub{margin:2px 0 8px}
@@ -789,7 +791,7 @@ ${s.observacao ? `<div class="obsm"><b>Observação da solicitação:</b> ${esc(
 ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado', recusado: 'recusado na aprovação' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
 <div class="aprov"><div><h2>Aprovação</h2><div class="caixas"><div><span></span>Aprovado</div><div><span></span>Aprovado com ressalvas</div><div><span></span>Reprovado</div></div>
 <div class="cod" style="font-size:10px;color:#5f6b63">Observações</div><div class="lin"></div><div class="lin"></div></div>
-${assin('Comprador', comprador?.nome)}${assin('Aprovador', '')}</div>`));
+${assin('Comprador', comprador?.nome, dataImpressao)}${assin('Aprovador', '')}</div>`));
   }));
 
   /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */
