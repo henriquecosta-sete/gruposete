@@ -100,3 +100,12 @@ export const CampoBusca = React.forwardRef(function CampoBusca({ acao, style, on
     </div>
   );
 });
+
+/** Observação do item da solicitação: acompanha o item em todas as etapas (cotação, mapa, pedido, recebimento, romaneio). */
+export const ObsItem = ({ t }) => (t ? <div style={{ fontSize: 12, color: '#7a4600', fontStyle: 'italic', marginTop: 2, fontWeight: 400 }}>obs.: {t}</div> : null);
+/** Observação geral da solicitação, repetida no alto de cada etapa. */
+export const ObsSolicitacao = ({ t, estilo }) => (t ? (
+  <div style={{ fontSize: 13.5, margin: '0 0 12px', padding: '8px 12px', background: '#fff8e1', borderLeft: '3px solid #e0a800', borderRadius: 6, ...estilo }}>
+    <b>Observação da solicitação:</b> {t}
+  </div>
+) : null);

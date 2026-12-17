@@ -63,6 +63,9 @@ const camposMaquina = (m) => (m ? [['Código (imobilizado)', m.codigo], ['Descri
 /** Quadro do equipamento (aplicação direta) nas páginas para imprimir. */
 const quadroMaquina = (m) => (m ? `<div class="maq"><div class="maq-t">Equipamento · aplicação direta</div><div class="maq-g">${camposMaquina(m)
   .map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('')}</div></div>` : '');
+/** Observação do item (solicitação) e a geral, nos impressos de todas as etapas. */
+const obsItem = (t) => (t ? `<div style="font-size:11px;color:#7a4600;font-style:italic;margin-top:2px">obs.: ${esc(t)}</div>` : '');
+const obsGeral = (t) => (t ? `<div style="font-size:12.5px;margin:0 0 10px;padding:6px 10px;background:#fff8e1;border-left:3px solid #e0a800;border-radius:4px"><b>Observação da solicitação:</b> ${esc(t)}</div>` : '');
 const textoMaquina = (m) => (m ? [m.codigo, m.descricao, m.marca && `marca ${m.marca}`, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') : '');
 
 /** Lê a planilha de cotação devolvida pelo fornecedor (o modelo gerado em /planilha). */
@@ -595,6 +598,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       for (const [rot, v] of camposMaquina(maq)) L.push([null, { v: rot, s: 6 }, { v: String(v), s: 6 }]);
       L.push([]);
     }
+    if (s.observacao) L.push([{ v: 'Observação:', s: 5 }, s.observacao]);
     L.push([{ v: 'Preencha as células amarelas (preço unitário sem impostos destacados, marca e condições) e devolva este arquivo.', s: 9 }]);
     L.push([{ v: 'Não tem o item? Deixe o preço vazio e escreva NÃO TEM em "Situação". Oferece outro equivalente? Escreva SIMILAR e descreva em "Marca / observação".', s: 9 }]);
     L.push([]);
@@ -602,7 +606,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     L.push(['Item', 'Código', 'Descrição', 'Unidade', 'Quantidade', 'Preço unitário', 'Total', 'Marca / observação', 'Situação'].map((v) => ({ v, s: 1 })));
     itens.forEach((it, i) => {
       const r = hi + 2 + i; // linha do Excel (1-based)
-      L.push([{ v: it.ordem, s: 6 }, { v: it.codigo || (it.item_id ? String(it.item_id) : ''), s: 6 }, { v: it.descricao, s: 6 }, { v: it.unidade || '', s: 6 },
+      // observação do item vai junto da descrição (a leitura da resposta é pelo nome das colunas: não muda nada)
+      L.push([{ v: it.ordem, s: 6 }, { v: it.codigo || (it.item_id ? String(it.item_id) : ''), s: 6 }, { v: it.observacao ? `${it.descricao} (obs.: ${it.observacao})` : it.descricao, s: 6 }, { v: it.unidade || '', s: 6 },
         { v: Number(it.quantidade), s: 3 }, { v: '', s: 7 }, { f: `IF(F${r}="","",E${r}*F${r})`, s: 3 }, { v: '', s: 2 }, { v: '', s: 2 }]);
     });
     const ult = hi + 1 + itens.length;
@@ -668,11 +673,11 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
     const s = await repo.solicitacoes.obter(c.solicitacao_id);
     const itens = (await repo.solicitacoes.itens(c.solicitacao_id)).filter((i) => i.situacao !== 'recusado'); // recusado na aprovação não é cotado
     const maq = s.imobilizado_id ? await repo.maquina(s.imobilizado_id) : null;
-    const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}</td><td>${esc(it.unidade || '')}</td>
+    const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}${obsItem(it.observacao)}</td><td>${esc(it.unidade || '')}</td>
       <td class="n">${fmtBr(it.quantidade, 2)}</td><td class="campo"></td><td class="campo"></td><td class="campo"></td></tr>`).join('');
     res.type('html').send(pagina(`Cotação ${F.numeroFmt('CT', c.numero)}`, `<h1>Solicitação de cotação ${F.numeroFmt('CT', c.numero)}</h1>
 <div class="sub">Grupo Sete · para <b>${esc(f.nome)}</b>${c.prazo_resposta ? ` · responder até <b>${dataBr(c.prazo_resposta)}</b>` : ''} · referência ${F.numeroFmt('SC', s.numero)}${s.necessidade_em ? ` · necessidade ${dataBr(s.necessidade_em)}` : ''}</div>
-${quadroMaquina(maq)}
+${quadroMaquina(maq)}${obsGeral(s.observacao)}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th>Preço unitário</th><th>Total</th><th>Marca / obs.</th></tr></thead><tbody>${linhas}</tbody></table>
 <div class="grade"><div><b>Moeda</b>________</div><div><b>Prazo de entrega (dias)</b>________</div><div><b>Condição de pagamento</b>________________</div>
 <div><b>Frete (CIF/FOB)</b>________</div><div><b>Valor do frete</b>________</div><div><b>Validade da proposta</b>________</div></div>`));
@@ -707,54 +712,83 @@ ${quadroMaquina(maq)}
     const fretesEsc = idsEsc.reduce((t, id) => { const f = forn.find((x) => x.id === id); return t + (f ? (Number(f.valor_frete) || 0) * fator(f) : 0); }, 0);
     const nomeF = (id) => forn.find((f) => f.id === id)?.nome || '';
 
-    const cab = forn.map((f) => `<th colspan="2" class="f">${esc(f.nome)}<div class="fm">${esc(f.moeda || 'R$')}${f.prazo_entrega_dias != null ? ` · ${f.prazo_entrega_dias} dias` : ''}</div></th>`).join('');
-    const sub = forn.map(() => '<th class="n">Unitário</th><th class="n">Total</th>').join('');
-    const linhas = mapa.linhas.map((l) => `<tr><td>${l.item.ordem}. ${esc(l.item.descricao)}${l.item.codigo ? `<br><small>${esc(l.item.codigo)}</small>` : ''}</td>
-<td class="n">${fmtBr(l.item.quantidade, 2)} ${esc(l.item.unidade || '')}</td>${forn.map((f) => {
+    // layout de impressão (A4 deitado): o que decidir primeiro (três totais), depois o mapa e a aprovação.
+    // O escolhido leva ✔ além do verde, para sair também em impressora preto e branco.
+    const unico = mapa.sugestao.unico;
+    const esco = new Set(idsEsc);
+    const cab = forn.map((f) => {
+      const selos = [esco.has(f.id) && '<span class="selo s-esc">✔ escolhido</span>', unico?.fornecedor_id === f.id && '<span class="selo">menor total</span>'].filter(Boolean).join(' ');
+      return `<th colspan="2" class="f${esco.has(f.id) ? ' f-esc' : ''}">${esc(f.nome)}<div class="fm">${esc(f.moeda || 'R$')}${f.prazo_entrega_dias != null ? ` · entrega ${f.prazo_entrega_dias} dia(s)` : ''}</div>${selos ? `<div class="selos">${selos}</div>` : ''}</th>`;
+    }).join('');
+    const sub = forn.map((f) => `<th class="n${esco.has(f.id) ? ' f-esc' : ''}">Unitário</th><th class="n${esco.has(f.id) ? ' f-esc' : ''}">Total</th>`).join('');
+    const linhas = mapa.linhas.map((l) => `<tr><td class="it"><b>${l.item.ordem}.</b> ${esc(l.item.descricao)}${l.item.codigo ? `<div class="cod">${esc(l.item.codigo)}</div>` : ''}${l.item.observacao ? `<div class="obsit">obs.: ${esc(l.item.observacao)}</div>` : ''}</td>
+<td class="n">${fmtBr(l.item.quantidade, 2)}<div class="cod">${esc(l.item.unidade || '')}</div></td>${forn.map((f) => {
       const o = l.ofertas.find((x) => x.fornecedor_id === f.id);
       if (!o) return `<td class="n vazio" colspan="2">${(l.nao_tem || []).includes(f.id) ? 'não tem' : 'sem preço'}</td>`;
-      const cls = escolha[l.item.ordem] === f.id ? ' esc' : '';
-      return `<td class="n${cls}">${f.moeda || 'R$'} ${fmtBr(o.preco)}${o.marca || o.similar ? `<br><small>${esc([o.marca, o.similar && 'similar'].filter(Boolean).join(' · '))}</small>` : ''}</td><td class="n${cls}">${o.menor ? '★ ' : ''}${R(o.total_brl)}</td>`;
+      const e = escolha[l.item.ordem] === f.id;
+      return `<td class="n${e ? ' esc' : ''}">${f.moeda || 'R$'} ${fmtBr(o.preco)}${o.marca || o.similar ? `<div class="cod">${esc([o.marca, o.similar && 'similar'].filter(Boolean).join(' · '))}</div>` : ''}</td>`
+        + `<td class="n tot${e ? ' esc' : ''}">${e ? '<span class="ck">✔</span> ' : ''}${o.menor ? '★ ' : ''}${R(o.total_brl)}</td>`;
     }).join('')}</tr>`).join('');
-    const totais = forn.map((f) => `<td class="n" colspan="2"><b>${R(f.total_brl)}</b><br><small>${f.itens_cotados}/${mapa.linhas.length} itens · ${f.menores} menor(es)</small>${f.total_equalizado_brl != null ? `<br><small>equalizado ${R(f.total_equalizado_brl)}${f.equalizado_incompleto ? ` (${f.equalizado_incompleto} sem preço de ninguém)` : ''}</small>` : ''}</td>`).join('');
-    const cond = forn.map((f) => `<td colspan="2" class="n"><small>${esc([f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${f.moeda || 'R$'} ${fmtBr(f.valor_frete)}` : ''}`,
-      f.validade && `válida até ${dataBr(f.validade)}`].filter(Boolean).join(' · ') || '–')}</small></td>`).join('');
+    const totais = forn.map((f) => `<td class="n${esco.has(f.id) ? ' esc' : ''}" colspan="2"><span class="vt">${R(f.total_brl)}</span><div class="cod">${f.itens_cotados}/${mapa.linhas.length} itens · ${f.menores} menor(es)</div>${f.total_equalizado_brl != null ? `<div class="cod">equalizado ${R(f.total_equalizado_brl)}${f.equalizado_incompleto ? ` (${f.equalizado_incompleto} sem preço de ninguém)` : ''}</div>` : ''}</td>`).join('');
+    const cond = forn.map((f) => `<td colspan="2" class="cond">${esc([f.condicao_pagamento && `pgto ${f.condicao_pagamento}`, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${f.moeda || 'R$'} ${fmtBr(f.valor_frete)}` : ''}`,
+      f.validade && `válida até ${dataBr(f.validade)}`].filter(Boolean).join(' · ') || '–')}</td>`).join('');
     const escolhidos = idsEsc.map((id) => {
       const its = mapa.linhas.filter((l) => escolha[l.item.ordem] === id);
       const f = forn.find((x) => x.id === id);
       const v = its.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === id)?.total_brl || 0), 0) + (Number(f?.valor_frete) || 0) * (f ? fator(f) : 0);
-      return `<div class="escf">${esc(nomeF(id))} · ${its.length === 1 ? 'item' : 'itens'} ${its.map((l) => l.item.ordem).join(', ')} · <b>${R(v)}</b></div>`;
+      return `<div class="escf"><span>${esc(nomeF(id))} · ${its.length === 1 ? 'item' : 'itens'} ${its.map((l) => l.item.ordem).join(', ')}</span><b>${R(v)}</b></div>`;
     }).join('');
+    const totalFinal = totalEsc + fretesEsc;
+    const vsSug = totalFinal - mapa.sugestao.total_brl;
     const dados = [
-      ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'], ['Safra', s.safra_id ? nomeDe('safras', s.safra_id) || '–' : '–'],
-      ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade],
-      ['Necessário até', s.necessidade_em ? dataBr(s.necessidade_em) : '–'], ['Solicitante', s.solicitante || '–'],
+      ['Solicitação', F.numeroFmt('SC', s.numero)], ['Solicitante', s.solicitante || '–'], ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'],
+      ['Safra', s.safra_id ? nomeDe('safras', s.safra_id) || '–' : '–'], ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade],
+      ['Necessário até', s.necessidade_em ? dataBr(s.necessidade_em) : '–'], ['Comprador', comprador?.nome || '–'],
       s.tipo === 'aplicacao' && ['Equipamento', maq ? [maq.codigo, maq.descricao].filter(Boolean).join(' · ') : '–'],
     ].filter(Boolean).map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('');
     const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
-    const assin = (titulo, nome) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div>
-<div class="assin-d">Data: ____/____/______</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
+    const assin = (titulo, nome) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div><div class="assin-l"></div>
+<div class="assin-r">Assinatura · Data: ____/____/______</div></div>`;
 
-    res.type('html').send(pagina(`Mapa de cotações ${F.numeroFmt('CT', c.numero)}`, `<style>@page{size:A4 landscape;margin:8mm}
-.mapa th.f{text-align:center}.mapa .fm{font-weight:600;text-transform:none;letter-spacing:0;color:#5f6b63;margin-top:2px}
-.mapa td.esc{background:#e6f2e0;font-weight:700}.mapa td.vazio{color:#9aa59d}.mapa small{color:#5f6b63}
-.resumo{display:grid;grid-template-columns:minmax(0,520px);margin:10px 0}.resumo>div{border:1px solid #c9d2cb;border-radius:8px;padding:8px 12px}
-.escf{font-size:12px;margin-top:4px;border-top:1px solid #e1e7e2;padding-top:4px}.resumo>div>b{display:block;font-size:11px;color:#5f6b63;text-transform:uppercase}.resumo span{font-size:17px;font-weight:800}.resumo .esc{border:2px solid #6cc24a}
-@media print{body{margin:0}}h1{font-size:18px}.sub{margin-bottom:10px}.grade{margin:6px 0 4px}table{margin-top:6px}th,td{padding:4px 7px}
-.aprov{border:1.5px solid #1d2a22;border-radius:8px;padding:10px 16px;margin-top:12px;page-break-inside:avoid}.aprov h2{font-size:14px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.05em}
-.linha{border-bottom:1px solid #9aa59d;height:18px}.caixas{display:flex;gap:32px;margin:12px 0;font-size:14px;font-weight:700}.caixas span{display:inline-block;width:14px;height:14px;border:1.5px solid #1d2a22;margin-right:8px;vertical-align:-2px}
-.aprov .assins{grid-template-columns:1fr 1fr;margin-top:4px;gap:48px}.aprov .assin-l{height:28px}.aprov .assin-n{min-height:17px;margin-top:2px;font-size:13px}.caixas{margin:6px 0 8px}</style>
+    res.type('html').send(pagina(`Mapa de cotações ${F.numeroFmt('CT', c.numero)}`, `<style>@page{size:A4 landscape;margin:9mm}
+@media print{body{margin:0}}body{font-size:12px}h1{font-size:19px;margin:0}.sub{margin:2px 0 8px}
+.info{display:grid;grid-template-columns:repeat(${s.tipo === 'aplicacao' ? 9 : 8},auto);gap:4px 18px;justify-content:start;border-top:1px solid #c9d2cb;border-bottom:1px solid #c9d2cb;padding:6px 0;margin:6px 0 8px;font-size:12px}
+.info b{display:block;font-size:9.5px;color:#5f6b63;text-transform:uppercase;letter-spacing:.05em}
+.obsm{font-size:12px;margin:0 0 8px;padding:5px 10px;background:#fff8e1;border-left:3px solid #e0a800;border-radius:4px}
+.cards{display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:10px;margin:8px 0 10px;page-break-inside:avoid}
+.card{border:1px solid #c9d2cb;border-radius:8px;padding:7px 12px}.card .r{font-size:9.5px;font-weight:700;color:#5f6b63;text-transform:uppercase;letter-spacing:.06em}
+.card .v{font-size:19px;font-weight:800;margin-top:1px}.card .d{font-size:11px;color:#5f6b63}.card.c-esc{border:2px solid #3c8f25;background:#f3f9ef}.card.c-esc .r{color:#3c8f25}
+.escf b{white-space:nowrap}.escf{display:flex;justify-content:space-between;gap:10px;font-size:11px;border-top:1px solid #d9e3d6;margin-top:4px;padding-top:3px}
+table.mapa{margin-top:0;font-size:11.5px}table.mapa thead{display:table-header-group}table.mapa tr{page-break-inside:avoid}
+.mapa th,.mapa td{padding:4px 6px}.mapa th{font-size:9.5px}.mapa th.f{text-align:center;font-size:10.5px;letter-spacing:.02em;vertical-align:middle}
+.mapa .fm{font-weight:600;text-transform:none;letter-spacing:0;color:#5f6b63;margin-top:1px;font-size:10px}.selos{margin-top:3px}
+.selo{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.03em;padding:1px 6px;border-radius:999px;border:1px solid #9aa59d;color:#3d4a42;background:#fff}
+.selo.s-esc{border-color:#3c8f25;color:#fff;background:#3c8f25}.mapa th.f-esc{background:#cfe8c2}
+.mapa td.it{width:22%}.obsit{font-size:10px;color:#7a4600;font-style:italic;margin-top:1px}.mapa .cod{font-size:10px;color:#6b776f;font-weight:400}.mapa td.esc{background:#e6f2e0;font-weight:700}.mapa td.tot{white-space:nowrap}
+.ck{color:#3c8f25;font-weight:900}.mapa td.vazio{color:#9aa59d;text-align:center}.mapa tr.totais td,.mapa tr.totais th{border-top:2px solid #1d2a22}.vt{font-size:13.5px;font-weight:800}
+.cond{font-size:10px;color:#5f6b63;text-align:center}.legenda{font-size:10px;color:#5f6b63;margin:5px 0 0}
+.fora{font-size:11px;margin:6px 0 0;padding:5px 10px;border:1px dashed #c9d2cb;border-radius:6px}
+.aprov{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:28px;border:1.5px solid #1d2a22;border-radius:8px;padding:9px 16px 8px;margin-top:10px;page-break-inside:avoid}
+.aprov h2{font-size:12px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.06em}.caixas{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:12.5px;font-weight:700;margin:0 0 8px}.caixas>div{white-space:nowrap}
+.caixas span{display:inline-block;width:13px;height:13px;border:1.5px solid #1d2a22;margin-right:6px;vertical-align:-2px}.lin{border-bottom:1px solid #9aa59d;height:17px}
+.aprov .assin-l{height:34px}.aprov .assin-n{font-size:13px;min-height:17px;margin-top:2px}.aprov .assin-r{font-size:10px}.logo{height:46px;margin:-4px 0 4px 16px}</style>
 <h1>Mapa de cotações ${F.numeroFmt('CT', c.numero)}</h1>
-<div class="sub">Grupo Sete · solicitação ${F.numeroFmt('SC', s.numero)} · ${forn.length} proposta(s) · emitido em ${hoje}</div>
-<div class="grade" style="grid-template-columns:repeat(4,1fr)">${dados}</div>
-${s.observacao ? `<div class="sub"><b>Observação:</b> ${esc(s.observacao)}</div>` : ''}
+<div class="sub">Grupo Sete · ${forn.length} proposta(s) · ${mapa.linhas.length} item(ns) · emitido em ${hoje}</div>
+<div class="info">${dados}</div>
+${s.observacao ? `<div class="obsm"><b>Observação da solicitação:</b> ${esc(s.observacao)}</div>` : ''}
+<div class="cards">
+<div class="card"><div class="r">Menor preço por item</div><div class="v">${R(mapa.sugestao.total_brl)}</div><div class="d">${mapa.sugestao.fornecedores} fornecedor(es)</div></div>
+<div class="card"><div class="r">Melhor fornecedor único</div>${unico ? `<div class="v">${R(unico.total_brl)}</div><div class="d">${esc(nomeF(unico.fornecedor_id))}${mapa.sugestao.economia_brl > 0 ? ` · ${R(mapa.sugestao.economia_brl)} a mais que o menor preço por item` : ''}</div>` : '<div class="v">–</div><div class="d">nenhum fornecedor cotou todos os itens</div>'}</div>
+<div class="card c-esc"><div class="r">${salva ? '✔ Escolhido pelo comprador' : 'Sugestão (nenhuma escolha salva)'}</div><div class="v">${R(totalFinal)}</div>
+<div class="d">${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}${Math.abs(vsSug) > 0.005 ? ` · ${R(Math.abs(vsSug))} ${vsSug > 0 ? 'acima' : 'abaixo'} do menor preço por item` : ' · igual ao menor preço por item'}</div>${escolhidos}</div>
+</div>
 <table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
-<tr><th colspan="2">Total da proposta (com frete, em R$)</th>${totais}</tr><tr><td colspan="2">Condições</td>${cond}</tr></tbody></table>
-<div class="sub" style="margin-top:6px">★ menor preço do item (empate: menor prazo). Equalizado: o total somando, nos itens que faltaram, o menor preço dos outros fornecedores. Em verde: a sugestão de compra de cada item${salva ? '' : ' (nenhuma escolha salva: o menor preço por item)'}.</div>
-${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado', recusado: 'recusado na aprovação' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
-<div class="resumo"><div class="esc"><b>Sugestão de compra</b><span>${R(totalEsc + fretesEsc)}</span><br><small>${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</small>${escolhidos}</div></div>
-<div class="aprov"><h2>Aprovação</h2>
-<div class="assins">${assin('Comprador', comprador?.nome)}${assin('Aprovação', '')}</div></div>`));
+<tr class="totais"><th colspan="2">Total da proposta<div class="cod" style="text-transform:none;letter-spacing:0">com frete, em R$</div></th>${totais}</tr><tr><td colspan="2" class="cod">Condições</td>${cond}</tr></tbody></table>
+<div class="legenda"><b>✔</b> escolhido para a compra (em verde) · <b>★</b> menor preço do item (empate: menor prazo) · US$ convertido pela PTAX ${dolar ? fmtBr(dolar, 4) : '–'} · equalizado: o total somando, nos itens que faltaram, o menor preço dos outros fornecedores.</div>
+${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado', recusado: 'recusado na aprovação' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
+<div class="aprov"><div><h2>Aprovação</h2><div class="caixas"><div><span></span>Aprovado</div><div><span></span>Aprovado com ressalvas</div><div><span></span>Reprovado</div></div>
+<div class="cod" style="font-size:10px;color:#5f6b63">Observações</div><div class="lin"></div><div class="lin"></div></div>
+${assin('Comprador', comprador?.nome)}${assin('Aprovador', '')}</div>`));
   }));
 
   /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */
@@ -922,7 +956,7 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
         moeda: f.moeda, valor_total: F.arred(total), valor_brl: valorBrl == null ? null : F.arred(valorBrl), prazo_entrega_dias: f.prazo_entrega_dias,
         condicao_pagamento: f.condicao_pagamento, frete: f.frete, valor_frete: f.valor_frete, status: 'em_aprovacao', criado_por: req.sup.id, aprovador_atual_id: primeiroAprovador },
       linhas.map((l) => ({ item_id: l.item.item_id, codigo: l.item.codigo, descricao: l.item.descricao, unidade: l.item.unidade, quantidade: l.item.quantidade,
-        preco_unitario: l.preco_unitario, marca: l.marca })));
+        preco_unitario: l.preco_unitario, marca: l.marca, observacao: l.item.observacao || null })));
       criados.push({ pid, fornecedor: f.nome, total, moeda: f.moeda });
     }
     await repo.cotacoes.atualizar(c.id, { status: 'fechada', fechado_em: new Date().toISOString() });
@@ -1099,9 +1133,9 @@ ${mapa.fora.length ? `<div class="sub" style="margin-top:10px"><b>Itens fora da 
         { rotulo: 'Condição de pagamento', valor: p.condicao_pagamento || '–' }, { rotulo: 'Prazo de entrega', valor: p.prazo_entrega_dias != null ? `${p.prazo_entrega_dias} dia(s)` : '–' },
         { rotulo: 'Frete', valor: [p.frete, Number(p.valor_frete) ? `${m} ${fmtBr(p.valor_frete)}` : null].filter(Boolean).join(' · ') || '–' },
         { rotulo: 'Local de uso', valor: nomeDe('fazendas', s.fazenda_id) || '–' }, equip, { rotulo: 'Solicitante', valor: s.solicitante || '–' }].filter(Boolean),
-      observacao: null,
+      observacao: s.observacao || null,
       colunas: [{ t: '#' }, { t: 'Item' }, { t: 'Total', dir: true }],
-      linhas: itens.map((it) => [it.ordem, { codigo: it.codigo || it.item_id || '', texto: it.descricao, obs: [it.marca, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''} × ${m} ${fmtBr(it.preco_unitario)}`].filter(Boolean).join(' · ') },
+      linhas: itens.map((it) => [it.ordem, { codigo: it.codigo || it.item_id || '', texto: it.descricao, obs: [it.marca, `${fmtBr(it.quantidade, 2)} ${it.unidade || ''} × ${m} ${fmtBr(it.preco_unitario)}`, it.observacao && `obs.: ${it.observacao}`].filter(Boolean).join(' · ') },
         `${m} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}`]),
       total: `${m} ${fmtBr(p.valor_total)}` };
   }
@@ -1426,14 +1460,14 @@ if (AUTO) decidirAoAbrir();
     const maqPed = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
     const [ap, comp] = await Promise.all([repo.usuarios.porId(p.aprovado_por), p.criado_por ? repo.usuarios.porId(p.criado_por) : null]);
     const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
-    const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}${it.marca ? `<br><small>${esc(it.marca)}</small>` : ''}</td>
+    const linhas = itens.map((it) => `<tr><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}${it.marca ? `<br><small>${esc(it.marca)}</small>` : ''}${obsItem(it.observacao)}</td>
       <td>${esc(it.unidade || '')}</td><td class="n">${fmtBr(it.quantidade, 2)}</td><td class="n">${p.moeda} ${fmtBr(it.preco_unitario, 2)}</td><td class="n">${p.moeda} ${fmtBr(Number(it.quantidade) * Number(it.preco_unitario))}</td></tr>`).join('');
     const bloco = (titulo, nome, detalhe) => `<div class="assin"><div class="assin-t">${titulo}</div>
 <div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
     res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `${cabecalhoFaturamento(fat)}<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
 <div class="sub">${fat ? '' : 'Grupo Sete · '}fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · ${s0 ? `referência ${F.numeroFmt('SC', s.numero)}` : `pedido direto${resp ? ` · responsável pela compra: <b>${esc(resp.nome)}</b>` : ''}`}</div>
 ${!s0 && p.observacao ? `<div class="sub">${esc(p.observacao)}</div>` : ''}
-${quadroMaquina(maqPed)}
+${quadroMaquina(maqPed)}${s0 ? obsGeral(s0.observacao) : ''}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th class="n">Preço unitário</th><th class="n">Total</th></tr></thead><tbody>${linhas}
 ${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
 <tr><th colspan="6">Total</th><th class="n">${p.moeda} ${fmtBr(p.valor_total)}</th></tr></tbody></table>
@@ -1896,13 +1930,13 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     const maq = sol.imobilizado_id ? await repo.maquina(sol.imobilizado_id) : null;
     const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
     const codPed = (pid) => { const p = peds.find((x) => x.id === pid); return p ? F.numeroFmt('PC', p.numero) : ''; };
-    const linhas = its.map((i) => `<tr><td>${i.linha}</td><td>${esc(i.descricao)}</td><td>${codPed(i.pedido_id)}</td><td>${esc(i.unidade || '')}</td><td class="n">${fmtBr(i.quantidade, 2)}</td>${i.quantidade_recebida == null ? '<td class="campo"></td>'
+    const linhas = its.map((i) => `<tr><td>${i.linha}</td><td>${esc(i.descricao)}${obsItem(i.item_obs)}</td><td>${codPed(i.pedido_id)}</td><td>${esc(i.unidade || '')}</td><td class="n">${fmtBr(i.quantidade, 2)}</td>${i.quantidade_recebida == null ? '<td class="campo"></td>'
       : `<td>${fmtBr(i.quantidade_recebida, 2)}${i.divergencia && i.divergencia !== 'ok' ? ` · <b>${esc(F.DIVERGENCIAS[i.divergencia] || i.divergencia)}</b>: ${esc(i.obs_chegada || '')}` : ' · conforme'}</td>`}</tr>`).join('');
     const bloco = (titulo, nome, detalhe) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
     res.type('html').send(pagina(`Romaneio ${F.numeroFmt('RM', e.numero)}`, `<h1>Romaneio de envio ${F.numeroFmt('RM', e.numero)}</h1>
 <div class="sub">Grupo Sete · do <b>CD (cidade)</b> para <b>${esc(e.destino || '')}</b> · saída ${quando(e.enviado_em)}</div>
 <div class="sub" style="margin-top:-10px"><b>Pedido(s):</b> ${[...new Set(its.map((i) => i.pedido_id))].map((pid) => { const p = peds.find((x) => x.id === pid); return p ? `${F.numeroFmt('PC', p.numero)} (${esc(p.fornecedor)})` : ''; }).filter(Boolean).join(', ')} · solicitação ${F.numeroFmt('SC', sol.numero)}</div>
-${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}
+${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}${obsGeral(sol.observacao)}
 <div class="grade" style="grid-template-columns:repeat(4,1fr)"><div><b>Destinatário</b>${esc(e.destinatario || '________________')}</div><div><b>Motorista</b>${esc(e.motorista || '________________')}</div><div><b>Veículo / placa</b>${esc(e.veiculo || '________________')}</div><div><b>Situação</b>${e.status === 'entregue' ? `entregue em ${quando(e.entregue_em)}` : e.status === 'cancelado' ? 'CANCELADO' : 'em trânsito'}</div></div>
 <table><thead><tr><th>#</th><th>Item</th><th>Pedido</th><th>Un.</th><th class="n">Quantidade</th><th>Conferido no destino</th></tr></thead><tbody>${linhas}</tbody></table>
 ${e.observacao ? `<div class="sub" style="margin-top:12px">Observação: ${esc(e.observacao)}</div>` : ''}

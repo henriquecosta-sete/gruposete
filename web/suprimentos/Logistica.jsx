@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtHora, fmtNum, estiloAba } from '../comum';
 import { Kpi, Painel, BarraAndamento } from '../ui';
 import { JanelaDetalheDireto } from './PedidoDireto';
-import { sup, postar, urlSup, temPerm, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM } from './base';
+import { sup, postar, urlSup, temPerm, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, ObsItem, ObsSolicitacao } from './base';
 
 /**
  * Recebimento e envio (fase 2): o pedido aprovado chega no CD (conferência por item, parcial vale),
@@ -66,6 +66,7 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
   return (
     <Janela titulo={p.direto ? `Ciência do recebimento · ${p.codigo}` : aguardaFazenda ? `Confirmar recebimento na fazenda · ${p.codigo}` : `Receber pedido · ${p.codigo}`}
       subtitulo={`${p.direto ? `${p.fornecedor} · ${p.destino}${p.responsavel ? ` · comprou: ${p.responsavel}` : ''}` : `${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`}${nfDoPedido ? ` · NF ${nfDoPedido}` : ''}`} largura={980} aoFechar={aoFechar}>
+      <ObsSolicitacao t={p.sol_observacao} />
       {escolheLocal && (
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Onde o fornecedor entregou?</div>
@@ -86,7 +87,7 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
         <>
           <table style={s.tabela}>
             <thead><tr><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>A receber</th></tr></thead>
-            <tbody>{p.saldos.filter((x) => x.a_receber > 0).map((x) => <tr key={x.ordem}><td style={tdM}><b>{x.descricao}</b></td><td style={{ ...tdM, ...s.num }}>{n2(x.a_receber)} {x.unidade}</td></tr>)}</tbody>
+            <tbody>{p.saldos.filter((x) => x.a_receber > 0).map((x) => <tr key={x.ordem}><td style={tdM}><b>{x.descricao}</b><ObsItem t={x.observacao} /></td><td style={{ ...tdM, ...s.num }}>{n2(x.a_receber)} {x.unidade}</td></tr>)}</tbody>
           </table>
           {erro && <div style={{ ...s.erro, marginTop: 10 }}>{erro}</div>}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 14 }}>
@@ -119,7 +120,7 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
             const l = linhas[i];
             return (
               <tr key={x.ordem} style={{ opacity: x.a_receber <= 0 && l.divergencia === 'ok' && !l.quantidade ? 0.55 : 1 }}>
-                <td style={tdM}><b>{x.descricao}</b></td>
+                <td style={tdM}><b>{x.descricao}</b><ObsItem t={x.observacao} /></td>
                 <td style={{ ...tdM, ...s.num }}>{n2(x.pedida)} {x.unidade}</td>
                 <td style={{ ...tdM, ...s.num, color: COR.suave }}>{n2(x.recebida)}</td>
                 <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{n2(x.a_receber)}</td>
@@ -171,13 +172,14 @@ function JanelaRomaneio({ grupo, usuarios = [], aoFechar, aoSalvar }) {
   };
   return (
     <Janela titulo={`Romaneio de envio · ${grupo.solicitacao}`} subtitulo={`Do CD para: ${grupo.destino}`} largura={860} aoFechar={aoFechar}>
+      <ObsSolicitacao t={grupo.pedidos[0]?.sol_observacao} />
       {erro && <div style={s.erro}>{erro}</div>}
       <table style={s.tabela}>
         <thead><tr><th style={s.th}>Item</th><th style={s.th}>Pedido</th><th style={{ ...s.th, textAlign: 'right' }}>No CD</th><th style={s.th}>Enviar</th></tr></thead>
         <tbody>
           {itens.map(({ p, x }, i) => (
             <tr key={`${p.id}-${x.ordem}`}>
-              <td style={tdM}><b>{x.descricao}</b></td>
+              <td style={tdM}><b>{x.descricao}</b><ObsItem t={x.observacao} /></td>
               <td style={{ ...tdM, color: COR.suave }}>{p.codigo} · {p.fornecedor}</td>
               <td style={{ ...tdM, ...s.num }}>{n2(x.no_almox)} {x.unidade}</td>
               <td style={tdM}><input aria-label={`Enviar ${x.descricao}`} style={{ ...entrada, width: 100, textAlign: 'right' }} inputMode="decimal" value={qtd[i]}
@@ -239,7 +241,7 @@ function JanelaChegada({ e, aoFechar, aoSalvar }) {
             const menos = num(l.quantidade) < Number(i.quantidade) - 0.0001;
             return (
               <tr key={i.linha}>
-                <td style={tdM}><b>{i.descricao}</b></td>
+                <td style={tdM}><b>{i.descricao}</b><ObsItem t={i.item_obs} /></td>
                 <td style={{ ...tdM, ...s.num }}>{n2(i.quantidade)} {i.unidade}</td>
                 <td style={tdM}><input aria-label={`Chegou ${i.descricao}`} style={{ ...entrada, width: 100, textAlign: 'right', borderColor: menos && l.divergencia === 'ok' ? COR.vermelho : COR.borda }}
                   inputMode="decimal" value={l.quantidade} onChange={(ev) => muda(k, 'quantidade', ev.target.value)} /></td>
@@ -329,7 +331,7 @@ export function TabelaSaldos({ p }) {
       <tbody>
         {p.saldos.map((x) => (
           <tr key={x.ordem}>
-            <td style={s.td}>{x.descricao}</td>
+            <td style={s.td}>{x.descricao}<ObsItem t={x.observacao} /></td>
             <td style={{ ...s.td, ...s.num }}>{n2(x.pedida)} {x.unidade}</td>
             <td style={{ ...s.td, ...s.num }}>{n2(x.recebida)}</td>
             <td style={{ ...s.td, ...s.num, color: x.a_receber > 0 ? '#9a5800' : COR.suave, fontWeight: x.a_receber > 0 ? 700 : 400 }}>{n2(x.a_receber)}</td>

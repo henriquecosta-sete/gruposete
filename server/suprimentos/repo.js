@@ -306,7 +306,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     /** Pedidos aprovados (com ou sem NF), com a solicitação e a nota ligada. */
     aprovados: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
         p.prazo_entrega_dias, a.nome AS aprovador, s.numero AS sol_numero, s.tipo, s.prioridade, s.imobilizado_codigo, s.imobilizado_descricao,
-        s.imobilizado_id, s.ponto_estoque_id, s.fazenda_id, s.solicitante_id, s.necessidade_em, u.nome AS solicitante,
+        s.imobilizado_id, s.ponto_estoque_id, s.fazenda_id, s.solicitante_id, s.necessidade_em, u.nome AS solicitante, s.observacao AS sol_observacao,
         n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor,
         p.fazenda_confirmador_id, fc.nome AS fazenda_confirmador, p.fazenda_informado_em, fi.nome AS fazenda_informado_por, p.fazenda_obs
       FROM sup_pedidos p JOIN sup_solicitacoes s ON s.id = p.solicitacao_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
@@ -399,9 +399,11 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       LEFT JOIN sup_usuarios c ON c.id = e.entregue_por
       ${solicitacaoIds ? (solicitacaoIds.length ? `WHERE e.solicitacao_id IN (${solicitacaoIds.map(() => '?').join(', ')})` : 'WHERE 1 = 0') : ''} ORDER BY e.enviado_em DESC`, solicitacaoIds || []),
     /** Itens dos envios (com a situação do envio), dos pedidos dados; null = todos. */
-    itens: (pedidoIds = null) => q(`SELECT i.*, e.status, e.numero AS envio_numero FROM sup_envio_itens i JOIN sup_envios e ON e.id = i.envio_id
+    itens: (pedidoIds = null) => q(`SELECT i.*, e.status, e.numero AS envio_numero, pi.observacao AS item_obs FROM sup_envio_itens i JOIN sup_envios e ON e.id = i.envio_id
+      LEFT JOIN sup_pedido_itens pi ON pi.pedido_id = i.pedido_id AND pi.ordem = i.ordem
       WHERE e.status <> 'cancelado' ${pedidoIds ? (pedidoIds.length ? `AND i.pedido_id IN (${pedidoIds.map(() => '?').join(', ')})` : 'AND 1 = 0') : ''} ORDER BY i.envio_id, i.linha`, pedidoIds || []),
-    itensDo: (envioId) => q('SELECT * FROM sup_envio_itens WHERE envio_id = ? ORDER BY linha', [envioId]),
+    itensDo: (envioId) => q(`SELECT i.*, pi.observacao AS item_obs FROM sup_envio_itens i LEFT JOIN sup_pedido_itens pi ON pi.pedido_id = i.pedido_id AND pi.ordem = i.ordem
+      WHERE i.envio_id = ? ORDER BY i.linha`, [envioId]),
     /** Romaneios em trânsito endereçados ao usuário (sino do portal). */
     paraDestinatario: (usuarioId) => q(`SELECT e.id, e.numero, e.solicitacao_id, e.destino, e.enviado_em, u.nome AS expedidor FROM sup_envios e
       LEFT JOIN sup_usuarios u ON u.id = e.enviado_por WHERE e.destinatario_id = ? AND e.status = 'em_transito' ORDER BY e.enviado_em`, [usuarioId]),

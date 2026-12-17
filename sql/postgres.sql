@@ -983,3 +983,5 @@ ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_confirmador_id VARCHAR(
 ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_informado_por VARCHAR(40);
 ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_informado_em VARCHAR(30);
 ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_obs VARCHAR(1000);
+-- observação do item da solicitação segue no pedido (e no recebimento e no romaneio)
+ALTER TABLE sup_pedido_itens ADD COLUMN IF NOT EXISTS observacao VARCHAR(500);

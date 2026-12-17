@@ -807,6 +807,7 @@ CREATE TABLE IF NOT EXISTS sup_pedido_itens (
   quantidade         NUMERIC(18,4) NOT NULL,
   preco_unitario     NUMERIC(18,6) NOT NULL,
   marca              VARCHAR(160),
+  observacao         VARCHAR(500),
   PRIMARY KEY (pedido_id, ordem)
 ) DEFAULT CHARSET = utf8mb4;
 -- Arquivos anexados (cotação recebida, PDF, etc.), em base64. entidade: solicitacao, cotacao, fornecedor, pedido

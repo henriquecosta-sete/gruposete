@@ -154,6 +154,13 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    Item que a direção **não autoriza** (caro demais, por exemplo): "Não autorizar" no mapa, com o motivo obrigatório.
    Ele sai das linhas, dos totais e da escolha, não entra em nenhum pedido e aparece em "Itens fora da compra" (na
    tela e no mapa em PDF); até gerar os pedidos, dá para autorizar de novo.
+   **Observações em todas as etapas**: a observação de cada item e a geral da solicitação aparecem na cotação (tela,
+   planilha do fornecedor, junto da descrição, e cotação impressa), no mapa (tela e PDF), no pedido (tela, impressão e
+   e-mail/página de aprovação), no recebimento e no romaneio (janela e impresso). O item do pedido guarda a observação
+   (`sup_pedido_itens.observacao`); pedidos gerados antes disso ficam sem ela.
+   **Mapa em PDF**: A4 deitado, com os três totais no alto (menor preço por item, melhor fornecedor único, escolhido),
+   o escolhido marcado com ✔ (sai em impressora preto e branco), e aprovação com Aprovado / Com ressalvas / Reprovado,
+   observações e assinaturas do comprador e do aprovador.
    **Anexos do mapa** (abaixo do mapa): o comprador anexa arquivos à cotação (justificativa da escolha, proposta extra,
    catálogo); todos que abrem a solicitação veem e baixam. As propostas de cada fornecedor continuam na cotação.
 5. **Aprovação do pedido** pela alçada (valor do pedido em R$). Reprovado ou cancelado: a cotação volta ao mapa.

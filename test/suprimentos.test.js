@@ -417,7 +417,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
 
     // solicitação
     const nova = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'alta', enviar: true,
-      itens: [{ descricao: 'Glifosato', unidade: 'L', quantidade: '100' }, { descricao: 'Óleo', unidade: 'L', quantidade: 20 }] });
+      itens: [{ descricao: 'Glifosato', unidade: 'L', quantidade: '100', observacao: 'para o pivô 3' }, { descricao: 'Óleo', unidade: 'L', quantidade: 20 }] });
     assert.equal(nova.status, 200);
     const sid = nova.corpo.id;
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${sid}/acao`, { acao: 'aprovar' })).status, 403); // não aprova a própria
@@ -587,6 +587,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(lp.situacao, 'a_receber');
     assert.equal(lp.no_destino, false); // estoque sem ponto: precisa de envio
     const it1 = lp.saldos[0];
+    // a observação do item da solicitação segue no pedido, no recebimento e no romaneio
+    assert.equal(it1.observacao, 'para o pivô 3');
+    assert.equal(lp.sol_observacao ?? null, (await chamar('alm', 'GET', `/solicitacoes/${sid}`)).corpo.solicitacao.observacao ?? null);
     assert.equal(it1.a_receber, 100);
     assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { itens: [{ ordem: it1.ordem, quantidade: 10 }] })).status, 403); // só almoxarife
     assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/recebimentos`, { itens: [{ ordem: it1.ordem, quantidade: 150 }] })).status, 400); // mais que o saldo
@@ -608,6 +611,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
     assert.deepEqual([lp.saldos[0].no_almox, lp.saldos[0].em_transito], [10, 50]);
     const rom = (await chamar('alm', 'GET', `/envios/${env.corpo.id}/romaneio`)).corpo.toString();
+    assert.ok(rom.includes('obs.: para o pivô 3'));
     assert.ok(rom.includes('RM-00001') && rom.includes('João') && rom.includes('Recebimento no destino') && rom.includes('Destinatário') && rom.includes('Zé da Fazenda'));
     // cancelar devolve ao almoxarifado; outro romaneio chega e quem pediu confirma
     assert.equal((await chamar('alm', 'POST', `/envios/${env.corpo.id}/cancelar`, {})).status, 400); // sem motivo
