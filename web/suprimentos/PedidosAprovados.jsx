@@ -116,7 +116,7 @@ export default function PedidosAprovados({ cadastros, eu, aoAbrir, aoMudar, avis
           </tbody>
         </table>
       )}
-      {direto && <JanelaDetalheDireto id={direto} cadastros={cadastros} aoFechar={() => setDireto(null)} aoMudar={() => setRecarga((r) => r + 1)} />}
+      {direto && <JanelaDetalheDireto id={direto} cadastros={cadastros} eu={eu} aoFechar={() => setDireto(null)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {janela && <JanelaNotas p={janela.p} notas={janela.notas} aoFechar={() => setJanela(null)} aoLigar={(chave) => ligar(janela.p, chave)} />}
     </Painel>
   );

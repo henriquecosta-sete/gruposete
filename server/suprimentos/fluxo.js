@@ -472,16 +472,19 @@ function saldosPedido(itens, recebidos = [], enviados = [], { noDestino = false 
   return itens.map((it) => {
     const pedida = Number(it.quantidade) || 0;
     const recebida = soma(recebidos, it.ordem);
+    // recebido direto na fazenda (pedido direto, ou fornecedor que entregou na fazenda): já está no destino, não passa pelo CD
+    const naFazenda = soma(recebidos, it.ordem, (x) => noDestino || Boolean(Number(x.no_destino)));
     const chegou = (x) => Boolean(Number(x.entregue));
-    const doItem = enviados.filter((x) => Number(x.ordem) === Number(it.ordem));
-    const enviada = noDestino ? recebida : doItem.reduce((t, x) => t + Number(x.quantidade || 0), 0);
+    const doItem = noDestino ? [] : enviados.filter((x) => Number(x.ordem) === Number(it.ordem));
+    const saiuDoCd = doItem.reduce((t, x) => t + Number(x.quantidade || 0), 0);
+    const enviada = naFazenda + saiuDoCd;
     // na chegada vale o conferido (quantidade_recebida); sem conferência, o que foi enviado
     const conferida = (x) => (x.quantidade_recebida == null ? Number(x.quantidade || 0) : Number(x.quantidade_recebida));
-    const entregue = noDestino ? recebida : doItem.filter(chegou).reduce((t, x) => t + conferida(x), 0);
-    const transito = noDestino ? 0 : doItem.filter((x) => !chegou(x)).reduce((t, x) => t + Number(x.quantidade || 0), 0);
-    const difChegada = noDestino ? 0 : doItem.filter(chegou).reduce((t, x) => t + Number(x.quantidade || 0) - conferida(x), 0);
-    return { ...it, pedida, recebida: arred(recebida, 4), a_receber: arred(Math.max(0, pedida - recebida), 4), enviada: arred(enviada, 4),
-      entregue: arred(entregue, 4), no_almox: arred(Math.max(0, recebida - enviada), 4), em_transito: arred(transito, 4), dif_chegada: arred(difChegada, 4) };
+    const entregue = naFazenda + doItem.filter(chegou).reduce((t, x) => t + conferida(x), 0);
+    const transito = doItem.filter((x) => !chegou(x)).reduce((t, x) => t + Number(x.quantidade || 0), 0);
+    const difChegada = doItem.filter(chegou).reduce((t, x) => t + Number(x.quantidade || 0) - conferida(x), 0);
+    return { ...it, pedida, recebida: arred(recebida, 4), recebida_fazenda: arred(naFazenda, 4), a_receber: arred(Math.max(0, pedida - recebida), 4), enviada: arred(enviada, 4),
+      entregue: arred(entregue, 4), no_almox: arred(Math.max(0, recebida - naFazenda - saiuDoCd), 4), em_transito: arred(transito, 4), dif_chegada: arred(difChegada, 4) };
   });
 }
 

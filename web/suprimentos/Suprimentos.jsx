@@ -5,6 +5,7 @@ import { sup, postar, temPerm, entrada, rotulo, botaoPeq, EtiquetaPrioridade, Et
 import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import PedidosAprovados from './PedidosAprovados';
+import PedidosDiretos from './PedidosDiretos';
 import Logistica from './Logistica';
 import JanelaPedidoDireto from './PedidoDireto';
 import { EsqueciSenha } from '../Senha';
@@ -106,6 +107,8 @@ export default function Suprimentos() {
 
   // abas e botões pelo perfil de acesso (tela × ação)
   const pode = (perm) => temPerm(eu, perm);
+  // consulta dos pedidos diretos: quem lança, quem vê os pedidos aprovados ou o recebimento
+  const verDiretos = ['pedido_direto.incluir', 'pedido_direto.editar', 'pedido_direto.excluir', 'pedidos_aprovados.ver', 'recebimento.ver'].some(pode);
 
   const cards = useMemo(() => {
     const t = busca.trim().toLowerCase();
@@ -134,9 +137,11 @@ export default function Suprimentos() {
         {pode('solicitacoes.incluir') && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
         {pode('pedido_direto.incluir') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
         {pode('pedidos_aprovados.ver') && <button type="button" style={estiloAba(aba === 'aprovados')} onClick={() => { setAba('aprovados'); setAberta(null); setEditando(null); }}>Pedidos aprovados · NF{semNf ? ` (${semNf} sem NF)` : ''}</button>}
+        {verDiretos && <button type="button" style={estiloAba(aba === 'diretos')} onClick={() => { setAba('diretos'); setAberta(null); setEditando(null); }}>Pedidos diretos</button>}
         {pode('recebimento.ver') && <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio{nLog ? ` (${nLog})` : ''}</button>}
       </div>
 
+      {aba === 'diretos' && verDiretos && <PedidosDiretos cadastros={cad} eu={eu} />}
       {aba === 'logistica' && pode('recebimento.ver') && <Logistica eu={eu} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {aba === 'aprovados' && pode('pedidos_aprovados.ver') && <PedidosAprovados key={novoDireto?.n || 0} cadastros={cad} eu={eu} avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''}
         aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}

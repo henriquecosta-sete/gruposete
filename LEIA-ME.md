@@ -168,6 +168,10 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    envio** ele aparece como entregue na fazenda escolhida (sem CD nem romaneio): o almoxarife ou quem lançou o
    pedido dá **ciência do recebimento** por item (parcial vale, com divergência descrita); os recebidos ficam na aba
    Entregues, em "Pedidos diretos recebidos na fazenda".
+   **Consulta**: aba *Pedidos diretos* (quem lança pedido direto, vê os pedidos aprovados ou o recebimento): todos os
+   diretos, com filtro A receber / Entregues / Cancelados e busca; clicar abre o pedido lançado (destino, NF, itens e
+   o **recebimento na fazenda**: saldos por item e quem deu ciência, quando; dá para dar ciência dali). O cancelado
+   também abre, com o motivo.
    Com todos os pedidos ativos aprovados, a solicitação fica **concluída** (a impressão do pedido só sai aprovada,
    com o nome de quem aprovou).
 
@@ -176,6 +180,11 @@ CNPJ; sem CNPJ, pelo nome sem palavras genéricas como LTDA/MAQUINAS), a partir 
 valor e itens.
 
 **Recebimento e envio** (aba *Recebimento e envio*; papel **almoxarife**). Tudo chega no **CD da cidade** e de lá vai ao destino (inclusive o ponto *Almoxarifado* da fazenda):
+- **Onde o fornecedor entregou**: ao receber, o almoxarife escolhe **No CD** (conferência agora e depois o romaneio)
+  ou **Direto na fazenda**. Na fazenda não há conferência no CD nem romaneio: o almoxarife escolhe quem confirma lá
+  (começa em quem pediu), que recebe um e-mail e o aviso no sino; essa pessoa (ou quem pediu) confere item a item na
+  ficha da solicitação ou na aba, e o que confirmar já conta como **entregue no destino** (recebimento com `no_destino`).
+  "Desfazer entrega na fazenda" volta o pedido a aguardar. O que faltar continua a receber.
 - **Conferência por item** (`RC-…`): quantidade recebida (parcial vale; o resto fica "a receber"), divergência
   (falta, avaria, item errado, sobra; exige descrição), nº da NF e foto/canhoto.
 - **Romaneio** (`RM-…`): do CD ao destino da solicitação (máquina/fazenda ou ponto de estoque), com

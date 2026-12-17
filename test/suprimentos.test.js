@@ -153,6 +153,13 @@ test('cadeia de aprovação: acima da alçada segue ao superior; o topo aprova q
   assert.equal(F.acaoPara({ id: 'a', papeis: 'admin' }, { etapa: 'aprovacao', status: 'em_aprovacao', solicitante_id: 's', aprovador_sol_id: 'h', pedidos: [] }), null); // não notifica o admin
 });
 
+test('saldos: recebido direto na fazenda já conta como entregue, sem passar pelo CD', () => {
+  const [x] = F.saldosPedido([{ ordem: 1, quantidade: 100 }], [{ ordem: 1, quantidade: 30 }, { ordem: 1, quantidade: 50, no_destino: 1 }],
+    [{ ordem: 1, quantidade: 20, entregue: 1 }, { ordem: 1, quantidade: 10, entregue: 0 }]);
+  assert.deepEqual([x.recebida, x.recebida_fazenda, x.a_receber, x.no_almox, x.em_transito, x.entregue], [80, 50, 20, 0, 10, 70]);
+  assert.equal(F.situacaoLogistica([x]), 'em_transito');
+});
+
 test('notificação: a etapa chega para quem age nela', () => {
   const solic = { id: 'u1', papeis: 'solicitante' };
   const aprov = { id: 'u2', papeis: 'aprovador' };
@@ -634,6 +641,31 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.ok((await chamar('sol', 'GET', `/envios/${env2.corpo.id}/romaneio`)).corpo.toString().includes('2 galões vazando'));
     assert.deepEqual(dl.envios.map((e) => e.status).sort(), ['cancelado', 'entregue']);
 
+    // o restante (40) o fornecedor entregou direto na fazenda: o almoxarife informa, quem pediu confirma lá (sem CD nem romaneio)
+    const idSol = (await chamar('sol', 'GET', '/sessao')).corpo.usuario.id;
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol })).status, 403); // só o almoxarife informa
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, {})).status, 400); // sem quem confirma
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 403); // ainda não foi informado
+    const ef = await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol, observacao: 'descarregado na sede' });
+    assert.deepEqual([ef.status, ef.corpo.confirmador, ef.corpo.alerta.ok], [200, 'sol@x.com', true]);
+    assert.ok(emails.some((m) => m.para === 'sol@x.com' && m.assunto.includes('Confirmar recebimento na fazenda') && m.html.includes(`sol=${sid}`)));
+    lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
+    assert.deepEqual([lp.fazenda_confirmador, lp.fazenda_obs], ['sol@x.com', 'descarregado na sede']);
+    assert.ok((await chamar('sol', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}` && x.sol === sid));
+    // desfazer volta a aguardar; informar de novo
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda/desfazer`, {})).status, 200);
+    assert.ok(!(await chamar('sol', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}`));
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol })).status, 200);
+    assert.equal((await chamar('apr', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 403); // não é quem confirma
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'cd', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 403); // na fazenda, não no CD
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 200);
+    lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
+    assert.deepEqual([lp.saldos[0].a_receber, lp.saldos[0].no_almox, lp.saldos[0].recebida_fazenda, lp.saldos[0].entregue, lp.situacao, lp.fazenda_confirmador_id],
+      [0, 0, 40, 98, 'entregue', null]);
+    assert.ok(!(await chamar('sol', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}`));
+    assert.ok((await chamar('sol', 'GET', `/solicitacoes/${sid}`)).corpo.historico.some((h) => /Recebido direto na fazenda/.test(h.acao)));
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol })).status, 409); // nada mais a receber
+
     // item sem fornecedor: "não tem" na planilha; ao gerar os pedidos, cada um é recotado ou retirado (nunca some)
     const s3 = (await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true,
       itens: [{ descricao: 'Filtro', unidade: 'UN', quantidade: 2 }, { descricao: 'Correia', unidade: 'UN', quantidade: 1 }, { descricao: 'Rolamento', unidade: 'UN', quantidade: 4 }] })).corpo.id;
@@ -849,6 +881,17 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pdc.corpo.id);
     assert.deepEqual([lg.situacao, lg.saldos[0].entregue], ['entregue', 10]);
     assert.equal((await chamar('adm', 'POST', '/envios', { itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 1 }] })).status, 400); // romaneio só de solicitação
+    // consulta dos pedidos diretos: todos, inclusive entregues e cancelados; a janela traz a ciência do recebimento
+    const dirs = (await chamar('adm', 'GET', '/pedidos-diretos')).corpo.pedidos;
+    const sit = (id) => dirs.find((x) => x.id === id)?.situacao;
+    assert.deepEqual([sit(pdc.corpo.id), sit(pd.corpo.id), sit(pm.corpo.id)], ['entregue', 'cancelado', 'a_receber']);
+    assert.equal(dirs.find((x) => x.id === pd.corpo.id).motivo, 'lançado em duplicidade');
+    assert.equal(dirs.find((x) => x.id === pdc.corpo.id).recebimentos.length, 2);
+    const jd = (await chamar('cp1', 'GET', `/pedidos/${pdc.corpo.id}/detalhe`)).corpo;
+    assert.deepEqual([jd.pedido.situacao, jd.pedido.saldos[0].entregue, jd.pedido.recebimentos[0].recebedor, jd.pode_receber, jd.itens.length], ['entregue', 10, 'cp1', false, 1]);
+    assert.equal((await chamar('adm', 'GET', `/pedidos/${pd.corpo.id}/detalhe`)).corpo.pedido.situacao, 'cancelado'); // cancelado também abre
+    assert.equal((await chamar('adm', 'GET', `/pedidos/${pm.corpo.id}/detalhe`)).corpo.pode_receber, true);
+    assert.equal((await chamar('sol', 'GET', '/pedidos-diretos')).status, 200); // quem vê os pedidos aprovados vê os diretos
 
     // aprovar recusando itens: o restante segue; os recusados ficam marcados com o motivo e não vão para a cotação
     const tres = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true,

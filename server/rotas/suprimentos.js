@@ -330,7 +330,11 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const romaneios = (await repo.envios.paraDestinatario(req.sup.id)).map((e) => ({ id: `rm-${e.id}`, sol: e.solicitacao_id,
       numero: F.numeroFmt('RM', e.numero), acao: 'Romaneio a caminho: confirmar a chegada', etapa: 'envio', prioridade: 'normal',
       solicitante: `enviado por ${e.expedidor || 'CD'} para ${e.destino || ''}`, desde: e.enviado_em }));
-    const itens = [...romaneios, ...etapas];
+    // pedidos entregues direto na fazenda esperando a confirmação do usuário
+    const naFazenda = (await repo.pedidos.aConfirmarNaFazenda(req.sup.id)).map((p) => ({ id: `faz-${p.id}`, sol: p.solicitacao_id,
+      numero: F.numeroFmt('PC', p.numero), acao: 'Entregue na fazenda: confirmar o recebimento', etapa: 'recebimento', prioridade: 'normal',
+      solicitante: `${p.fornecedor}${p.informado_por ? ` · informado por ${p.informado_por}` : ''}`, desde: p.fazenda_informado_em }));
+    const itens = [...naFazenda, ...romaneios, ...etapas];
     res.json({ total: itens.length, itens });
   }));
 
@@ -427,7 +431,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const imobilizado = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
     const logPeds = peds.some((p) => ['aprovado', 'faturado'].includes(p.status)) ? (await montarLogistica(id)).pedidos : [];
     const logEnvs = logPeds.length ? await Promise.all((await repo.envios.lista([id])).map(async ({ destinatario_email: _, ...e }) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: await repo.envios.itensDo(e.id) }))) : [];
-    const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs } : null;
+    const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs, divergencias: F.DIVERGENCIAS } : null;
     const [anexos, compradores] = await Promise.all([repo.anexos.listar('solicitacao', [id]), acoes.trocar_comprador ? compradoresAtivos() : null]);
     return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero), origem_numero: s.origem_numero ? F.numeroFmt('SC', s.origem_numero) : null,
       // aprovador (texto) segue sendo quem decidiu; os vinculados ao solicitante vêm à parte
@@ -1549,15 +1553,36 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   }, 'pedido_direto.incluir'));
 
   /** Pedido direto aberto pela lista de Pedidos aprovados: cabeçalho, destino, nota e itens. */
-  router.get('/sup/pedidos/:id/detalhe', logado(async (req, res) => {
-    const p = (await repo.pedidos.diretos()).find((x) => x.id === req.params.id);
-    if (!p) return res.status(404).json({ error: 'Pedido direto não encontrado.' });
-    const [itens, cad] = await Promise.all([repo.pedidos.itens(p.id), repo.cadastros()]);
+  /** Pedidos diretos com o recebimento na fazenda (itens, saldos, quem deu ciência): para a consulta e para a janela do pedido. */
+  async function diretosComRecebimento(todos) {
+    const peds = await repo.pedidos.diretos({ todos });
+    const ids = peds.map((p) => p.id);
+    const [cad, itens, recs] = await Promise.all([repo.cadastros(), repo.pedidos.itensDe(ids), repo.recebimentos.lista(ids)]);
+    const recItens = await repo.recebimentos.itens(recs.map((x) => x.id));
     const nomeEm = (lista, id) => (lista || []).find((x) => String(x.id) === String(id))?.nome || null;
-    return res.json({ pedido: { ...p, codigo: F.numeroFmt('PC', p.numero), fazenda: nomeEm(cad.fazendas, p.fazenda_id), ponto_estoque: nomeEm(cad.pontos_estoque, p.ponto_estoque_id),
-      destino: destinoDe(p, cad).texto }, itens,
-      pode_editar: F.pode(req.sup, 'pedido_direto', 'editar') || F.pode(req.sup, 'pedido_direto', 'incluir') });
-  }, 'pedidos_aprovados.ver'));
+    return peds.map((p) => {
+      const its = itens.filter((i) => i.pedido_id === p.id);
+      const saldos = F.saldosPedido(its, recItens.filter((x) => x.pedido_id === p.id), [], { noDestino: true });
+      const rs = recs.filter((x) => x.pedido_id === p.id).map((x) => ({ ...x, codigo: F.numeroFmt('RC', x.numero), itens: recItens.filter((i) => i.recebimento_id === x.id) }));
+      const cancelado = !['aprovado', 'faturado'].includes(p.status);
+      return { ...p, codigo: F.numeroFmt('PC', p.numero), direto: true, fazenda: nomeEm(cad.fazendas, p.fazenda_id), ponto_estoque: nomeEm(cad.pontos_estoque, p.ponto_estoque_id),
+        destino: destinoDe(p, cad).texto, itens: its, saldos, recebimentos: rs, situacao: cancelado ? 'cancelado' : F.situacaoLogistica(saldos) };
+    });
+  }
+  const VER_DIRETOS = ['pedido_direto.incluir', 'pedido_direto.editar', 'pedido_direto.excluir', 'pedidos_aprovados.ver', 'recebimento.ver'];
+  router.get('/sup/pedidos-diretos', logado(async (req, res) => {
+    const lista = await diretosComRecebimento(true);
+    res.json({ pedidos: lista.map(({ itens, ...p }) => ({ ...p, n_itens: itens.length })) });
+  }, VER_DIRETOS));
+  router.get('/sup/pedidos/:id/detalhe', logado(async (req, res) => {
+    const p = (await diretosComRecebimento(true)).find((x) => x.id === req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido direto não encontrado.' });
+    const { itens, ...pedido } = p;
+    const ativo = pedido.situacao !== 'cancelado';
+    return res.json({ pedido, itens, divergencias: F.DIVERGENCIAS,
+      pode_editar: ativo && (F.pode(req.sup, 'pedido_direto', 'editar') || F.pode(req.sup, 'pedido_direto', 'incluir')),
+      pode_receber: ativo && pedido.saldos.some((x) => x.a_receber > 0.00001) && (F.pode(req.sup, 'recebimento', 'incluir') || pedido.aprovado_por === req.sup.id) });
+  }, VER_DIRETOS));
   /** Acerta o destino (e a fazenda) do pedido direto: os lançados antes do destino, ou o que foi escolhido errado. */
   router.post('/sup/pedidos/:id/destino', logado(async (req, res) => {
     const p = await repo.pedidos.obter(req.params.id);
@@ -1656,11 +1681,16 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const { pedidos } = await montarLogistica();
     const p = pedidos.find((x) => x.id === req.params.id);
     if (!p) return res.status(404).json({ error: 'Pedido aprovado não encontrado.' });
-    // no pedido direto, a ciência do recebimento na fazenda é do almoxarife ou de quem lançou o pedido
-    if (!(F.pode(req.sup, 'recebimento', 'incluir') || (p.direto && p.aprovado_por === req.sup.id))) {
-      return res.status(403).json({ error: p.direto ? 'Quem dá ciência do recebimento é o almoxarife ou quem lançou o pedido direto.' : 'Seu perfil de acesso não dá entrada no recebimento.' });
-    }
     const b = req.body || {};
+    // onde chegou: no CD (segue para o romaneio) ou direto na fazenda (já está no destino)
+    const naFazenda = Boolean(p.no_destino) || b.local === 'fazenda';
+    // entregue na fazenda e aguardando confirmação: quem foi escolhido para confirmar (ou quem pediu) confere lá
+    const confirmaNaFazenda = Boolean(p.fazenda_confirmador_id) && [p.fazenda_confirmador_id, p.solicitante_id].includes(req.sup.id);
+    // no pedido direto, a ciência do recebimento na fazenda é do almoxarife ou de quem lançou o pedido
+    if (!(F.pode(req.sup, 'recebimento', 'incluir') || (p.direto && p.aprovado_por === req.sup.id) || (naFazenda && confirmaNaFazenda))) {
+      return res.status(403).json({ error: p.direto ? 'Quem dá ciência do recebimento é o almoxarife ou quem lançou o pedido direto.'
+        : confirmaNaFazenda ? 'Este pedido foi entregue na fazenda: confirme como recebido na fazenda.' : 'Seu perfil de acesso não dá entrada no recebimento.' });
+    }
     const linhas = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ ordem: Number(i.ordem), quantidade: numBr(i.quantidade) || 0,
       divergencia: i.divergencia in F.DIVERGENCIAS ? i.divergencia : 'ok', observacao: txt(i.observacao, 500) }))
       .filter((i) => p.saldos.some((x) => x.ordem === i.ordem) && (i.quantidade > 0 || i.divergencia !== 'ok'));
@@ -1674,7 +1704,9 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       if (l.divergencia !== 'ok' && !l.observacao) return res.status(400).json({ error: `${sd.descricao}: descreva a divergência (${F.DIVERGENCIAS[l.divergencia]}).` });
     }
     const id = await repo.recebimentos.criar({ pedido_id: p.id, solicitacao_id: p.solicitacao_id, recebido_por: req.sup.id, nota_numero: txt(b.nota_numero, 40),
-      observacao: txt(b.observacao, 2000), no_destino: p.no_destino ? 1 : 0 }, linhas);
+      observacao: txt(b.observacao, 2000), no_destino: naFazenda ? 1 : 0 }, linhas);
+    // confirmado na fazenda: sai da espera (o que faltar continua a receber, no CD ou de novo na fazenda)
+    if (naFazenda && p.fazenda_confirmador_id) await repo.pedidos.atualizar(p.id, { fazenda_confirmador_id: null });
     if (b.arquivo && b.arquivo.base64) {
       const buf = Buffer.from(String(b.arquivo.base64), 'base64');
       if (buf.length <= MAX_ARQUIVO) {
@@ -1683,10 +1715,63 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       }
     }
     const div = linhas.filter((l) => l.divergencia !== 'ok');
-    if (p.solicitacao_id) await repo.historico.add(p.solicitacao_id, 'recebimento', `Recebido no CD: pedido ${p.codigo} (${p.fornecedor}), ${linhas.filter((l) => l.quantidade > 0).length} item(ns)`
+    if (p.solicitacao_id) await repo.historico.add(p.solicitacao_id, 'recebimento', `${naFazenda ? 'Recebido direto na fazenda' : 'Recebido no CD'}: pedido ${p.codigo} (${p.fornecedor}), ${linhas.filter((l) => l.quantidade > 0).length} item(ns)`
       + `${div.length ? ` · ${div.length} divergência(s): ${div.map((l) => F.DIVERGENCIAS[l.divergencia]).join(', ')}` : ''}`, req.sup, b.observacao);
     return res.json({ ok: true, id });
   }));
+
+  /**
+   * Fornecedor entregou direto na fazenda (não no CD): o almoxarife informa e escolhe quem confirma lá (começa em quem
+   * pediu). Essa pessoa recebe o alerta (e-mail e sino) e faz a conferência por item; não passa por romaneio.
+   */
+  router.post('/sup/pedidos/:id/entrega-fazenda', logado(async (req, res) => {
+    const { pedidos } = await montarLogistica();
+    const p = pedidos.find((x) => x.id === req.params.id);
+    if (!p || p.direto) return res.status(404).json({ error: 'Pedido do fluxo não encontrado.' });
+    if (!p.saldos.some((x) => x.a_receber > 0.00001)) return res.status(409).json({ error: 'Este pedido não tem mais nada a receber.' });
+    const b = req.body || {};
+    const u = b.confirmador_id ? await repo.usuarios.porId(String(b.confirmador_id)) : null;
+    if (!u || !Number(u.ativo)) return res.status(400).json({ error: 'Escolha quem vai confirmar o recebimento na fazenda (usuário ativo do portal).' });
+    const obs = txt(b.observacao, 1000);
+    await repo.pedidos.atualizar(p.id, { fazenda_confirmador_id: u.id, fazenda_informado_por: req.sup.id, fazenda_informado_em: new Date().toISOString(), fazenda_obs: obs });
+    const alerta = await alertarFazenda(req, p, u, obs);
+    await repo.historico.add(p.solicitacao_id, 'recebimento', `Pedido ${p.codigo} (${p.fornecedor}) entregue direto na fazenda: aguardando a confirmação de ${u.nome}`
+      + `${alerta.ok ? ` · alerta por e-mail para ${u.nome}` : ' · o e-mail de alerta não saiu'}`, req.sup, obs);
+    return res.json({ ok: true, confirmador: u.nome, alerta });
+  }, 'recebimento.incluir'));
+  router.post('/sup/pedidos/:id/entrega-fazenda/desfazer', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p || !p.fazenda_confirmador_id) return res.status(409).json({ error: 'Este pedido não está aguardando confirmação na fazenda.' });
+    await repo.pedidos.atualizar(p.id, { fazenda_confirmador_id: null });
+    await repo.historico.add(p.solicitacao_id, 'recebimento', `Pedido ${F.numeroFmt('PC', p.numero)}: entrega na fazenda desfeita, volta a aguardar o recebimento`, req.sup, txt((req.body || {}).motivo, 1000));
+    return res.json({ ok: true });
+  }, 'recebimento.incluir'));
+
+  /** Alerta a quem confirma na fazenda. Falha no e-mail não trava: o aviso fica no sino. */
+  async function alertarFazenda(req, p, u, obs) {
+    if (!/^\S+@\S+\.\S+$/.test(String(u.email || ''))) return { ok: false, para: u.nome, erro: 'sem e-mail' };
+    try {
+      const link = `${origemPortal(req)}/?tela=suprimentos&sol=${p.solicitacao_id}`;
+      const itens = p.saldos.filter((x) => x.a_receber > 0.00001).map((x) => `<tr><td style="padding:6px 8px;border-top:1px solid #e3e8e3">${esc(x.descricao)}</td><td style="padding:6px 8px;border-top:1px solid #e3e8e3;text-align:right;white-space:nowrap">${fmtBr(x.a_receber, 2)} ${esc(x.unidade || '')}</td></tr>`).join('');
+      const env = await enviar({ para: u.email, assunto: `Confirmar recebimento na fazenda · pedido ${p.codigo} (${p.fornecedor})`,
+        html: `<div style="font-family:Arial,Helvetica,sans-serif;color:#1d2b1d;max-width:560px;margin:0 auto;padding:24px">
+<div style="font-size:13px;color:#6b776b">Portal Grupo Sete · Suprimentos</div>
+<h2 style="margin:6px 0 14px">Confirmar recebimento na fazenda</h2>
+<p>Olá, ${esc(u.nome)}. O fornecedor <b>${esc(p.fornecedor)}</b> entregou o pedido ${p.codigo}${p.solicitacao ? ` (solicitação ${esc(p.solicitacao)})` : ''} direto na fazenda, sem passar pelo CD.</p>
+<p style="margin:0 0 4px"><b>Destino:</b> ${esc(p.destino)}</p>
+${obs ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(obs)}</p>` : ''}
+<table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:14px"><thead><tr><th style="text-align:left;padding:6px 8px;color:#6b776b">Item</th><th style="text-align:right;padding:6px 8px;color:#6b776b">A receber</th></tr></thead><tbody>${itens}</tbody></table>
+<p>Confira o que chegou e confirme no portal (quantidade de cada item; se faltou ou veio avariado, marque a divergência).</p>
+<p style="margin:22px 0"><a href="${esc(link)}" style="background:#3c8f25;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Confirmar no portal</a></p>
+</div>`,
+        texto: `O pedido ${p.codigo} (${p.fornecedor}) foi entregue direto na fazenda. Confira e confirme o recebimento no portal: ${link}` }, logger);
+      if (!env.ok) logger.error(`[entrega na fazenda] alerta não saiu para ${u.email}: ${env.erro || ''}`);
+      return { ok: Boolean(env.ok), para: u.nome, erro: env.ok ? undefined : env.erro };
+    } catch (x) {
+      logger.error(`[entrega na fazenda] alerta: ${x.message}`);
+      return { ok: false, para: u.nome, erro: x.message };
+    }
+  }
 
   /** Alerta ao destinatário (usuário do portal): o romaneio saiu do CD para ele. Falha no e-mail não trava o envio. */
   async function alertarDestinatario(req, e, u, linhas, p0) {

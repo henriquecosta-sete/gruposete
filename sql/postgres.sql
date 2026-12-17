@@ -978,3 +978,8 @@ CREATE TABLE IF NOT EXISTS auditoria_classificacoes (
 -- romaneio: quem recebe no destino (usuário do portal ou só o nome)
 ALTER TABLE sup_envios ADD COLUMN IF NOT EXISTS destinatario_id VARCHAR(40);
 ALTER TABLE sup_envios ADD COLUMN IF NOT EXISTS destinatario VARCHAR(160);
+-- pedido entregue pelo fornecedor direto na fazenda: aguarda a confirmação de quem está lá
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_confirmador_id VARCHAR(40);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_informado_por VARCHAR(40);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_informado_em VARCHAR(30);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS fazenda_obs VARCHAR(1000);

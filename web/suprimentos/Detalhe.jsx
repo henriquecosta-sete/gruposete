@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { COR, s, fmtData, fmtHora, fmtNum, fmtMoeda } from '../comum';
 import { Painel } from '../ui';
 import { DadosMaquina } from './Formulario';
-import { TabelaSaldos, Recebimentos, AcoesEnvio, ItensEnvio, EtiquetaSituacao, STATUS_ENVIO } from './Logistica';
+import { TabelaSaldos, Recebimentos, AcoesEnvio, ItensEnvio, EtiquetaSituacao, STATUS_ENVIO, JanelaRecebimento, podeReceberPedido } from './Logistica';
 import {
   sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, TIPO_NOME,
   temPerm, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca } from './base';
@@ -884,6 +884,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
   const [enviando, setEnviando] = useState(false); // reenvio da aprovação por e-mail
   const [recusar, setRecusar] = useState(() => new Set()); // itens marcados para recusar na aprovação (o resto segue)
   const recarregar = () => { setRecusar(new Set()); setRecarga((r) => r + 1); };
+  const [receber, setReceber] = useState(null); // pedido entregue na fazenda, aberto para confirmar
   useEffect(() => { sup(`/solicitacoes/${id}`).then(setD).catch((e) => setErro(e.message)); }, [id, recarga]);
   if (!d) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : <div style={s.aviso}>Carregando…</div>}</Painel>;
   const sol = d.solicitacao;
@@ -996,6 +997,8 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
               <div key={p.id} style={{ marginBottom: 16 }}>
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
                   <b>{p.codigo}</b><span style={{ color: COR.suave }}>{p.fornecedor}</span><EtiquetaSituacao st={p.situacao} />
+                  {p.fazenda_confirmador_id && <span style={{ fontSize: 13, color: '#9a5800', fontWeight: 700 }}>Entregue direto na fazenda · aguardando a confirmação de {p.fazenda_confirmador}</span>}
+                  {p.fazenda_confirmador_id && podeReceberPedido(eu, p) && <button type="button" style={{ ...botaoPeqVerde, marginLeft: 'auto' }} onClick={() => setReceber(p)}>Confirmar recebimento na fazenda</button>}
                 </div>
                 <TabelaSaldos p={p} />
                 <Recebimentos p={p} />
@@ -1015,6 +1018,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
               </>
             )}
             <div style={{ ...s.aviso, marginTop: 8 }}>Conferência no CD e romaneios ficam na aba “Recebimento e envio”.</div>
+            {receber && <JanelaRecebimento p={receber} divergencias={L.divergencias || {}} eu={eu} aoFechar={() => setReceber(null)} aoSalvar={() => { setReceber(null); recarregar(); }} />}
           </Secao>
         );
       })()}

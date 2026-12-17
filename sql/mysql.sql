@@ -791,7 +791,11 @@ CREATE TABLE IF NOT EXISTS sup_pedidos (
   ponto_estoque_id   BIGINT,
   imobilizado_id     BIGINT,
   imobilizado_codigo VARCHAR(40),
-  imobilizado_descricao VARCHAR(255)
+  imobilizado_descricao VARCHAR(255),
+  fazenda_confirmador_id VARCHAR(40),
+  fazenda_informado_por VARCHAR(40),
+  fazenda_informado_em VARCHAR(30),
+  fazenda_obs        VARCHAR(1000)
 ) DEFAULT CHARSET = utf8mb4;
 CREATE TABLE IF NOT EXISTS sup_pedido_itens (
   pedido_id          VARCHAR(40)   NOT NULL,

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
 import { sup, postar, Janela, entrada, rotulo, botaoPeq, tdM, TIPO_NOME, Etiqueta } from './base';
 import { CampoImobilizado, PONTO_PADRAO } from './Formulario';
+import { TabelaSaldos, Recebimentos, EtiquetaSituacao, JanelaRecebimento } from './Logistica';
 
 /**
  * Pedido direto: compra feita fora do fluxo (ninguém abriu solicitação nem cotação), registrada quando a nota chega
@@ -250,8 +251,9 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
 }
 
 /** Pedido direto aberto pela lista: quem comprou, destino (estoque ou máquina), nota e itens; acerta o destino. */
-export function JanelaDetalheDireto({ id, cadastros, aoFechar, aoMudar }) {
+export function JanelaDetalheDireto({ id, cadastros, eu, aoFechar, aoMudar }) {
   const [d, setD] = useState(null);
+  const [receber, setReceber] = useState(false);
   const [erro, setErro] = useState('');
   const [editar, setEditar] = useState(null); // { destino, fazenda_id }
   const carregar = () => sup(`/pedidos/${id}/detalhe`).then(setD).catch((e) => setErro(e.message));
@@ -281,6 +283,7 @@ export function JanelaDetalheDireto({ id, cadastros, aoFechar, aoMudar }) {
             {campo('Nota fiscal', p.nota_numero ? <Etiqueta texto={`NF ${p.nota_numero}${p.nota_serie ? `-${p.nota_serie}` : ''}`} cor={COR.verdeForte} fundo={COR.verdeClaro} /> : 'ainda sem NF')}
             {campo('Valor', <b>{fmtMoeda(p.valor_total, 'R$')}</b>)}
           </div>
+          {p.situacao === 'cancelado' && <div style={{ ...s.erro, marginTop: 10 }}><b>Pedido cancelado.</b>{p.motivo ? ` Motivo: ${p.motivo}` : ''}</div>}
           {p.observacao && <div style={{ ...s.aviso, marginTop: 10 }}><b>Observação:</b> {p.observacao}</div>}
           {d.pode_editar && !editar && (
             <div style={{ marginTop: 10 }}><button type="button" style={botaoPeq} onClick={() => setEditar({ fazenda_id: p.fazenda_id || '',
@@ -316,8 +319,20 @@ export function JanelaDetalheDireto({ id, cadastros, aoFechar, aoMudar }) {
               ))}
             </tbody>
           </table>
+          {p.situacao !== 'cancelado' && (
+            <div style={{ marginTop: 18 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+                <b style={{ fontSize: 15 }}>Recebimento na fazenda</b><EtiquetaSituacao st={p.situacao} />
+                {d.pode_receber && <button type="button" style={{ ...botaoPeq, marginLeft: 'auto', background: COR.verde, color: '#fff', borderColor: COR.verde }} onClick={() => setReceber(true)}>Dar ciência do recebimento</button>}
+              </div>
+              <TabelaSaldos p={p} />
+              {p.recebimentos.length ? <Recebimentos p={p} divergencias={d.divergencias} /> : <div style={{ fontSize: 13, color: COR.suave, marginTop: 6 }}>Ninguém deu ciência do recebimento ainda.</div>}
+            </div>
+          )}
         </>
       )}
+      {receber && <JanelaRecebimento p={{ ...p, no_destino: true }} divergencias={d.divergencias} eu={eu} aoFechar={() => setReceber(false)}
+        aoSalvar={() => { setReceber(false); carregar(); aoMudar?.(); }} />}
     </Janela>
   );
 }

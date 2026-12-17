@@ -306,9 +306,11 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     aprovados: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
         p.prazo_entrega_dias, a.nome AS aprovador, s.numero AS sol_numero, s.tipo, s.prioridade, s.imobilizado_codigo, s.imobilizado_descricao,
         s.imobilizado_id, s.ponto_estoque_id, s.fazenda_id, s.solicitante_id, s.necessidade_em, u.nome AS solicitante,
-        n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor
+        n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor,
+        p.fazenda_confirmador_id, fc.nome AS fazenda_confirmador, p.fazenda_informado_em, fi.nome AS fazenda_informado_por, p.fazenda_obs
       FROM sup_pedidos p JOIN sup_solicitacoes s ON s.id = p.solicitacao_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
       LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
+      LEFT JOIN sup_usuarios fc ON fc.id = p.fazenda_confirmador_id LEFT JOIN sup_usuarios fi ON fi.id = p.fazenda_informado_por
       WHERE p.status IN ('aprovado', 'faturado') ORDER BY p.aprovado_em DESC`),
     itens: (id) => q('SELECT * FROM sup_pedido_itens WHERE pedido_id = ? ORDER BY ordem', [id]),
     itensDe: (ids) => (ids.length ? q(`SELECT * FROM sup_pedido_itens WHERE pedido_id IN (${ids.map(() => '?').join(', ')}) ORDER BY pedido_id, ordem`, ids) : Promise.resolve([])),
@@ -325,13 +327,16 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     },
     atualizar: (id, p) => atualizar('sup_pedidos', id, p),
     /** Pedidos diretos (compra feita fora do fluxo), com o responsável pela compra, quem lançou e a nota. */
-    diretos: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
-        p.direto, p.responsavel_id, p.fazenda_id, p.observacao, p.aprovado_por, r.nome AS responsavel, a.nome AS aprovador,
+    diretos: ({ todos = false } = {}) => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
+        p.direto, p.responsavel_id, p.fazenda_id, p.observacao, p.motivo, p.aprovado_por, r.nome AS responsavel, a.nome AS aprovador,
         p.tipo, p.ponto_estoque_id, p.imobilizado_id, p.imobilizado_codigo, p.imobilizado_descricao,
         n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor
       FROM sup_pedidos p LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
       LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
-      WHERE p.direto = 1 AND p.status IN ('aprovado', 'faturado') ORDER BY p.aprovado_em DESC`),
+      WHERE p.direto = 1 ${todos ? '' : "AND p.status IN ('aprovado', 'faturado')"} ORDER BY p.aprovado_em DESC`),
+    /** Pedidos entregues na fazenda que aguardam a confirmação deste usuário (sino do portal). */
+    aConfirmarNaFazenda: (usuarioId) => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.fazenda_informado_em, fi.nome AS informado_por FROM sup_pedidos p
+      LEFT JOIN sup_usuarios fi ON fi.id = p.fazenda_informado_por WHERE p.fazenda_confirmador_id = ? AND p.status IN ('aprovado', 'faturado') ORDER BY p.fazenda_informado_em`, [usuarioId]),
     /** Pedido (não reprovado/cancelado) que já está com esta nota. */
     daNota: (chave) => um("SELECT id, numero FROM sup_pedidos WHERE nota_chave = ? AND status NOT IN ('reprovado', 'cancelado')", [chave]),
   };
@@ -369,7 +374,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     /** Recebimentos (com o nome de quem recebeu) dos pedidos dados; [] = todos. */
     lista: (pedidoIds = null) => q(`SELECT r.*, u.nome AS recebedor FROM sup_recebimentos r LEFT JOIN sup_usuarios u ON u.id = r.recebido_por
       ${pedidoIds ? (pedidoIds.length ? `WHERE r.pedido_id IN (${pedidoIds.map(() => '?').join(', ')})` : 'WHERE 1 = 0') : ''} ORDER BY r.recebido_em`, pedidoIds || []),
-    itens: (ids) => (ids.length ? q(`SELECT i.*, r.pedido_id FROM sup_recebimento_itens i JOIN sup_recebimentos r ON r.id = i.recebimento_id
+    itens: (ids) => (ids.length ? q(`SELECT i.*, r.pedido_id, r.no_destino FROM sup_recebimento_itens i JOIN sup_recebimentos r ON r.id = i.recebimento_id
       WHERE i.recebimento_id IN (${ids.map(() => '?').join(', ')}) ORDER BY i.ordem`, ids) : Promise.resolve([])),
   };
   const envios = {
