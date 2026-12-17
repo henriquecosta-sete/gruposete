@@ -947,7 +947,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
         <div style={{ ...s.aviso, marginBottom: 18 }}>
           {[`por ${sol.solicitante} em ${fmtData(sol.criado_em)}`, sol.necessidade_em && `necessário até ${fmtData(sol.necessidade_em)}`, nome('fazendas', sol.fazenda_id), nome('safras', sol.safra_id),
             sol.tipo === 'estoque' && nome('pontos_estoque', sol.ponto_estoque_id) && `estoque ${nome('pontos_estoque', sol.ponto_estoque_id)}`,
-            sol.aprovado_em && sol.status !== 'reprovada' && `aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}`].filter(Boolean).join(' · ')}
+            sol.aprovado_em && !['reprovada', 'em_aprovacao', 'rascunho'].includes(sol.status) && `aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}`].filter(Boolean).join(' · ')}
         </div>
         {d.imobilizado && (
           <div style={{ background: COR.fundo, border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 16px', marginBottom: 18 }}>
@@ -960,7 +960,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
       </Painel>
 
       <Secao n={1} titulo="Solicitação · itens" estado={idx <= 1 || ['reprovada', 'cancelada'].includes(sol.status) ? 'atual' : 'feita'}
-        resumo={`${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}${sol.aprovado_em && sol.status !== 'reprovada' ? ` · aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}` : ''}${sol.observacao ? ` · obs.: ${sol.observacao}` : ''}`}>
+        resumo={`${d.itens.length} ${d.itens.length === 1 ? 'item' : 'itens'}${sol.aprovado_em && !['reprovada', 'em_aprovacao', 'rascunho'].includes(sol.status) ? ` · aprovada por ${sol.aprovador} em ${fmtData(sol.aprovado_em)}` : ''}${sol.observacao ? ` · obs.: ${sol.observacao}` : ''}`}>
         <DadosSolicitacao sol={sol} imobilizado={d.imobilizado} nome={nome} trocaComprador={d.acoes.trocar_comprador ? <TrocaComprador d={d} aoMudar={recarregar} setErro={setErro} /> : null} />
         <table style={s.tabela}>
           <thead><tr>{marcarRecusa && <th style={{ ...s.th, width: 70 }} title="Marque os itens a recusar e clique em Aprovar: o restante segue para a cotação">Recusar</th>}<th style={s.th}>#</th><th style={s.th}>Código</th><th style={s.th}>Descrição</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Observação</th></tr></thead>
