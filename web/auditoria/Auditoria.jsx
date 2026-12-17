@@ -16,7 +16,7 @@ const fmtDoc = (d) => {
   if (x.length === 11) return `${x.slice(0, 3)}.${x.slice(3, 6)}.${x.slice(6, 9)}-${x.slice(9)}`;
   return x;
 };
-const fmtQ = (v, un) => (v == null ? '–' : `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 })}${un ? ` ${un}` : ''}`);
+const fmtQ = (v, un) => (v == null ? '–' : `${(Math.abs(v) < 0.0005 ? 0 : Number(v)).toLocaleString('pt-BR', { maximumFractionDigits: 3 })}${un ? ` ${un}` : ''}`);
 const pct = (a, b) => (b ? `${((a / b) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%` : '');
 const semAcento = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const AZUL = '#2853a8';
@@ -248,6 +248,9 @@ export default function Auditoria() {
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [mostrarOutros, setMostrarOutros] = useState(false);
+  const [mostrarPedidos, setMostrarPedidos] = useState(false);
+  // escolher um fornecedor mostra todas as notas dele (recebida ou não); voltar para todos volta ao alerta
+  const escolherForn = (d) => { setDoc(d); setNf(''); setSit(d ? 'todas' : 'sem_recebimento'); };
 
   // safras (e a atual)
   useEffect(() => {
@@ -272,6 +275,8 @@ export default function Auditoria() {
   useEffect(() => { if (safra != null) gravarUrl({ safra, doc, sit: sit === 'sem_recebimento' ? '' : sit, q: busca, nf }); }, [safra, doc, sit, busca, nf]);
 
   const forn = painel?.fornecedores.find((f) => f.doc === doc) || null;
+  const comprasForn = forn ? forn.compras.filter((c) => !periodo.de || c.safra === periodo.nome) : [];
+  const comSaldo = comprasForn.filter((c) => c.saldo > 0.5);
   const daVez = useMemo(() => {
     if (!painel) return { linhas: [], semNota: [], contagem: {}, total: [] };
     const t = semAcento(busca);
@@ -286,6 +291,7 @@ export default function Auditoria() {
     return { linhas, semNota, contagem, total: base.filter((l) => l.compra) };
   }, [painel, doc, sit, busca]);
 
+  const fundoLinha = (l) => (l.chave === nf ? '#f1f6ff' : sit === 'todas' && sitDa(l) === 'sem_recebimento' ? '#fff5f4' : undefined);
   const aberta = nf ? painel?.linhas.find((l) => l.chave === nf) : null;
   const idx = aberta ? daVez.linhas.findIndex((l) => l.chave === nf) : -1;
 
@@ -319,7 +325,7 @@ export default function Auditoria() {
             {(safras || []).map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
           </select>
         </label>
-        <label style={s.campo}>Fornecedor{painel ? <EscolherFornecedor lista={painel.fornecedores} doc={doc} aoEscolher={(d) => { setDoc(d); setNf(''); }} /> : <input style={{ ...s.select, width: 380 }} disabled placeholder="Carregando…" />}</label>
+        <label style={s.campo}>Fornecedor{painel ? <EscolherFornecedor lista={painel.fornecedores} doc={doc} aoEscolher={escolherForn} /> : <input style={{ ...s.select, width: 380 }} disabled placeholder="Carregando…" />}</label>
         <label style={s.campo}>Procurar
           <input style={{ ...s.select, width: 260 }} placeholder="NF, produto, documento, pedido" value={busca} onChange={(e) => setBusca(e.target.value)} />
         </label>
@@ -330,6 +336,16 @@ export default function Auditoria() {
 
       {!painel ? <section style={s.painel}><div style={s.aviso}>{carregando ? 'Conferindo as notas…' : 'Carregando…'}</div></section> : (
         <>
+          {/* fornecedor escolhido */}
+          {forn && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', margin: '0 2px 10px' }}>
+              <div>
+                <span style={{ fontSize: 18, fontWeight: 800 }}>{forn.fornecedor}</span>
+                <span style={{ fontSize: 13, color: COR.suave }}> · {fmtDoc(forn.doc)}{forn.nome_sscrop ? <> · na SSCrop o mesmo CNPJ está como <b>{forn.nome_sscrop}</b></> : ''}</span>
+              </div>
+              <Link aoClicar={() => escolherForn('')}>× ver todos os fornecedores</Link>
+            </div>
+          )}
           {/* resumo */}
           <div style={{ fontSize: 13, color: COR.suave, margin: '0 2px 10px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <b style={{ color: COR.texto }}>{periodo.nome}</b>{periodo.de && <span>· emissão de {fmtData(periodo.de)} a {fmtData(periodo.ate)}</span>}
@@ -349,33 +365,6 @@ export default function Auditoria() {
             <button type="button" onClick={() => setSit('todas')} style={pilula(sit === 'todas', COR.texto, '#f4f7f4')}>Todas as notas de compra ({daVez.total.length})</button>
           </div>
 
-          {/* fornecedor escolhido */}
-          {forn && (
-            <section style={{ ...s.painel, padding: '16px 20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ fontSize: 18, fontWeight: 800 }}>{forn.fornecedor}</div>
-                  <div style={{ fontSize: 13, color: COR.suave }}>{fmtDoc(forn.doc)}{forn.nome_sscrop ? <> · na SSCrop o mesmo CNPJ está como <b>{forn.nome_sscrop}</b> (o cruzamento é pelo CNPJ)</> : ''}</div>
-                </div>
-                <Link aoClicar={() => setDoc('')}>× ver todos os fornecedores</Link>
-              </div>
-              {forn.compras.length > 0 && (
-                <table style={{ ...s.tabela, marginTop: 12 }}>
-                  <thead><tr><th style={th}>Pedido de compra (SSCrop)</th><th style={th}>Insumo</th><th style={th}>Safra</th><th style={{ ...th, textAlign: 'right' }}>Comprado</th><th style={{ ...th, textAlign: 'right' }}>Recebido</th><th style={{ ...th, textAlign: 'right' }}>Saldo a receber</th><th style={{ ...th, textAlign: 'right' }}>Valor</th></tr></thead>
-                  <tbody>{forn.compras.map((c) => (
-                    <tr key={c.id}>
-                      <td style={td}>{c.documento || '–'} <span style={{ color: COR.suave }}>· {fmtData(c.data)}</span></td><td style={td}><b>{c.insumo}</b></td><td style={td}>{c.safra || '–'}</td>
-                      <td style={{ ...td, ...s.num }}>{fmtQ(c.comprado)}</td>
-                      <td style={{ ...td, ...s.num }}>{fmtQ(c.recebido)} <span style={{ fontSize: 11, color: COR.suave }}>{pct(c.recebido, c.comprado)}</span></td>
-                      <td style={{ ...td, ...s.num, fontWeight: 700, color: c.saldo > 0.5 ? AMBAR : c.saldo < -0.5 ? COR.vermelho : COR.verdeForte }}>{fmtQ(c.saldo)}</td>
-                      <td style={{ ...td, ...s.num }}>{fmtMoeda(c.valor, c.moeda)}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              )}
-            </section>
-          )}
-
           {/* lista */}
           <section style={{ ...s.painel, padding: '18px 20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -389,7 +378,7 @@ export default function Auditoria() {
                   <tbody>{daVez.semNota.map((r) => (
                     <tr key={r.id}>
                       <td style={td}>{fmtData(r.data)}</td>
-                      <td style={td}><Link aoClicar={() => setDoc(r.doc)}>{r.fornecedor_nota}</Link></td>
+                      <td style={td}><Link aoClicar={() => escolherForn(r.doc)}>{r.fornecedor_nota}</Link></td>
                       <td style={td}>{r.insumo}</td>
                       <td style={td}>{r.documento || '–'} <span style={{ fontSize: 12, color: COR.suave }}>{r.documento_tipo}</span></td>
                       <td style={{ ...td, ...s.num, fontWeight: 700 }}>{fmtQ(r.quantidade)}</td>
@@ -405,11 +394,11 @@ export default function Auditoria() {
                   <th style={{ ...th, textAlign: 'right' }}>Nota</th><th style={{ ...th, textAlign: 'right' }}>Recebido</th><th style={{ ...th, textAlign: 'right' }}>Valor</th>{sit === 'todas' && <th style={th}>Situação</th>}
                 </tr></thead>
                 <tbody>{daVez.linhas.map((l) => (
-                  <tr key={l.chave} onClick={() => setNf(l.chave)} style={{ cursor: 'pointer', background: l.chave === nf ? '#f1f6ff' : undefined }}
-                    onMouseEnter={(e) => { if (l.chave !== nf) e.currentTarget.style.background = '#fafcfa'; }} onMouseLeave={(e) => { e.currentTarget.style.background = l.chave === nf ? '#f1f6ff' : ''; }}>
+                  <tr key={l.chave} onClick={() => setNf(l.chave)} style={{ cursor: 'pointer', background: fundoLinha(l) }}
+                    onMouseEnter={(e) => { if (l.chave !== nf) e.currentTarget.style.background = '#f4f7f4'; }} onMouseLeave={(e) => { e.currentTarget.style.background = fundoLinha(l) || ''; }}>
                     <td style={td}><Link forte aoClicar={() => setNf(l.chave)} titulo="Abrir o dossiê da nota">{l.numero}</Link></td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>{fmtData(l.emissao)}{l.situacao === 'sem_recebimento' && <div><Dias d={l.dias} /></div>}</td>
-                    {!doc && <td style={td}><Link aoClicar={() => setDoc(l.doc)} titulo="Ver só este fornecedor" cor={COR.texto}>{l.fornecedor}</Link></td>}
+                    {!doc && <td style={td}><Link aoClicar={() => escolherForn(l.doc)} titulo="Ver só este fornecedor" cor={COR.texto}>{l.fornecedor}</Link></td>}
                     <td style={{ ...td, fontSize: 13, maxWidth: 320 }}>{l.produtos.join(' / ') || '–'}</td>
                     <td style={{ ...td, ...s.num }}>{fmtQ(l.quantidade, l.unidade)}</td>
                     <td style={{ ...td, ...s.num }}>
@@ -424,6 +413,30 @@ export default function Auditoria() {
               </table></div>
             )}
           </section>
+
+          {/* pedidos do fornecedor: chamada extra */}
+          {forn && comprasForn.length > 0 && (
+            <section style={{ ...s.painel, padding: '14px 20px' }}>
+              <button type="button" onClick={() => setMostrarPedidos((v) => !v)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <b style={{ fontSize: 15 }}>{mostrarPedidos ? '▾' : '▸'} Pedidos de compra na SSCrop: comprado × recebido</b>
+                <span style={{ fontSize: 13, color: COR.suave }}>{comprasForn.length} item(ns) de pedido{periodo.de ? ` da ${periodo.nome}` : ''} · {comSaldo.length ? <b style={{ color: AMBAR }}>{comSaldo.length} com saldo a receber</b> : 'todos recebidos'}</span>
+              </button>
+              {mostrarPedidos && (
+                <div style={{ overflowX: 'auto', marginTop: 12 }}><table style={s.tabela}>
+                  <thead><tr><th style={th}>Pedido</th><th style={th}>Insumo</th><th style={th}>Safra</th><th style={{ ...th, textAlign: 'right' }}>Comprado</th><th style={{ ...th, textAlign: 'right' }}>Recebido</th><th style={{ ...th, textAlign: 'right' }}>Saldo a receber</th><th style={{ ...th, textAlign: 'right' }}>Valor</th></tr></thead>
+                  <tbody>{comprasForn.map((c) => (
+                    <tr key={c.id}>
+                      <td style={td}>{c.documento || '–'} <span style={{ color: COR.suave }}>· {fmtData(c.data)}</span></td><td style={td}><b>{c.insumo}</b></td><td style={td}>{c.safra || '–'}</td>
+                      <td style={{ ...td, ...s.num }}>{fmtQ(c.comprado)}</td>
+                      <td style={{ ...td, ...s.num }}>{fmtQ(c.recebido)} <span style={{ fontSize: 11, color: COR.suave }}>{pct(c.recebido, c.comprado)}</span></td>
+                      <td style={{ ...td, ...s.num, fontWeight: 700, color: c.saldo > 0.5 ? AMBAR : c.saldo < -0.5 ? COR.vermelho : COR.verdeForte }}>{fmtQ(c.saldo)}</td>
+                      <td style={{ ...td, ...s.num }}>{fmtMoeda(c.valor, c.moeda)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table></div>
+              )}
+            </section>
+          )}
         </>
       )}
 
@@ -432,7 +445,7 @@ export default function Auditoria() {
           aoAnterior={idx > 0 ? () => setNf(daVez.linhas[idx - 1].chave) : null}
           aoProxima={idx >= 0 && idx < daVez.linhas.length - 1 ? () => setNf(daVez.linhas[idx + 1].chave) : null}
           posicao={idx >= 0 ? `${idx + 1} de ${daVez.linhas.length}` : ''}
-          aoFornecedor={(d) => { setDoc(d); setNf(''); }} />
+          aoFornecedor={escolherForn} />
       )}
     </>
   );

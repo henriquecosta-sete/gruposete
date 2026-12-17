@@ -279,7 +279,9 @@ estoque.
   na SEFAZ), os itens, os recebimentos ligados e **como** foram ligados (nº da NF ou despesa da nota, mesma quantidade,
   saldo do pedido) e o pedido de compra (comprado × recebido × saldo). ‹ › ou as setas do teclado passam de nota; Esc fecha.
 - Fornecedor escolhido: CNPJ, o nome da pessoa na SSCrop (pode ser outro: notas da Mosaic Potássio, pessoa
-  "STRATOS LTDA", mesmo CNPJ) e as compras de insumo lançadas (ex.: o contrato) com o já recebido e o saldo a receber.
+  "STRATOS LTDA", mesmo CNPJ) e todas as notas dele, nota a nota, recebida ou não (as sem recebimento em vermelho).
+  Abaixo, recolhido, "Pedidos de compra na SSCrop": os itens de pedido de insumo da safra escolhida (ex.: o contrato)
+  com o comprado, o recebido e o saldo a receber.
 - Regras: o recebimento que aponta o item da despesa lançada a partir da nota também conta, mesmo com outro nº no
   documento; tonelada vira kg e recebimento em t para nota em kg (ou o contrário) é convertido; diferença acima de 20%
   vira "unidade a conferir". Nota lançada como despesa de outro tipo (não insumo) não entra no estoque.
