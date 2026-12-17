@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtHora, fmtNum, estiloAba } from '../comum';
 import { Kpi, Painel, BarraAndamento } from '../ui';
+import { JanelaDetalheDireto } from './PedidoDireto';
 import { sup, postar, urlSup, temPerm, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM } from './base';
 
 /**
@@ -345,7 +346,8 @@ export function TabelaSaldos({ p }) {
 
 const pct = (p) => { const t = soma(p.saldos, 'pedida'); return t ? Math.min(100, (soma(p.saldos, 'recebida') / t) * 100) : 0; };
 
-export default function Logistica({ eu, aoAbrir, aoMudar }) {
+export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
+  const [direto, setDireto] = useState(null); // pedido direto aberto (a tela do pedido lançado)
   const [dados, setDados] = useState(null);
   const [erro, setErro] = useState('');
   const [aba, setAba] = useState('receber');
@@ -393,6 +395,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
   if (!dados) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel>;
 
   const abas = [['receber', `A receber (${aReceber.length})`], ['almox', `No CD (${grupos.length})`], ['transito', `Em trânsito (${transito.length})`], ['entregues', 'Entregues']];
+  const linkDireto = (p) => <button type="button" title="Abrir o pedido direto" onClick={() => setDireto(p.id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit', textDecoration: 'underline' }}>{p.codigo}</button>;
   const linkSol = (id, cod) => <button type="button" onClick={() => aoAbrir(id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit' }}>{cod}</button>;
   const linhaEnvio = (e) => {
     const p = solDe[e.solicitacao_id];
@@ -456,7 +459,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
                   const atrasado = prev && prev < new Date();
                   return (
                     <tr key={p.id}>
-                      <td style={tdM}><b>{p.codigo}</b>{p.direto
+                      <td style={tdM}>{p.direto ? linkDireto(p) : <b>{p.codigo}</b>}{p.direto
                         ? <div style={{ fontSize: 12, color: COR.suave }}><Etiqueta texto="Pedido direto" cor="#6b3fa0" fundo="#f1e8fb" />{p.responsavel && <div>comprou: {p.responsavel}</div>}</div>
                         : <div style={{ fontSize: 12, color: COR.suave }}>{linkSol(p.solicitacao_id, p.solicitacao)} · {p.solicitante}</div>}</td>
                       <td style={tdM}>{p.fornecedor}{p.nota_numero && <div style={{ fontSize: 12, color: COR.suave }}>NF {p.nota_numero}</div>}</td>
@@ -526,7 +529,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
                   <tbody>
                     {diretosRecebidos.filter((p) => casa(p.codigo, p.fornecedor, p.destino, p.responsavel)).map((p) => (
                       <tr key={p.id}>
-                        <td style={tdM}><b>{p.codigo}</b><div style={{ fontSize: 12, color: COR.suave }}>{p.responsavel ? `comprou: ${p.responsavel}` : ''}</div></td>
+                        <td style={tdM}>{linkDireto(p)}<div style={{ fontSize: 12, color: COR.suave }}>{p.responsavel ? `comprou: ${p.responsavel}` : ''}</div></td>
                         <td style={tdM}>{p.fornecedor}{p.nota_numero && <div style={{ fontSize: 12, color: COR.suave }}>NF {p.nota_numero}</div>}</td>
                         <td style={tdM}>{p.destino}{temSaldo(p, 'a_receber') && <div style={{ fontSize: 12, color: '#9a5800', fontWeight: 700 }}>recebido em parte</div>}</td>
                         <td style={tdM}><Recebimentos p={p} divergencias={dados.divergencias} /></td>
@@ -539,6 +542,7 @@ export default function Logistica({ eu, aoAbrir, aoMudar }) {
           </>
         )}
       </Painel>
+      {direto && <JanelaDetalheDireto id={direto} cadastros={cadastros} eu={eu} aoFechar={() => setDireto(null)} aoMudar={mudou} />}
       {conferir && <JanelaRecebimento p={conferir} divergencias={dados.divergencias} usuarios={dados.usuarios} eu={eu} aoFechar={() => setConferir(null)} aoSalvar={(m) => { setConferir(null); setMsg(m || ''); mudou(); }} />}
       {romaneio && <JanelaRomaneio grupo={romaneio} usuarios={dados.usuarios} aoFechar={() => setRomaneio(null)} aoSalvar={(r) => { setRomaneio(null); setAviso(r); setAba('transito'); mudou(); }} />}
     </>
