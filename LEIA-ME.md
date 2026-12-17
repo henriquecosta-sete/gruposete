@@ -263,27 +263,32 @@ o pedido sai sem esse bloco. Os dados ficam só no banco, fora do código.
 
 ## Auditoria (recebimentos de insumos × notas fiscais)
 
-Aba **Auditoria** (perfil de acesso: Auditoria · Ver). Escolhe o fornecedor pelo CNPJ e cruza, nota a nota, as notas
-fiscais de compra dele (receptor da SSCrop) com os **recebimentos de insumos** lançados na SSCrop
-(`/agro_input_receipts`: entrada física no estoque de um item de compra, com o nº da NF no documento).
+Aba **Auditoria** (perfil de acesso: Auditoria · Ver). Cruza, nota a nota, as notas fiscais de compra dos fornecedores
+de insumo (receptor da SSCrop) com os **recebimentos de insumos** lançados na SSCrop (`/agro_input_receipts`: entrada
+física no estoque de um item de compra, com o nº da NF no documento). O objetivo é achar nota emitida sem entrada no
+estoque.
 
-- O fornecedor do recebimento é a pessoa do lançamento de despesa (o item da compra), pelo CNPJ: o nome do emitente no
-  receptor pode ser outro que o da pessoa na SSCrop (ex.: notas da Mosaic Potássio, pessoa "STRATOS LTDA", mesmo CNPJ).
-- **Alerta no topo** (sem escolher fornecedor): todas as notas de compra dos fornecedores de insumo (com compra de
-  insumo lançada ou recebimento de insumo) emitidas sem recebimento na SSCrop, com há quantos dias e se a despesa da
-  nota foi lançada como insumo (o sinal mais forte); aba com as de quantidade diferente. Clicar abre o fornecedor.
-- Situação de cada nota: recebida, quantidade diferente (mostra a diferença em kg e %), unidade a conferir (diferença
-  acima de 20%: unidades que não se comparam), recebimento conjunto (um recebimento com várias NFs), despesa que não é
-  insumo (a nota foi lançada como despesa de outro tipo: não entra no estoque) ou sem recebimento. O recebimento que
-  aponta o item da despesa lançada a partir da nota também conta, mesmo com outro nº no documento; recebimento em t
-  para nota em kg (ou o contrário) é convertido. Tonelada (TO) da nota vira kg. Recebimentos do fornecedor que não
-  citam nenhuma nota dele aparecem em "Recebido sem nota".
-- Notas cujo CFOP não é compra (remessa por conta e ordem x.923, bonificação x.910...) aparecem separadas e não
-  entram nos totais.
-- "Compras de insumo lançadas na SSCrop": quantidade comprada em cada item de insumo do fornecedor (ex.: o contrato) ×
-  o já recebido e o saldo a receber.
-- Filtro de safra (período de emissão da nota), aberto na safra atual (a padrão da SSCrop, senão a que contém hoje); vale também para o alerta. "Período livre" para datas à mão.
-- Planilha (CSV) com o cruzamento.
+- **Cartões no topo**, clicáveis, um por situação, com nº de notas e valor: **sem recebimento** (o alerta; aberto por
+  padrão, da mais antiga para a mais nova, com há quantos dias), quantidade diferente, recebida pelo pedido, recebido
+  sem nota e recebida. Em "Outras situações": recebimento conjunto, unidade a conferir, despesa que não é insumo e
+  "não é compra"; e "Todas as notas de compra".
+- Filtros: safra (período de emissão; abre na safra atual: a padrão da SSCrop, senão a que contém hoje), fornecedor
+  (nome ou CNPJ) e busca (NF, produto, documento, pedido). Filtros, fornecedor e nota aberta ficam no endereço: o link
+  copiado abre a mesma visão.
+- Clicar numa nota abre o **dossiê**: a conclusão em palavras, os dados da nota (chave de acesso com copiar e consulta
+  na SEFAZ), os itens, os recebimentos ligados e **como** foram ligados (nº da NF ou despesa da nota, mesma quantidade,
+  saldo do pedido) e o pedido de compra (comprado × recebido × saldo). ‹ › ou as setas do teclado passam de nota; Esc fecha.
+- Fornecedor escolhido: CNPJ, o nome da pessoa na SSCrop (pode ser outro: notas da Mosaic Potássio, pessoa
+  "STRATOS LTDA", mesmo CNPJ) e as compras de insumo lançadas (ex.: o contrato) com o já recebido e o saldo a receber.
+- Regras: o recebimento que aponta o item da despesa lançada a partir da nota também conta, mesmo com outro nº no
+  documento; tonelada vira kg e recebimento em t para nota em kg (ou o contrário) é convertido; diferença acima de 20%
+  vira "unidade a conferir". Nota lançada como despesa de outro tipo (não insumo) não entra no estoque.
+- **Pelo pedido**: recebimento lançado com o nº do pedido, sem o da NF. Primeiro pela mesma quantidade (recebida de 15
+  dias antes a 120 depois da emissão); depois pelo saldo recebido em cada item de pedido, para as notas do mesmo
+  produto emitidas até 15 dias depois do último recebimento. Fica separado das recebidas: conferir.
+- CFOP que não é compra (devolução x.201/x.202, remessa por conta e ordem x.923, bonificação x.910...) fica em
+  "não é compra", fora dos totais.
+- Planilha (CSV) da lista aberta, com a conclusão de cada nota.
 - Dados: `sscrop_recebimentos_insumos` (carga inteira a cada sincronização, ~20 s) e `sscrop_itens_compra` (itens dos
   lançamentos, vêm com `/debt_credits`; no dia a dia só os lançamentos alterados). O relatório
   `/reports/agro_input_receipts` não é usado: a paginação dele repete linhas e perde ~20% dos recebimentos.

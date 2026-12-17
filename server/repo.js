@@ -806,7 +806,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
    */
   const auditoriaRecebimentos = () => q(`SELECT r.id, r.data, r.quantidade, r.quantidade_origem, r.doc_numero AS doc_recebimento,
       td.nome AS doc_recebimento_tipo, pe.nome AS ponto_estoque, t.nome AS insumo, p.nome AS fornecedor, p.documento AS fornecedor_doc,
-      f.nome AS fazenda, sa.nome AS safra, r.item_id, i.lancamento_id
+      f.nome AS fazenda, sa.nome AS safra, r.item_id, i.lancamento_id, l.doc_numero AS doc_compra
     FROM sscrop_recebimentos_insumos r
       LEFT JOIN sscrop_itens_compra i ON i.id = r.item_id AND i.excluido_em IS NULL
       LEFT JOIN sscrop_lancamentos l ON l.id = i.lancamento_id
@@ -827,7 +827,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
   /** Compras de insumo (itens de lançamento de despesa com insumo) das pessoas: quantidade comprada e o recebido. */
   function auditoriaCompras(pessoaIds) {
     if (!pessoaIds.length) return Promise.resolve([]);
-    return q(`SELECT i.id, i.lancamento_id, i.quantidade, i.valor, i.recebido, t.nome AS insumo, l.data, l.doc_numero, l.moeda_id, l.cotacao, sa.nome AS safra, f.nome AS fazenda
+    return q(`SELECT i.id, i.lancamento_id, i.quantidade, i.valor, i.recebido, t.nome AS insumo, l.data, l.doc_numero, l.moeda_id, l.cotacao, l.pessoa_id, sa.nome AS safra, f.nome AS fazenda
       FROM sscrop_itens_compra i JOIN sscrop_lancamentos l ON l.id = i.lancamento_id AND l.excluido_em IS NULL
         JOIN sscrop_tipos_despesa t ON t.id = i.tipo_id AND t.tipo_sistema = 'I'
         LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id LEFT JOIN sscrop_fazendas f ON f.id = l.fazenda_id
@@ -840,7 +840,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     const cond = ['excluido_em IS NULL', "tipo = 'nfe'", `${DOC_LIMPO} IN (${docs.map(() => '?').join(',')})`]; const params = [...docs];
     if (de) { cond.push('emissao >= ?'); params.push(de); }
     if (ate) { cond.push('emissao <= ?'); params.push(ate); }
-    const notas = await q(`SELECT chave, id_sscrop, numero, serie, emissao, fornecedor, fornecedor_doc, destinatario, destinatario_doc, valor_total
+    const notas = await q(`SELECT chave, id_sscrop, numero, serie, chave_acesso, emissao, fornecedor, fornecedor_doc, destinatario, destinatario_doc, valor_total
       FROM sscrop_notas_compra WHERE ${cond.join(' AND ')} ORDER BY emissao, numero`, params);
     if (!notas.length) return { notas, itens: [], lancamentos: [] };
     const itens = await q(`SELECT nota_chave, descricao, cfop, unidade, quantidade, valor_total FROM sscrop_notas_itens

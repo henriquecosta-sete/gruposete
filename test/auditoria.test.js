@@ -22,12 +22,14 @@ test('cruzamento nota a nota: recebida, diferente, sem recebimento, remessa e re
     { chave: 'b', numero: '82687', emissao: '2026-10-24', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '121506.12' },
     { chave: 'c', numero: '82473', emissao: '2026-10-20', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '122331.90' },
     { chave: 'd', numero: '68736', emissao: '2025-11-14', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '100740.68' },
+    { chave: 'e', numero: '8725', emissao: '2026-10-27', fornecedor: 'Mosaic', destinatario: 'Tomas', valor_total: '13300' },
   ];
   const itens = [
     { nota_chave: 'a', descricao: 'KCL', cfop: '6101', unidade: 'TO', quantidade: '47.329' },
     { nota_chave: 'b', descricao: 'KCL', cfop: '6101', unidade: 'TO', quantidade: '48.557' },
     { nota_chave: 'c', descricao: 'KCL', cfop: '6101', unidade: 'TO', quantidade: '48.887' },
     { nota_chave: 'd', descricao: 'FERT', cfop: '6923', unidade: 'TO', quantidade: '49.586' },
+    { nota_chave: 'e', descricao: 'SOJA GRAOS', cfop: '5201', unidade: 'KG', quantidade: '7980' },
   ];
   const recebimentos = [
     { id: 1, data: '2026-10-08', doc_recebimento: '81554', quantidade: '47329.0' },
@@ -36,15 +38,16 @@ test('cruzamento nota a nota: recebida, diferente, sem recebimento, remessa e re
   ];
   const r = cruzarInsumos({ notas, itens, recebimentos });
   const sit = Object.fromEntries(r.linhas.map((l) => [l.numero, l.situacao]));
-  assert.deepEqual(sit, { 81554: 'ok', 82687: 'diferenca', 82473: 'sem_recebimento', 68736: 'sem_recebimento' });
+  assert.deepEqual(sit, { 81554: 'ok', 82687: 'diferenca', 82473: 'sem_recebimento', 68736: 'sem_recebimento', 8725: 'sem_recebimento' });
   assert.equal(r.linhas.find((l) => l.numero === '82687').diferenca, 163);
   assert.equal(r.linhas.find((l) => l.numero === '68736').compra, false); // remessa por conta e ordem
+  assert.equal(r.linhas.find((l) => l.numero === '8725').compra, false); // devolução: o fornecedor devolvendo o que comprou da fazenda
   assert.deepEqual(r.sem_nota.map((x) => x.id), [3]);
   assert.equal(r.totais.notas, 3); // só compra
   assert.equal(r.totais.pendentes, 1);
   assert.equal(r.totais.quantidade_pendente, 48887);
   assert.equal(r.totais.recebido, 47329 + 48720);
-  assert.equal(r.totais.outras, 1);
+  assert.equal(r.totais.outras, 2);
   assert.equal(r.totais.unidade, 'kg');
 });
 
@@ -118,4 +121,26 @@ test('despesa lançada pela nota: não insumo sai do alerta; recebimento no item
   assert.equal(r.linhas[1].escala, 'recebimento em t, nota em kg');
   assert.equal(r.linhas[4].despesa.insumo, true); // lançada como insumo e sem entrada: o alerta mais forte
   assert.equal(r.totais.pendentes, 1);
+});
+
+test('recebimento lançado pelo pedido: casa pela quantidade, depois pelo saldo do item do mesmo produto', () => {
+  const nota = (chave, numero, prod, qtd, emissao = '2026-01-10') => [{ chave, numero, emissao, fornecedor: 'NORTOX SA', valor_total: '1' },
+    { nota_chave: chave, descricao: prod, cfop: '5102', unidade: 'LT', quantidade: String(qtd) }];
+  const ns = [nota('a', '10', 'SPARTAN IBC', 16000), nota('b', '11', 'SPARTAN IBC', 16000), nota('c', '12', 'SPARTAN IBC', 16000), nota('d', '13', 'CLORFENAPIR NORTOX', 1500), nota('e', '14', 'OUTRO', 777)];
+  const recebimentos = [
+    { id: 1, item_id: 5, lancamento_id: 50, doc_compra: '40222', insumo: 'Spartan', data: '2026-02-01', doc_recebimento: '40222', quantidade: '20000' },
+    { id: 2, item_id: 6, lancamento_id: 50, doc_compra: '40222', insumo: 'Spartan', data: '2026-02-01', doc_recebimento: '40222', quantidade: '12000' },
+    { id: 3, item_id: 7, lancamento_id: 51, doc_compra: '9', insumo: 'Trifluralina Nortox', data: '2026-02-01', doc_recebimento: 'EMPRESTIMO', quantidade: '1400' },
+    { id: 4, item_id: 8, lancamento_id: 52, doc_compra: '8', insumo: 'Qualquer', data: '2026-01-20', doc_recebimento: 'ROMANEIO', quantidade: '777' },
+  ];
+  const r = cruzarInsumos({ notas: ns.map((x) => x[0]), itens: ns.map((x) => x[1]), recebimentos });
+  const l = Object.fromEntries(r.linhas.map((x) => [x.numero, x]));
+  assert.equal(l[14].situacao, 'pelo_pedido'); assert.equal(l[14].rastreio, 'quantidade'); // mesma quantidade exata
+  assert.equal(l[10].recebido, 16000); assert.equal(l[10].rastreio, 'pedido');
+  assert.equal(l[11].recebido, 16000); assert.equal(l[11].rastreio, 'pedido'); // 4000 do 1º item + 12000 do 2º
+  assert.equal(l[12].situacao, 'sem_recebimento'); // o saldo acabou
+  assert.equal(l[13].situacao, 'sem_recebimento'); // "NORTOX" é o fornecedor, não o produto
+  assert.deepEqual(r.sem_nota.map((x) => x.id), [3]);
+  assert.equal(r.totais.pendentes, 2);
+  assert.equal(r.totais.pelo_pedido, 3);
 });

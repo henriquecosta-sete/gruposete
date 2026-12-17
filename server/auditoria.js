@@ -49,6 +49,75 @@ function ajustarEscala(recebido, qtd) {
  * é insumo: não entra em estoque). A nota também conta como recebida quando o recebimento aponta o item da despesa
  * lançada a partir dela, mesmo com outro nº no documento.
  */
+const PALAVRAS_GENERICAS = new Set(['SEMENTE', 'SEMENTES', 'FERTILIZANTE', 'FERTILIZANTES', 'MINERAL', 'SIMPLES', 'GRAOS', 'ADUBO', 'PRODUTO', 'INSUMO', 'STANDARD', 'GRANSETE']);
+/** Palavras do nome do insumo na SSCrop que identificam o produto na descrição da nota ("Spartan" → "GRANSETE SPARTAN IBC"). */
+const palavras = (t) => norm(t).split(/[^A-Z0-9]+/).filter((p) => p.length >= 4 && !PALAVRAS_GENERICAS.has(p));
+/** O insumo aparece na descrição da nota? (as palavras do nome do fornecedor, ex. "NORTOX", não contam) */
+const mesmoProduto = (insumo, produtos, emitente = '') => {
+  const doFornecedor = new Set(palavras(emitente));
+  const alvo = ` ${norm(produtos.join(' ')).replace(/[^A-Z0-9]+/g, ' ')} `;
+  return palavras(insumo).filter((p) => !doFornecedor.has(p)).some((p) => alvo.includes(` ${p} `));
+};
+const diasEntre = (a, b) => (new Date(`${b}T12:00:00`) - new Date(`${a}T12:00:00`)) / 864e5;
+const recebimentoLinha = (r, como) => ({ id: r.id, data: r.data, quantidade: Number(r.quantidade) || 0, quantidade_origem: r.quantidade_origem == null ? null : Number(r.quantidade_origem),
+  insumo: r.insumo, ponto_estoque: r.ponto_estoque, fazenda: r.fazenda, safra: r.safra, documento: r.doc_recebimento, pedido: r.doc_compra || null, como });
+
+/**
+ * Recebimento lançado pelo pedido (sem o nº da NF no documento): liga às notas ainda sem recebimento do fornecedor.
+ * 1) pela quantidade: um recebimento com a mesma quantidade da nota (até 0,5%), lançado de 15 dias antes a 120 dias
+ *    depois da emissão; com o mesmo produto, ou quantidade exata;
+ * 2) pelo pedido: o que sobra recebido em cada pedido (item de compra) vai para as notas do mesmo produto, na ordem
+ *    da emissão, enquanto houver saldo (a última pode ficar parcial).
+ * A nota fica "pelo_pedido" (sai do alerta, para conferir) com o pedido e o recebimento à vista.
+ */
+function rastrearPeloPedido(linhas, livres, usados) {
+  const pendentes = () => linhas.filter((l) => l.compra && l.situacao === 'sem_recebimento');
+  const marcar = (l, recs, recebido, como) => {
+    l.situacao = 'pelo_pedido'; l.rastreio = como; l.recebido = recebido; l.diferenca = recebido - l.quantidade;
+    l.recebimentos = recs.map((r) => recebimentoLinha(r, como));
+  };
+  // 1) quantidade
+  for (const l of pendentes()) {
+    if (!l.quantidade) continue;
+    const cand = livres.filter((r) => !usados.has(r.id) && l.emissao && r.data && diasEntre(l.emissao, r.data) >= -15 && diasEntre(l.emissao, r.data) <= 120)
+      .map((r) => ({ r, q: ajustarEscala(Number(r.quantidade) || 0, l.quantidade).recebido }))
+      .filter(({ r, q }) => { const d = Math.abs(q - l.quantidade); return d <= TOLERANCIA || (d <= l.quantidade * 0.005 && mesmoProduto(r.insumo, l.produtos, l.emitente)); })
+      .sort((a, b) => Math.abs(diasEntre(l.emissao, a.r.data)) - Math.abs(diasEntre(l.emissao, b.r.data)));
+    if (!cand.length) continue;
+    usados.add(cand[0].r.id);
+    marcar(l, [cand[0].r], cand[0].q, 'quantidade');
+  }
+  // 2) saldo de cada item do pedido (um insumo); data fora do razoável (digitada errada) não serve de referência
+  const hoje = new Date().toLocaleDateString('sv-SE');
+  const porItem = new Map();
+  for (const r of livres) if (!usados.has(r.id) && r.item_id != null) { const k = String(r.item_id); if (!porItem.has(k)) porItem.set(k, []); porItem.get(k).push(r); }
+  for (const recs of porItem.values()) {
+    let saldo = recs.reduce((a, r) => a + (Number(r.quantidade) || 0), 0);
+    const datas = recs.map((r) => r.data).filter((d) => d && d >= '2000-01-01' && d <= hoje).sort();
+    if (!datas.length) continue;
+    const [primeira, ultima] = [datas[0], datas.at(-1)];
+    // a nota vem antes (ou até 15 dias depois) do último recebimento e no máximo 1 ano antes do primeiro
+    const abertas = linhas.filter((l) => l.compra && (l.situacao === 'sem_recebimento' || l.rastreio === 'pedido_parcial'));
+    const notas = abertas.filter((l) => l.quantidade && l.emissao && mesmoProduto(recs[0].insumo, l.produtos, l.emitente)
+      && diasEntre(ultima, l.emissao) <= 15 && diasEntre(l.emissao, primeira) <= 365)
+      .sort((a, b) => (b.rastreio === 'pedido_parcial') - (a.rastreio === 'pedido_parcial') || String(a.emissao).localeCompare(String(b.emissao)));
+    let usou = false;
+    for (const l of notas) {
+      if (saldo <= TOLERANCIA) break;
+      const ja = l.rastreio === 'pedido_parcial' ? l.recebido : 0;
+      const falta = l.quantidade - ja;
+      const vai = Math.min(saldo, falta);
+      const anteriores = ja ? l.recebimentos : [];
+      marcar(l, [], ja + vai, 'pedido');
+      l.recebimentos = [...anteriores, ...recs.map((r) => recebimentoLinha(r, 'pedido'))];
+      if (vai < falta - TOLERANCIA) l.rastreio = 'pedido_parcial';
+      saldo -= vai;
+      usou = true;
+    }
+    if (usou) recs.forEach((r) => usados.add(r.id));
+  }
+}
+
 function cruzarInsumos({ notas, itens, recebimentos, lancamentos = [] }) {
   const lancDa = new Map();
   for (const l of lancamentos) { const k = String(l.nfe_id); if (!lancDa.has(k)) lancDa.set(k, []); lancDa.get(k).push(l); }
@@ -83,15 +152,16 @@ function cruzarInsumos({ notas, itens, recebimentos, lancamentos = [] }) {
     else if (Math.abs(diferenca) <= TOLERANCIA) situacao = 'ok';
     else situacao = qtd && Math.abs(diferenca / qtd) > LIMITE_UNIDADE ? 'unidade' : 'diferenca';
     return {
-      chave: n.chave, numero: n.numero, serie: n.serie, emissao: n.emissao, emitente: n.fornecedor, destinatario: n.destinatario,
+      chave: n.chave, numero: n.numero, serie: n.serie, chave_acesso: n.chave_acesso || null, emissao: n.emissao, emitente: n.fornecedor, destinatario: n.destinatario,
+      itens: its.map((i) => ({ descricao: i.descricao, cfop: i.cfop, unidade: i.unidade, quantidade: Number(i.quantidade) || 0, valor: i.valor_total == null ? null : Number(i.valor_total) })),
       valor: Number(n.valor_total) || 0, produtos: [...new Set(its.map((i) => i.descricao).filter(Boolean))],
-      cfop: cfops.join(', '), natureza: nat.grupo, compra: nat.financeiro !== false, quantidade: qtd, unidade: un,
+      cfop: cfops.join(', '), natureza: nat.grupo, compra: nat.financeiro !== false && nat.grupo !== 'Devolução', quantidade: qtd, unidade: un,
       recebido: recs.length ? recebido : null, diferenca, situacao, escala,
       despesa: !lancada ? null : { insumo, tipos: [...new Set(lancs.map((l) => l.tipo_nome).filter(Boolean))] },
-      recebimentos: recs.map((r) => ({ id: r.id, data: r.data, quantidade: Number(r.quantidade) || 0, quantidade_origem: r.quantidade_origem == null ? null : Number(r.quantidade_origem),
-        insumo: r.insumo, ponto_estoque: r.ponto_estoque, fazenda: r.fazenda, safra: r.safra, documento: r.doc_recebimento })),
+      recebimentos: recs.map((r) => recebimentoLinha(r, 'nf')),
     };
   });
+  rastrearPeloPedido(linhas, recebimentos.filter((r) => !usados.has(r.id)), usados);
   const semNota = recebimentos.filter((r) => !usados.has(r.id)).map((r) => ({
     id: r.id, data: r.data, insumo: r.insumo, fornecedor: r.fornecedor, quantidade: Number(r.quantidade) || 0, documento: r.doc_recebimento,
     documento_tipo: r.doc_recebimento_tipo, ponto_estoque: r.ponto_estoque, fazenda: r.fazenda, safra: r.safra,
@@ -101,7 +171,9 @@ function cruzarInsumos({ notas, itens, recebimentos, lancamentos = [] }) {
   const compras = linhas.filter((l) => l.compra);
   const pend = compras.filter((l) => l.situacao === 'sem_recebimento');
   const dif = compras.filter((l) => l.situacao === 'diferenca');
+  const pedido = compras.filter((l) => l.situacao === 'pelo_pedido');
   const totais = {
+    pelo_pedido: pedido.length,
     notas: compras.length, quantidade: soma(compras, (l) => l.quantidade), valor: soma(compras, (l) => l.valor),
     recebido: soma(compras, (l) => l.recebido), pendentes: pend.length, quantidade_pendente: soma(pend, (l) => l.quantidade), valor_pendente: soma(pend, (l) => l.valor),
     diferencas: dif.length, quantidade_diferenca: soma(dif, (l) => l.diferenca),
