@@ -469,8 +469,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const cab = { tipo: b.tipo, prioridade: b.prioridade, fazenda_id: Number(b.fazenda_id) || null, safra_id: Number(b.safra_id) || null,
       ponto_estoque_id: b.tipo === 'estoque' ? Number(b.ponto_estoque_id) || null : null, necessidade_em: b.necessidade_em || null, observacao: txt(b.observacao, 2000),
       imobilizado_id: null, imobilizado_codigo: null, imobilizado_descricao: null };
-    // aplicação direta: o imobilizado (máquina) do cadastro da SSCrop; guarda código e descrição do momento
-    if (b.tipo === 'aplicacao' && b.imobilizado_id) {
+    // o imobilizado (máquina) do cadastro da SSCrop; guarda código e descrição do momento. Aplicação direta: onde será
+    // aplicado; estoque: opcional, a máquina de uso (vai para a cotação, o mapa, o pedido e o romaneio do mesmo jeito)
+    if (b.imobilizado_id) {
       const m = await repo.maquina(Number(b.imobilizado_id));
       if (!m) return res.status(400).json({ error: 'Imobilizado não encontrado no cadastro de máquinas.' });
       Object.assign(cab, { imobilizado_id: m.id, imobilizado_codigo: m.codigo, imobilizado_descricao: m.descricao });
@@ -744,7 +745,7 @@ ${quadroMaquina(maq)}${obsGeral(s.observacao)}
       ['Solicitação', F.numeroFmt('SC', s.numero)], ['Solicitante', s.solicitante || '–'], ['Local de uso', nomeDe('fazendas', s.fazenda_id) || '–'],
       ['Safra', s.safra_id ? nomeDe('safras', s.safra_id) || '–' : '–'], ['Tipo', F.TIPOS[s.tipo] || s.tipo], ['Prioridade', F.PRIORIDADES[s.prioridade] || s.prioridade],
       ['Necessário até', s.necessidade_em ? dataBr(s.necessidade_em) : '–'], ['Comprador', comprador?.nome || '–'],
-      s.tipo === 'aplicacao' && ['Equipamento', maq ? [maq.codigo, maq.descricao].filter(Boolean).join(' · ') : '–'],
+      (s.tipo === 'aplicacao' || maq) && [s.tipo === 'aplicacao' ? 'Equipamento' : 'Máquina de uso', maq ? [maq.codigo, maq.descricao].filter(Boolean).join(' · ') : '–'],
     ].filter(Boolean).map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('');
     const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
     const assin = (titulo, nome) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div><div class="assin-l"></div>
@@ -752,7 +753,7 @@ ${quadroMaquina(maq)}${obsGeral(s.observacao)}
 
     res.type('html').send(pagina(`Mapa de cotações ${F.numeroFmt('CT', c.numero)}`, `<style>@page{size:A4 landscape;margin:9mm}
 @media print{body{margin:0}}body{font-size:12px}h1{font-size:19px;margin:0}.sub{margin:2px 0 8px}
-.info{display:grid;grid-template-columns:repeat(${s.tipo === 'aplicacao' ? 9 : 8},auto);gap:4px 18px;justify-content:start;border-top:1px solid #c9d2cb;border-bottom:1px solid #c9d2cb;padding:6px 0;margin:6px 0 8px;font-size:12px}
+.info{display:grid;grid-template-columns:repeat(${s.tipo === 'aplicacao' || maq ? 9 : 8},auto);gap:4px 18px;justify-content:start;border-top:1px solid #c9d2cb;border-bottom:1px solid #c9d2cb;padding:6px 0;margin:6px 0 8px;font-size:12px}
 .info b{display:block;font-size:9.5px;color:#5f6b63;text-transform:uppercase;letter-spacing:.05em}
 .obsm{font-size:12px;margin:0 0 8px;padding:5px 10px;background:#fff8e1;border-left:3px solid #e0a800;border-radius:4px}
 .cards{display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:10px;margin:8px 0 10px;page-break-inside:avoid}
@@ -1103,7 +1104,9 @@ ${assin('Comprador', comprador?.nome)}${assin('Aprovador', '')}</div>`));
       const [s, itens, c] = await Promise.all([repo.solicitacoes.obter(alvoId), repo.solicitacoes.itens(alvoId), cadP]);
       if (!s) return null;
       cad = c;
-      const equip = s.tipo === 'aplicacao' ? (await equipamento(s)) || { rotulo: 'Equipamento', valor: '–', largo: true } : null;
+      const eq = await equipamento(s);
+      // aplicação direta: sempre mostra o equipamento; estoque: a máquina de uso, se foi escolhida (opcional)
+      const equip = s.tipo === 'aplicacao' ? eq || { rotulo: 'Equipamento', valor: '–', largo: true } : eq && { ...eq, rotulo: 'Máquina de uso' };
       return { tipo, s, emAprovacao: s.status === 'em_aprovacao', codigo: F.numeroFmt('SC', s.numero), titulo: `Aprovação da solicitação ${F.numeroFmt('SC', s.numero)}`,
         secao: 'Solicitação · itens', sub: `${itens.length} ${itens.length === 1 ? 'item' : 'itens'}`,
         decisao: s.aprovado_por ? { status: s.status, quem: s.aprovador, em: s.aprovado_em } : null,
@@ -1674,7 +1677,8 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const ponto = (cad.pontos_estoque || []).find((x) => String(x.id) === String(sol.ponto_estoque_id));
     const fazenda = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));
     if (sol.tipo === 'estoque') {
-      return { texto: ['Estoque', ponto ? ponto.nome : '(ponto não informado)', fazenda && fazenda.nome].filter(Boolean).join(' · '), noDestino: false };
+      const uso = sol.imobilizado_codigo ? `uso: ${sol.imobilizado_codigo} · ${sol.imobilizado_descricao || ''}` : null;
+      return { texto: ['Estoque', ponto ? ponto.nome : '(ponto não informado)', fazenda && fazenda.nome, uso].filter(Boolean).join(' · '), noDestino: false };
     }
     const maq = sol.imobilizado_codigo ? `${sol.imobilizado_codigo} · ${sol.imobilizado_descricao || ''}` : null;
     return { texto: ['Aplicação direta', maq, fazenda && fazenda.nome].filter(Boolean).join(' · '), noDestino: false };

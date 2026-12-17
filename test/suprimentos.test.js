@@ -923,6 +923,16 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const fT = (await chamar('adm', 'POST', `/cotacoes/${cotT}/fornecedores`, { nome: 'Forn T' })).corpo.id;
     const gT = lerXlsx((await chamar('adm', 'GET', `/cotacoes/${cotT}/planilha?fornecedor=${fT}`)).corpo).flat().map(String);
     assert.ok(gT.includes('Item A') && gT.includes('Item C') && !gT.includes('Item B'));
+    // estoque com a máquina de uso (opcional): guarda a máquina como na aplicação direta; sem ela, também vale
+    const est = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', ponto_estoque_id: 1, imobilizado_id: 197708, itens: [{ descricao: 'Filtro', quantidade: 2 }] });
+    const dest = (await chamar('sol', 'GET', `/solicitacoes/${est.corpo.id}`)).corpo;
+    assert.deepEqual([dest.solicitacao.tipo, dest.imobilizado.codigo, dest.solicitacao.imobilizado_descricao], ['estoque', 'IMOB0036', 'PLANTADEIRA MOMENTUM 30F']);
+    const est2 = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', itens: [{ descricao: 'Filtro', quantidade: 2 }] });
+    assert.equal((await chamar('sol', 'GET', `/solicitacoes/${est2.corpo.id}`)).corpo.imobilizado, null);
+    for (const x of [est, est2]) {
+      const cod = (await chamar('sol', 'GET', `/solicitacoes/${x.corpo.id}`)).corpo.solicitacao.codigo;
+      assert.equal((await chamar('sol', 'POST', `/solicitacoes/${x.corpo.id}/excluir`, { confirmacao: cod })).status, 200);
+    }
   } finally {
     srv.close();
     await db.close();

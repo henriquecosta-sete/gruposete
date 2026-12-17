@@ -147,7 +147,7 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
     if (!itens.length) { setErro('Inclua pelo menos um item.'); return; }
     setSalvando(true);
     try {
-      const r = await postar('/solicitacoes', { ...cab, imobilizado_id: cab.tipo === 'aplicacao' && imob ? imob.id : null, id: inicial?.solicitacao?.id, enviar, itens });
+      const r = await postar('/solicitacoes', { ...cab, imobilizado_id: imob ? imob.id : null, id: inicial?.solicitacao?.id, enviar, itens });
       aoSalvar(r.id);
     } catch (e) { setErro(e.message); } finally { setSalvando(false); }
   };
@@ -194,11 +194,10 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
         )}
       </div>
 
-      {cab.tipo === 'aplicacao' && (
-        <div style={{ ...rotulo, gap: 8, marginBottom: 20 }}>Imobilizado · máquina onde será aplicado
-          <CampoImobilizado valor={imob} aoMudar={setImob} />
-        </div>
-      )}
+      <div style={{ ...rotulo, gap: 8, marginBottom: 20 }}>{cab.tipo === 'aplicacao' ? 'Imobilizado · máquina onde será aplicado'
+        : <span>Máquina de uso <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: COR.suave }}>(opcional: os dados da máquina seguem na cotação, no mapa e no pedido)</span></span>}
+        <CampoImobilizado valor={imob} aoMudar={setImob} />
+      </div>
 
       <div style={{ ...rotulo, gap: 8, position: 'relative', marginBottom: 14 }}>Itens da solicitação
         <CampoBusca ref={refBusca} placeholder="Procurar no cadastro da SSCrop: nome, código ou fabricante" value={busca}

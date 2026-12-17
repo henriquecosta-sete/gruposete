@@ -47,7 +47,7 @@ function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
     ['Local de uso', nome('fazendas', sol.fazenda_id) || '–'],
     sol.safra_id && ['Safra', nome('safras', sol.safra_id)],
     sol.tipo === 'estoque' && ['Ponto de estoque', nome('pontos_estoque', sol.ponto_estoque_id) || '–'],
-    sol.tipo === 'aplicacao' && ['Equipamento', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
+    (sol.tipo === 'aplicacao' || imobilizado) && [sol.tipo === 'aplicacao' ? 'Equipamento' : 'Máquina de uso', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
     ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
     ['Solicitante', sol.solicitante || '–'],
     sol.aprovador_vinculado && ['Aprovador', sol.aprovador_vinculado.nome],

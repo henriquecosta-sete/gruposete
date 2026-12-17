@@ -154,6 +154,9 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    Item que a direção **não autoriza** (caro demais, por exemplo): "Não autorizar" no mapa, com o motivo obrigatório.
    Ele sai das linhas, dos totais e da escolha, não entra em nenhum pedido e aparece em "Itens fora da compra" (na
    tela e no mapa em PDF); até gerar os pedidos, dá para autorizar de novo.
+   **Máquina de uso no estoque** (opcional): na solicitação de Estoque dá para escolher a máquina do cadastro; ela segue
+   como na aplicação direta (código, descrição, marca, chassi, ano) na aprovação, na planilha e na cotação impressa, no
+   mapa, no pedido impresso e no romaneio, e no destino ("Estoque · ponto · fazenda · uso: máquina").
    **Observações em todas as etapas**: a observação de cada item e a geral da solicitação aparecem na cotação (tela,
    planilha do fornecedor, junto da descrição, e cotação impressa), no mapa (tela e PDF), no pedido (tela, impressão e
    e-mail/página de aprovação), no recebimento e no romaneio (janela e impresso). O item do pedido guarda a observação
