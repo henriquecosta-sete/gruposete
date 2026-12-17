@@ -43,6 +43,7 @@ function Trilha({ etapas, atual, status }) {
 function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
   const campos = [
     ['Prioridade', <EtiquetaPrioridade p={sol.prioridade} />],
+    ['Situação', <EtiquetaStatus st={sol.status} />],
     ['Tipo', TIPO_NOME[sol.tipo] || sol.tipo],
     ['Local de uso', nome('fazendas', sol.fazenda_id) || '–'],
     sol.safra_id && ['Safra', nome('safras', sol.safra_id)],
@@ -51,6 +52,9 @@ function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
     ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
     ['Solicitante', sol.solicitante || '–'],
     sol.aprovador_vinculado && ['Aprovador', sol.aprovador_vinculado.nome],
+    // a decisão já tomada (não a anterior, se voltou a aprovação): quando e, se não foi o aprovador vinculado, por quem
+    sol.aprovado_em && !['em_aprovacao', 'rascunho'].includes(sol.status) && [sol.status === 'reprovada' ? 'Reprovada em' : 'Aprovada em',
+      `${new Date(sol.aprovado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${sol.aprovador && sol.aprovador !== sol.aprovador_vinculado?.nome ? ` · ${sol.aprovador}` : ''}`],
     trocaComprador ? ['Comprador', trocaComprador] : sol.comprador && ['Comprador', sol.comprador],
     sol.origem_numero && ['Origem', `Recotação de itens da ${sol.origem_numero}`],
   ].filter(Boolean);
