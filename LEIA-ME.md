@@ -569,7 +569,8 @@ o `api/index.js`.
   sessão, a tela pede e-mail e senha; as rotas respondem 401.
 - **Telas pelo perfil de acesso** (tela **Usuários** do menu, só para o administrador): Lavouras (ver; editar = apontar a colheita),
   Contratos, Compras e Financeiro (editar = reclassificar a safra); a tela Suprimentos aparece para quem tem alguma parte dela no
-  perfil. O **administrador** vê tudo e é o único que sincroniza.
+  perfil. O **administrador** vê tudo. O botão **Sincronizar agora** aparece para quem tem
+  "Sincronizar com a SSCrop" (editar) no perfil, e sempre para o administrador.
 - **Sincronização**: o botão e o cron diário da Vercel (`/api/cron/sincronizar`, 9h UTC = 6h em Brasília) fazem só a
   carga do dia a dia (cerca de 2 min; a função tem até 300 s). A carga completa (7 a 30 min) e o download dos XML das
   notas não cabem numa função: rodam pelo `npm run dev`, que grava no mesmo Supabase.

@@ -7,8 +7,8 @@
  * - Login obrigatório: os usuários do fluxo de compras (tela Suprimentos › Usuários), pelo cookie de sessão dele.
  *   Sem sessão, só as rotas de login de Suprimentos (/sup/sessao, /sup/entrar...) respondem; o resto devolve 401.
  * - Papéis por tela: lavouras (Lavouras e apontar a colheita), comercial (Contratos), financeiro (Compras e Financeiro,
- *   e reclassificar a safra); algum papel do fluxo de compras para ver Suprimentos. O administrador vê tudo e é o
- *   único que sincroniza.
+ *   e reclassificar a safra); algum papel do fluxo de compras para ver Suprimentos. O administrador vê tudo; o botão
+ *   Sincronizar aparece para quem tem "Sincronizar com a SSCrop" no perfil (e para o administrador).
  * - Sincronização: só a carga do dia a dia (cerca de 2 min; a função tem até 300 s). A carga completa leva de 7 a
  *   30 min e roda pelo `npm run dev`. O cron da Vercel (vercel.json) chama /api/cron/sincronizar uma vez por dia.
  */
@@ -40,7 +40,7 @@ async function montar() {
       // Sem sessão: Suprimentos tem o próprio login (e exige a sessão nas outras rotas dele)
       return req.path.startsWith('/sup/') ? { id: 'anonimo', nome: null, papeis: '' } : null;
     },
-    podeSincronizar: tem('admin'),
+    podeSincronizar: pode('sincronizacao', 'editar'), // perfil de acesso (o administrador sempre pode)
     podeVerLavouras: pode('lavouras', 'ver'),
     podeFecharTalhao: pode('lavouras', 'editar'),
     podeVerContratos: pode('contratos', 'ver'),

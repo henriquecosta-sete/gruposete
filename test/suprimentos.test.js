@@ -278,6 +278,11 @@ test('perfis de acesso: permissões, papéis que vêm delas e cadastro antigo', 
   const migrado = { papeis: 'comprador', perfis: '', permissoes: '' };
   assert.equal(F.tem(migrado, 'comprador'), false);
   assert.equal(F.pode({ papeis: 'admin', perfis: '' }, 'financeiro', 'editar'), true);
+  // botão Sincronizar: pela permissão do perfil (o administrador sempre)
+  assert.ok(F.TODAS_PERMISSOES.includes('sincronizacao.editar'));
+  assert.equal(F.pode({ papeis: '', perfis: 'p3', permissoes: 'sincronizacao.editar' }, 'sincronizacao', 'editar'), true);
+  assert.equal(F.pode(almox, 'sincronizacao', 'editar'), false);
+  assert.equal(F.pode({ papeis: 'admin', perfis: '' }, 'sincronizacao', 'editar'), true);
   // sem perfil (cadastro antigo): o que o papel fazia
   assert.equal(F.pode({ papeis: 'comprador' }, 'pedido_direto', 'incluir'), true);
   assert.equal(F.pode({ papeis: 'solicitante' }, 'pedido_direto', 'incluir'), false);
