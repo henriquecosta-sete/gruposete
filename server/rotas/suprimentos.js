@@ -1198,6 +1198,15 @@ ${r.tipo === 'solicitacao' && r.linhas.length > 1 ? `<div style="margin:4px 0 8p
 Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este e-mail.</p></div></body></html>`;
   }
 
+  /** Quem decide agora: com vínculo, só o aprovador da vez; sem vínculo (itens antigos), a regra antiga (papel e alçada). */
+  async function quemAprova(tipo, r) {
+    const todos = (await repo.usuarios.listar()).filter((u) => Number(u.ativo));
+    const daVez = tipo === 'solicitacao' ? todos.find((u) => u.id === r.s.solicitante_id)?.aprovador_sol_id : r.p.aprovador_atual_id;
+    return daVez ? todos.filter((u) => u.id === daVez) : todos.filter((u) => (tipo === 'solicitacao'
+      ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
+      : r.p.valor_brl != null && F.podeAprovarPedido(u, r.p.valor_brl)));
+  }
+
   /**
    * Envia o e-mail de aprovação para quem pode decidir: solicitação → aprovadores (menos quem pediu, salvo admin);
    * pedido → aprovadores de pedido com alçada para o valor. Um link por pessoa. Falha no envio não trava o fluxo.
@@ -1206,12 +1215,7 @@ Você também pode decidir pelo portal, na tela Suprimentos. Não encaminhe este
     try {
       const r = await resumoAprovacao(tipo, alvoId);
       if (!r || !r.emAprovacao) return { enviados: [], falhas: [] };
-      const todos = (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && /^\S+@\S+\.\S+$/.test(String(u.email || '')));
-      // com vínculo: só o aprovador da vez; sem vínculo (itens antigos): a regra antiga (papel e alçada)
-      const daVez = tipo === 'solicitacao' ? todos.find((u) => u.id === r.s.solicitante_id)?.aprovador_sol_id : r.p.aprovador_atual_id;
-      const quem = daVez ? todos.filter((u) => u.id === daVez) : todos.filter((u) => (tipo === 'solicitacao'
-        ? F.tem(u, 'aprovador') && (u.id !== r.s.solicitante_id || F.tem(u, 'admin'))
-        : r.p.valor_brl != null && F.podeAprovarPedido(u, r.p.valor_brl)));
+      const quem = (await quemAprova(tipo, r)).filter((u) => /^\S+@\S+\.\S+$/.test(String(u.email || '')));
       const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
       // Outlook: cartão com Aprovar/Reprovar em cima do e-mail (portal registrado na Microsoft): decide sem sair do
       // Outlook (os botões do e-mail abrem o navegador). OUTLOOK_CARTAO=nao desliga
@@ -1301,6 +1305,40 @@ textarea{width:100%;box-sizing:border-box;min-height:70px;border:1px solid #c9d2
     const r = await notificarAprovacao(req, 'pedido', p.id);
     if (r.enviados.length) await repo.historico.add(p.solicitacao_id, 'aprovacao_pedido', `Aprovação do pedido ${F.numeroFmt('PC', p.numero)} reenviada por e-mail para ${r.enviados.join(', ')}`, req.sup);
     return respostaReenvio(res, r);
+  }, 'comprador'));
+
+  /**
+   * Link de aprovação para copiar e mandar ao aprovador (WhatsApp, Teams...): a mesma página do link do e-mail (o quadro
+   * e os botões, que cabem no celular), sem enviar e-mail. Um link por aprovador da vez (decide como ele); vale 7 dias,
+   * uma vez. A decisão fica no histórico "pelo link". Quem pode: quem pode reenviar o e-mail.
+   */
+  async function linkAprovacao(req, tipo, alvoId, solId) {
+    const r = await resumoAprovacao(tipo, alvoId);
+    if (!r || !r.emAprovacao) return { status: 409, error: 'Não está em aprovação.' };
+    const quem = await quemAprova(tipo, r);
+    if (!quem.length) return { status: 409, error: 'Nenhum aprovador ativo para este item. Confira a tela Usuários.' };
+    const base = `${origemPortal(req)}${req.baseUrl}/sup/email/`;
+    const links = await Promise.all(quem.map(async (u) => {
+      const token = crypto.randomBytes(32).toString('base64url');
+      await repo.aprovacaoEmail.criar(hashToken(token), tipo, alvoId, u.id, 7, 'link');
+      return { nome: u.nome, link: base + token };
+    }));
+    await repo.historico.add(solId, tipo === 'pedido' ? 'aprovacao_pedido' : 'aprovacao',
+      `Link de aprovação${tipo === 'pedido' ? ` do pedido ${r.codigo}` : ''} copiado para ${links.map((x) => x.nome).join(', ')}`, req.sup);
+    return { codigo: r.codigo, titulo: r.titulo, total: r.total || null, links };
+  }
+  const responderLink = (res, r) => (r.error ? res.status(r.status).json({ error: r.error }) : res.json({ ok: true, ...r }));
+  router.post('/sup/solicitacoes/:id/link-aprovacao', logado(async (req, res) => {
+    const s = await repo.solicitacoes.obter(req.params.id);
+    if (!s) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    if (s.status !== 'em_aprovacao' || (s.solicitante_id !== req.sup.id && !F.tem(req.sup, 'admin'))) return res.status(403).json({ error: 'Só dá para copiar o link enquanto a solicitação está em aprovação (quem pediu ou o administrador).' });
+    return responderLink(res, await linkAprovacao(req, 'solicitacao', s.id, s.id));
+  }));
+  router.post('/sup/pedidos/:id/link-aprovacao', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    if (p.status !== 'em_aprovacao') return res.status(409).json({ error: 'Este pedido não está em aprovação.' });
+    return responderLink(res, await linkAprovacao(req, 'pedido', p.id, p.solicitacao_id));
   }, 'comprador'));
 
   /**
@@ -1408,8 +1446,9 @@ if (AUTO) decidirAoAbrir();
     const { acao, comentario, recusar } = req.body || {};
     const com = txt(comentario, 1000);
     const disp = F.descreverDispositivo(req.get('user-agent'));
-    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, 'e-mail', disp, recusar)
-      : await decidirPedido(l.r.p, l.u, acao, com, 'e-mail', disp);
+    const canal = l.t.canal === 'link' ? 'link' : 'e-mail';
+    const r = l.t.tipo === 'solicitacao' ? await decidirSolicitacao(l.t.alvo_id, l.u, acao, com, canal, disp, recusar)
+      : await decidirPedido(l.r.p, l.u, acao, com, canal, disp);
     if (r.error) return res.status(r.status).json({ error: r.error });
     await repo.aprovacaoEmail.usar(l.t.token_hash);
     if (r.proximo) {

@@ -106,11 +106,12 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
 
   // --- aprovação por e-mail (links de uso único)
   const aprovacaoEmail = {
-    criar: (tokenHash, tipo, alvoId, usuarioId, dias = 7) => inserir('sup_aprovacao_email', { token_hash: tokenHash, tipo, alvo_id: alvoId, usuario_id: usuarioId,
-      criado_em: agora(), expira_em: new Date(Date.now() + dias * 86400000).toISOString(), usado_em: null }),
+    /** canal: null = e-mail; 'link' = link copiado no portal e mandado ao aprovador (WhatsApp etc.). */
+    criar: (tokenHash, tipo, alvoId, usuarioId, dias = 7, canal = null) => inserir('sup_aprovacao_email', { token_hash: tokenHash, tipo, alvo_id: alvoId, usuario_id: usuarioId,
+      criado_em: agora(), expira_em: new Date(Date.now() + dias * 86400000).toISOString(), usado_em: null, canal }),
     obter: (tokenHash) => um('SELECT * FROM sup_aprovacao_email WHERE token_hash = ?', [tokenHash]),
-    /** Quando foi o último envio do item (trava o reenvio repetido). */
-    ultimoEnvio: async (tipo, alvoId) => (await um('SELECT MAX(criado_em) AS em FROM sup_aprovacao_email WHERE tipo = ? AND alvo_id = ?', [tipo, alvoId]))?.em || null,
+    /** Quando foi o último envio do item por e-mail (trava o reenvio repetido; o link copiado não conta). */
+    ultimoEnvio: async (tipo, alvoId) => (await um('SELECT MAX(criado_em) AS em FROM sup_aprovacao_email WHERE tipo = ? AND alvo_id = ? AND canal IS NULL', [tipo, alvoId]))?.em || null,
     apagar: (tokenHash) => q('DELETE FROM sup_aprovacao_email WHERE token_hash = ?', [tokenHash]),
     usar: (tokenHash) => q('UPDATE sup_aprovacao_email SET usado_em = ? WHERE token_hash = ? AND usado_em IS NULL', [agora(), tokenHash]),
   };

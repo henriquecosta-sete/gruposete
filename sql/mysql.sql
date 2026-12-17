@@ -647,7 +647,8 @@ CREATE TABLE IF NOT EXISTS sup_aprovacao_email (
   usuario_id         VARCHAR(40)   NOT NULL,
   criado_em          VARCHAR(30),
   expira_em          VARCHAR(30),
-  usado_em           VARCHAR(30)
+  usado_em           VARCHAR(30),
+  canal              VARCHAR(10)
 ) DEFAULT CHARSET = utf8mb4;
 -- Distribuição das solicitações entre compradores: modo (categoria | primeiro) e comprador de cada categoria.
 CREATE TABLE IF NOT EXISTS sup_config (

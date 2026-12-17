@@ -109,3 +109,55 @@ export const ObsSolicitacao = ({ t, estilo }) => (t ? (
     <b>Observação da solicitação:</b> {t}
   </div>
 ) : null);
+
+/**
+ * Botão "Copiar link de aprovação": pede ao servidor um link para cada aprovador da vez (a página com o quadro e os
+ * botões Aprovar/Reprovar, que cabe no celular) e abre a janela para copiar ou mandar pelo WhatsApp. O link decide
+ * como aquele aprovador: vale 7 dias, uma vez.
+ */
+export function CopiarLinkAprovacao({ caminho, estilo, aoErro }) {
+  const [res, setRes] = React.useState(null);
+  const [gerando, setGerando] = React.useState(false);
+  const [copiado, setCopiado] = React.useState('');
+  const gerar = async () => {
+    setGerando(true);
+    try {
+      const r = await postar(caminho, {});
+      setRes(r);
+      if (r.links.length === 1) await copiar(r.links[0].link);
+    } catch (x) { aoErro?.(x.message); }
+    setGerando(false);
+  };
+  const copiar = async (link) => {
+    try { await navigator.clipboard.writeText(link); setCopiado(link); } catch { setCopiado(''); }
+  };
+  const texto = (l) => `${res.titulo}${res.total ? ` · ${res.total}` : ''}\nAguarda a sua aprovação, ${l.nome}: ${l.link}`;
+  return (
+    <>
+      <button type="button" style={{ ...estilo, opacity: gerando ? 0.6 : 1 }} disabled={gerando} onClick={gerar}
+        title="Gera o link da página de aprovação para você mandar ao aprovador (WhatsApp, Teams...)">{gerando ? '🔗 Gerando…' : '🔗 Copiar link de aprovação'}</button>
+      {res && (
+        <Janela titulo={`Link de aprovação · ${res.codigo}`} largura={560} aoFechar={() => { setRes(null); setCopiado(''); }}
+          subtitulo="Mande para o aprovador: o link abre só o quadro de aprovação, com os botões Aprovar e Reprovar (funciona no celular).">
+          {res.links.map((l) => (
+            <div key={l.link} style={{ border: `1px solid ${COR.borda}`, borderRadius: 12, padding: 12, marginBottom: 10 }}>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>{l.nome}</div>
+              <input readOnly value={l.link} onFocus={(e) => e.target.select()} style={{ ...entrada, width: '100%', fontSize: 12.5 }} />
+              <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button type="button" style={botaoPeqVerde} onClick={() => copiar(l.link)}>{copiado === l.link ? '✓ Copiado' : 'Copiar link'}</button>
+                <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(texto(l))}`}>Mandar pelo WhatsApp</a>
+                {typeof navigator !== 'undefined' && navigator.share && (
+                  <button type="button" style={botaoPeq} onClick={() => navigator.share({ title: res.titulo, text: texto(l) }).catch(() => {})}>Compartilhar…</button>
+                )}
+              </div>
+            </div>
+          ))}
+          <div style={{ ...s.aviso, fontSize: 12.5 }}>
+            {res.links.length > 1 ? 'Cada link é de um aprovador: quem abrir decide como ele. ' : 'Quem abrir o link decide como esse aprovador: mande só para ele. '}
+            Vale 7 dias e pode ser usado uma vez; a decisão fica no histórico (“pelo link”).
+          </div>
+        </Janela>
+      )}
+    </>
+  );
+}

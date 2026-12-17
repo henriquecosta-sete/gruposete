@@ -251,6 +251,13 @@ aprovação, para quem pediu ou o administrador; no pedido em aprovação, para 
 aprovador e registra no histórico (`POST /sup/solicitacoes/:id/reenviar-aprovacao`, `/sup/pedidos/:id/reenviar-aprovacao`). Reenviar o
 mesmo item é travado por 1 minuto (clique duplo).
 
+**Copiar link de aprovação** (ao lado de Reenviar, para as mesmas pessoas): gera o link da página de aprovação para o
+aprovador da vez, sem mandar e-mail, para quem copia mandar pelo WhatsApp, Teams etc. A janela tem "Copiar link",
+"Mandar pelo WhatsApp" e, no celular, "Compartilhar…". O link abre só o quadro com Aprovar/Reprovar (cabe no celular),
+decide como aquele aprovador, vale 7 dias e uma vez. O histórico registra "Link de aprovação copiado para …" e a
+decisão "pelo link" (`POST /sup/solicitacoes/:id/link-aprovacao`, `/sup/pedidos/:id/link-aprovacao`; coluna
+`sup_aprovacao_email.canal = 'link'`, que não conta na trava de reenvio do e-mail).
+
 **Aprovar recusando itens** (solicitação com 2 ou mais itens): o aprovador marca os itens que não quer e aprova o
 restante, com o motivo (obrigatório). No portal, a coluna "Recusar" na lista de itens (o botão vira "Aprovar sem N
 itens"); no e-mail, o link "Aprovar recusando algum item…" abre a página do link com as caixas de marcar; no cartão do

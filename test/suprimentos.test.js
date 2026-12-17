@@ -934,6 +934,28 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
       const cod = (await chamar('sol', 'GET', `/solicitacoes/${x.corpo.id}`)).corpo.solicitacao.codigo;
       assert.equal((await chamar('sol', 'POST', `/solicitacoes/${x.corpo.id}/excluir`, { confirmacao: cod })).status, 200);
     }
+    // link de aprovação copiado: a página do quadro para o aprovador da vez, sem e-mail; decide "pelo link"
+    const lk = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'urgente', ponto_estoque_id: 1, enviar: true, itens: [{ descricao: 'Correia', quantidade: 3 }] });
+    const lkId = lk.corpo.id;
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${lkId}/link-aprovacao`, {})).status, 403); // só quem pediu ou o administrador
+    await new Promise((r) => setTimeout(r, 350));
+    const nEmLk = emails.length;
+    const cop = await chamar('sol', 'POST', `/solicitacoes/${lkId}/link-aprovacao`, {});
+    assert.equal(cop.status, 200);
+    assert.equal(emails.length, nEmLk); // não manda e-mail
+    assert.deepEqual(cop.corpo.links.map((x) => x.nome), ['apr@x.com']);
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${lkId}/reenviar-aprovacao`, {})).status, 200); // o link não trava o reenvio do e-mail
+    const caminhoLk = new URL(cop.corpo.links[0].link).pathname.replace(/^.*\/sup/, '');
+    const pagLk = await chamar('x', 'GET', caminhoLk);
+    assert.equal(pagLk.status, 200);
+    assert.match(pagLk.corpo.toString(), /Correia/);
+    assert.match(pagLk.corpo.toString(), /width=device-width/);
+    assert.equal((await chamar('x', 'POST', caminhoLk, { acao: 'aprovar' })).status, 200);
+    assert.equal((await chamar('x', 'POST', caminhoLk, { acao: 'aprovar' })).status, 409); // uso único
+    const hLk = (await chamar('sol', 'GET', `/solicitacoes/${lkId}`)).corpo.historico.map((h) => h.acao).join(' | ');
+    assert.match(hLk, /Link de aprovação copiado para apr@x\.com/);
+    assert.match(hLk, /pelo link/);
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${lkId}/link-aprovacao`, {})).status, 403); // já decidida
   } finally {
     srv.close();
     await db.close();

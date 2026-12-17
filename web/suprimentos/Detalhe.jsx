@@ -5,7 +5,7 @@ import { DadosMaquina } from './Formulario';
 import { TabelaSaldos, Recebimentos, AcoesEnvio, ItensEnvio, EtiquetaSituacao, STATUS_ENVIO, JanelaRecebimento, podeReceberPedido } from './Logistica';
 import {
   sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, TIPO_NOME,
-  temPerm, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca, ObsItem, ObsSolicitacao } from './base';
+  temPerm, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca, ObsItem, ObsSolicitacao, CopiarLinkAprovacao } from './base';
 
 const R = (v) => fmtMoeda(v, 'R$');
 const tamanho = (b) => (b > 1048576 ? `${fmtNum(b / 1048576, 1)} MB` : `${fmtNum(b / 1024, 0)} kB`);
@@ -864,6 +864,7 @@ function Pedido({ p, eu, aoMudar, setErro }) {
           : <button type="button" style={{ ...botaoPeq, opacity: 0.45, cursor: 'not-allowed' }} disabled title="A impressão sai depois da aprovação do pedido">Imprimir / PDF</button>}
         {p.pode_aprovar && <><button type="button" style={botaoPeqVerde} onClick={() => acao('aprovar')}>Aprovar pedido</button><button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('reprovar')}>Reprovar</button></>}
         {p.pode_reenviar && <button type="button" style={{ ...botaoPeq, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail de aprovação para quem tem alçada">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
+        {p.pode_reenviar && <CopiarLinkAprovacao caminho={`/pedidos/${p.id}/link-aprovacao`} estilo={botaoPeq} aoErro={setErro} />}
         {p.status === 'em_aprovacao' && !p.pode_aprovar && !p.cadeia?.length && <span style={{ ...s.aviso, alignSelf: 'center' }}>Aguardando quem tem alçada para {R(p.valor_brl)}.</span>}
         {p.status === 'aprovado' && podeNf && <button type="button" style={botaoPeqVerde} onClick={buscarNotas}>Buscar nota fiscal</button>}
         {((p.status === 'em_aprovacao' && comprador) || (p.status === 'aprovado' && podeCancelarAprovado)) && <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => acao('cancelar')}>Cancelar pedido</button>}
@@ -949,6 +950,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
             {d.acoes.editar && <button type="button" style={s.botaoSec} onClick={() => aoEditar(d)}>Editar</button>}
             {d.acoes.enviar && <button type="button" style={s.botao} onClick={() => acao('enviar')}>Enviar para aprovação</button>}
             {d.acoes.reenviar && <button type="button" style={{ ...s.botaoSec, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail com os botões Aprovar e Reprovar para os aprovadores">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
+            {d.acoes.reenviar && <CopiarLinkAprovacao caminho={`/solicitacoes/${id}/link-aprovacao`} estilo={s.botaoSec} aoErro={setErro} />}
             {d.acoes.aprovar && <button type="button" style={s.botao} onClick={() => acao('aprovar', 'Comentário (opcional):')}
               title={marcarRecusa ? 'Para recusar só alguns itens, marque "Recusar" na lista de itens abaixo' : undefined}>{recusar.size ? `Aprovar sem ${recusar.size} ${recusar.size === 1 ? 'item' : 'itens'}` : 'Aprovar'}</button>}
             {d.acoes.aprovar && <button type="button" style={botaoPerigo} onClick={() => acao('reprovar', 'Motivo da reprovação:')}>Reprovar</button>}
