@@ -75,7 +75,11 @@ test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra)
   let libera = true;
   app.use(express.json());
   app.use((req, res, next) => { req.sscropUsuario = { id: 'x', nome: 'Auditor' }; next(); });
-  rotasAuditoria(router, { repo: criarRepo({ query, dialeto: 'postgres' }), rota, podeVerAuditoria: () => libera });
+  // SSCrop falsa: só a nota 501 tem PDF
+  const baixados = [];
+  const api = { baixar: async (c) => { baixados.push(c); if (c === '/nfe_receiveds/501/download.pdf') return { conteudo: Buffer.from('%PDF-1.4 teste'), tipo: 'application/pdf' };
+    const e = new Error('404'); e.status = 404; throw e; } };
+  rotasAuditoria(router, { repo: criarRepo({ query, dialeto: 'postgres' }), api, rota, podeVerAuditoria: () => libera });
   app.use(router);
   const srv = app.listen(0);
   const url = `http://127.0.0.1:${srv.address().port}`;
@@ -91,6 +95,25 @@ test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra)
     assert.equal(r.linhas[0].recebimentos[0].insumo, 'Cloreto de Potássio em Pó');
     assert.deepEqual(r.compras.map((c) => [c.insumo, c.comprado, c.recebido, c.saldo, c.moeda]), [['Cloreto de Potássio em Pó', 1000000, 48329, 951671, 'US$']]);
     assert.equal((await fetch(`${url}/auditoria/insumos?doc=1`)).status, 400);
+    // DANFE: o PDF da SSCrop pelo id da nota; sem PDF ou nota de serviço → mensagem
+    await query("UPDATE sscrop_notas_compra SET id_sscrop = 501, serie = '1' WHERE chave = 'n1'");
+    await query("UPDATE sscrop_notas_compra SET id_sscrop = 502 WHERE chave = 'n2'");
+    const pdf = await fetch(`${url}/auditoria/insumos/nota/n1/danfe`);
+    assert.equal(pdf.status, 200);
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+    assert.match(pdf.headers.get('content-disposition'), /inline; filename="DANFE-81554-1\.pdf"/);
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).toString(), '%PDF-1.4 teste');
+    const sem = await fetch(`${url}/auditoria/insumos/nota/n2/danfe`);
+    assert.equal(sem.status, 404);
+    assert.match(await sem.text(), /não tem o PDF/);
+    assert.equal((await fetch(`${url}/auditoria/insumos/nota/nao-existe/danfe`)).status, 404);
+    await query("INSERT INTO sscrop_notas_compra (chave, tipo, id_sscrop, numero, emissao, fornecedor) VALUES ('s1', 'nfse', 900, '7', '2026-10-02', 'Serviço')");
+    assert.match(await (await fetch(`${url}/auditoria/insumos/nota/s1/danfe`)).text(), /Só NF-e/);
+    await query("DELETE FROM sscrop_notas_compra WHERE chave = 's1'");
+    assert.deepEqual(baixados, ['/nfe_receiveds/501/download.pdf', '/nfe_receiveds/502/download.pdf']);
+    libera = false;
+    assert.equal((await fetch(`${url}/auditoria/insumos/nota/n1/danfe`)).status, 403);
+    libera = true;
     // classificação manual: "não é insumo" tira do alerta, com quem e por quê; desfazer volta
     const painel = async () => (await (await fetch(`${url}/auditoria/insumos/painel`)).json());
     const sitDe = async (n) => (await painel()).linhas.find((l) => l.numero === n);

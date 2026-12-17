@@ -7,7 +7,7 @@ const { cruzarInsumos, resumoCompras, so, catalogoInsumos, pareceInsumo, numeros
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 
-function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarAuditoria = podeVerAuditoria }) {
+function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassificarAuditoria = podeVerAuditoria }) {
   const exigir = (fn) => rota(async (req, res) => {
     if (!(await podeVerAuditoria(req.sscropUsuario))) return res.status(403).json({ error: 'Sem permissão para ver a auditoria.' });
     return fn(req, res);
@@ -132,6 +132,26 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarA
   }));
 
   /** Classifica a nota à mão: { chave, classificacao: 'nao_insumo' | 'desfeita', motivo }. Fica o histórico (quem, quando, por quê). */
+  /** DANFE da NF-e: o PDF que a SSCrop gera (/nfe_receiveds/{id}/download.pdf), aberto no navegador. NFS-e não tem PDF na API. */
+  router.get('/auditoria/insumos/nota/:chave/danfe', exigir(async (req, res) => {
+    const texto = (status, msg) => res.status(status).type('text/plain; charset=utf-8').send(msg);
+    const n = await repo.notaParaPdf(String(req.params.chave));
+    if (!n) return texto(404, 'Nota não encontrada no receptor.');
+    if (n.tipo !== 'nfe' || n.id_sscrop == null) return texto(404, 'Só NF-e tem DANFE: esta nota é de serviço (NFS-e) e a SSCrop não entrega o PDF dela.');
+    if (!api || typeof api.baixar !== 'function') return texto(503, 'Conexão com a SSCrop indisponível.');
+    let arq;
+    try { arq = await api.baixar(`/nfe_receiveds/${encodeURIComponent(n.id_sscrop)}/download.pdf`); } catch (e) {
+      return e.status === 404 ? texto(404, 'A SSCrop não tem o PDF (DANFE) desta nota.') : texto(502, `Não foi possível buscar o PDF na SSCrop agora. Tente de novo em instantes.`);
+    }
+    if (!/pdf/i.test(arq.tipo) && String(arq.conteudo.subarray(0, 5)) !== '%PDF-') return texto(502, 'A SSCrop não devolveu um PDF para esta nota.');
+    const nome = `DANFE-${String(n.numero || n.id_sscrop).replace(/[^\w-]/g, '')}${n.serie ? `-${String(n.serie).replace(/[^\w-]/g, '')}` : ''}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${nome}"`);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(arq.conteudo);
+  }));
+
   router.post('/auditoria/insumos/classificar', exigir(async (req, res) => {
     if (!(await podeClassificarAuditoria(req.sscropUsuario))) return res.status(403).json({ error: 'Sem permissão para classificar notas na auditoria.' });
     const { chave, classificacao } = req.body || {};

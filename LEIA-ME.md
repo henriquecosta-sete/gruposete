@@ -288,6 +288,9 @@ estoque.
 - Clicar numa nota abre o **dossiê**: a conclusão em palavras, os dados da nota (chave de acesso com copiar e consulta
   na SEFAZ), os itens, os recebimentos ligados e **como** foram ligados (nº da NF ou despesa da nota, mesma quantidade,
   saldo do pedido) e o pedido de compra (comprado × recebido × saldo). ‹ › ou as setas do teclado passam de nota; Esc fecha.
+- **DANFE**: ao lado do nº de cada NF-e (lista, dossiê, nota citada no recebimento e NF-e vinculada ao lançamento), "PDF"
+  abre em outra aba o PDF que a SSCrop gera (`/nfe_receiveds/{id}/download.pdf`, buscado na hora, sem guardar no banco).
+  NFS-e não tem PDF na API da SSCrop.
 - Fornecedor escolhido: CNPJ, o nome da pessoa na SSCrop (pode ser outro: notas da Mosaic Potássio, pessoa
   "STRATOS LTDA", mesmo CNPJ) e todas as notas dele, nota a nota, recebida ou não (as sem recebimento em vermelho).
   Abaixo, recolhido, "Pedidos de compra na SSCrop": os itens de pedido de insumo da safra escolhida (ex.: o contrato)

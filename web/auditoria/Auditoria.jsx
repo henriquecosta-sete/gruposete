@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { pedir, fmtData, fmtHora, fmtMoeda, s, COR } from '../comum';
+import { API, pedir, fmtData, fmtHora, fmtMoeda, s, COR } from '../comum';
 import { TopoTela, useSincronizacao, naUrl } from '../ui';
 
 /**
@@ -48,6 +48,16 @@ const Link = ({ children, aoClicar, titulo, cor = AZUL, forte }) => (
   <button type="button" title={titulo} onClick={(e) => { e.stopPropagation(); aoClicar(); }}
     style={{ all: 'unset', cursor: 'pointer', color: cor, fontWeight: forte ? 700 : 600, textDecoration: 'underline', textDecorationColor: 'rgba(40,83,168,0.35)', textUnderlineOffset: 3 }}>{children}</button>
 );
+/** DANFE da nota (PDF gerado pela SSCrop), em outra aba. grande: botão do dossiê; senão, etiqueta ao lado do nº. */
+const urlDanfe = (chave) => `${API}/auditoria/insumos/nota/${encodeURIComponent(chave)}/danfe`;
+const Danfe = ({ chave, grande }) => (chave ? (
+  <a href={urlDanfe(chave)} target="_blank" rel="noreferrer" title="Abrir a DANFE (PDF da nota) em outra aba" onClick={(e) => e.stopPropagation()}
+    style={grande
+      ? { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, border: `1px solid ${COR.borda}`, background: '#fff', color: AZUL, fontSize: 13, fontWeight: 700, textDecoration: 'none', verticalAlign: 'middle' }
+      : { display: 'inline-block', marginLeft: 6, padding: '1px 6px', borderRadius: 5, border: '1px solid rgba(40,83,168,0.35)', color: AZUL, fontSize: 10.5, fontWeight: 700, textDecoration: 'none', verticalAlign: 'middle', letterSpacing: 0.3 }}>
+    {grande ? 'Ver DANFE (PDF)' : 'PDF'}
+  </a>
+) : null);
 const Dias = ({ d }) => (d == null ? null : <span style={{ fontSize: 12, fontWeight: 700, color: d > 30 ? COR.vermelho : d > 10 ? AMBAR : COR.suave }}>há {d} dia{d === 1 ? '' : 's'}</span>);
 
 // ---------- estado no endereço
@@ -126,7 +136,10 @@ function Dossie({ l, compras, aoFechar, aoAnterior, aoProxima, posicao, aoFornec
         </div>
         <div style={{ marginTop: 14 }}>
           <Selo sit={sit} />
-          <h2 style={{ margin: '10px 0 2px', fontSize: 22, fontWeight: 800 }}>NF {l.numero}{l.serie ? `-${l.serie}` : ''}</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', margin: '10px 0 2px' }}>
+            <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>NF {l.numero}{l.serie ? `-${l.serie}` : ''}</h2>
+            <Danfe chave={l.chave} grande />
+          </div>
           <div style={{ fontSize: 14 }}><Link aoClicar={() => aoFornecedor(l.doc)} titulo="Ver só este fornecedor">{l.fornecedor}</Link> <span style={{ color: COR.suave }}>· {fmtDoc(l.emitente_doc || l.doc)}</span></div>
           {l.nome_sscrop && l.nome_sscrop.toUpperCase() !== String(l.fornecedor).toUpperCase() && <div style={{ fontSize: 12, color: COR.suave, marginTop: 2 }}>Na SSCrop o mesmo CNPJ está como <b>{l.nome_sscrop}</b></div>}
         </div>
@@ -376,7 +389,7 @@ function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao,
                     {campo('Pagamento', <b style={{ color: status === 'Pago' ? COR.verdeForte : status === 'Em aberto' ? AMBAR : COR.texto }}>{status}</b>)}
                     {campo('Pessoa', lanc.pessoa)}
                     {campo('Documento', `${lanc.doc_tipo || ''} ${lanc.doc_numero || ''}`.trim() || '–')}
-                    <div style={{ gridColumn: 'span 2' }}>{campo('NF-e vinculada', lanc.nota ? `NF ${lanc.nota.numero} · ${fmtData(lanc.nota.emissao)} · ${fmtMoeda(Number(lanc.nota.valor_total), 'R$')}` : <span style={{ color: COR.vermelho, fontWeight: 700 }}>nenhuma</span>)}</div>
+                    <div style={{ gridColumn: 'span 2' }}>{campo('NF-e vinculada', lanc.nota ? <>{`NF ${lanc.nota.numero} · ${fmtData(lanc.nota.emissao)} · ${fmtMoeda(Number(lanc.nota.valor_total), 'R$')}`}<Danfe chave={lanc.nota.chave} /></> : <span style={{ color: COR.vermelho, fontWeight: 700 }}>nenhuma</span>)}</div>
                   </div>
                   <div style={{ padding: '0 16px 12px', overflowX: 'auto' }}>
                     <table style={s.tabela}><thead><tr><th style={th}>Item</th><th style={{ ...th, textAlign: 'right' }}>Quantidade × unitário</th><th style={{ ...th, textAlign: 'right' }}>Valor</th><th style={{ ...th, textAlign: 'right' }}>Recebido</th><th style={th}>Recebimentos</th></tr></thead>
@@ -410,7 +423,7 @@ function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao,
           <table style={s.tabela}><thead><tr><th style={th}>NF</th><th style={th}>Emissão</th><th style={th}>Emitente</th><th style={th}>Destinatário</th><th style={{ ...th, textAlign: 'right' }}>Valor</th></tr></thead>
             <tbody>{r.notas_citadas.map((n) => (
               <tr key={n.chave}>
-                <td style={td}>{notaNoPainel(n.chave) ? <Link forte aoClicar={() => aoAbrirNota(n.chave)}>{n.numero}</Link> : n.numero}{n.serie ? `-${n.serie}` : ''}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{notaNoPainel(n.chave) ? <Link forte aoClicar={() => aoAbrirNota(n.chave)}>{n.numero}</Link> : n.numero}{n.serie ? `-${n.serie}` : ''}<Danfe chave={n.chave} /></td>
                 <td style={td}>{fmtData(n.emissao)}</td>
                 <td style={td}>{n.emitente}<div style={{ fontSize: 11, color: n.mesmo_fornecedor ? COR.verdeForte : COR.vermelho, fontWeight: 700 }}>{fmtDoc(n.emitente_doc)} · {n.mesmo_fornecedor && r.pessoa_doc && n.emitente_doc !== r.pessoa_doc ? 'filial do mesmo fornecedor' : n.mesmo_fornecedor ? 'mesmo fornecedor' : 'outro emitente'}</div></td>
                 <td style={td}>{n.destinatario}</td>
@@ -687,7 +700,7 @@ export default function Auditoria() {
                 <tbody>{daVez.linhas.map((l) => (
                   <tr key={l.chave} onClick={() => setNf(l.chave)} style={{ cursor: 'pointer', background: fundoLinha(l) }}
                     onMouseEnter={(e) => { if (l.chave !== nf) e.currentTarget.style.background = '#f4f7f4'; }} onMouseLeave={(e) => { e.currentTarget.style.background = fundoLinha(l) || ''; }}>
-                    <td style={td}><Link forte aoClicar={() => setNf(l.chave)} titulo="Abrir o dossiê da nota">{l.numero}</Link></td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}><Link forte aoClicar={() => setNf(l.chave)} titulo="Abrir o dossiê da nota">{l.numero}</Link><Danfe chave={l.chave} /></td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>{fmtData(l.emissao)}{l.situacao === 'sem_recebimento' && <div><Dias d={l.dias} /></div>}</td>
                     {!doc && <td style={td}><Link aoClicar={() => escolherForn(l.doc)} titulo="Ver só este fornecedor" cor={COR.texto}>{l.fornecedor}</Link></td>}
                     <td style={{ ...td, fontSize: 13, maxWidth: 320 }}>{l.produtos.join(' / ') || '–'}{l.compra && l.parece_insumo === false && l.situacao !== 'nao_insumo' && <div title="Nenhum produto da nota aparece no cadastro de insumos da SSCrop. Abra a nota para marcar como não insumo." style={{ marginTop: 3 }}><span style={{ fontSize: 11, fontWeight: 700, color: CINZA, background: '#eef0f3', padding: '1px 7px', borderRadius: 999 }}>não parece insumo</span></div>}{l.marcada && <div style={{ fontSize: 11.5, color: CINZA, marginTop: 3 }}>marcada por {l.marcada.por}: {l.marcada.motivo}</div>}</td>

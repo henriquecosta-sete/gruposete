@@ -114,7 +114,7 @@ function criarClienteSscrop(opcoes = {}) {
   }
 
   // Chamada HTTP crua, com limite de frequência, novas tentativas e token.
-  async function http(metodo, caminho, { corpo, relatorio = false, autenticado = true } = {}) {
+  async function http(metodo, caminho, { corpo, relatorio = false, autenticado = true, binario = false } = {}) {
     let tentativa = 0;
     let relogou = false;
     for (;;) {
@@ -123,7 +123,7 @@ function criarClienteSscrop(opcoes = {}) {
       await respeitarLimite(relatorio);
       stats.requisicoes += 1;
 
-      const headers = { Accept: 'application/json' };
+      const headers = { Accept: binario ? '*/*' : 'application/json' };
       if (corpo !== undefined) headers['Content-Type'] = 'application/json';
       if (autenticado) headers.Authorization = `Bearer ${token}`;
 
@@ -161,6 +161,8 @@ function criarClienteSscrop(opcoes = {}) {
         continue;
       }
 
+      // arquivo (PDF da nota): devolve os bytes como vieram
+      if (binario && resp.ok) return { conteudo: Buffer.from(await resp.arrayBuffer()), tipo: resp.headers.get('content-type') || 'application/octet-stream' };
       const texto = await resp.text();
       let dados = null;
       try {
@@ -194,6 +196,11 @@ function criarClienteSscrop(opcoes = {}) {
    * Se uma página repetir a anterior, o endpoint ignora `page`: para ali, sem duplicar.
    * Lança erro se passar de `maxPaginas` (a carga fica incompleta e nada é marcado como excluído).
    */
+  /** Baixa um arquivo de /api/v1<caminho> (ex.: o PDF da NF-e): → { conteudo: Buffer, tipo }. */
+  function baixar(caminho) {
+    return http('GET', `/api/v1${caminho}`, { binario: true });
+  }
+
   async function* paginar(caminho, { params = {}, chave = (r) => r.id, maxPaginas = 5000 } = {}) {
     let assinaturaAnterior = null;
     for (let pagina = 1; pagina <= maxPaginas; pagina += 1) {
@@ -217,7 +224,7 @@ function criarClienteSscrop(opcoes = {}) {
     return tudo;
   }
 
-  return { get, paginar, listarTudo, stats };
+  return { get, baixar, paginar, listarTudo, stats };
 }
 
 module.exports = { criarClienteSscrop, montarQuery, ErroSscrop };

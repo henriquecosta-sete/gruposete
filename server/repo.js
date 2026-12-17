@@ -850,6 +850,11 @@ function criarRepo({ query, dialeto = 'postgres' }) {
    * O lançamento da compra como está na SSCrop: cabeçalho (data, pessoa, documento, safra, fazenda, total, nota
    * vinculada), todos os itens (insumo, quantidade, valor, o recebido e os recebimentos) e as parcelas (pago ou não).
    */
+  /** Nota para buscar o PDF (DANFE) na SSCrop: id e tipo. */
+  async function notaParaPdf(chave) {
+    return (await q('SELECT id_sscrop, tipo, numero, serie FROM sscrop_notas_compra WHERE chave = ? AND excluido_em IS NULL', [chave]))[0] || null;
+  }
+
   async function auditoriaLancamento(id) {
     const [cab] = await q(`SELECT l.id, l.data, l.doc_numero, td.nome AS doc_tipo, p.nome AS pessoa, p.documento AS pessoa_doc, sa.nome AS safra,
         f.nome AS fazenda, l.valor_itens, l.cotacao, l.nfe_id, l.observacao
@@ -923,7 +928,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
 
   return {
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
-    auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento,
+    auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento, notaParaPdf,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
     colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, contratosVenda, cotacoesDolar,
     notasComXml, notasSemXml, marcarXml, andamentoXml, itensNotasCompra, filtrosNotasCompra,
