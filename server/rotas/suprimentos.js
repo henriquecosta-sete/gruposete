@@ -771,7 +771,7 @@ table.mapa{margin-top:0;font-size:11.5px}table.mapa thead{display:table-header-g
 .ck{color:#3c8f25;font-weight:900}.mapa td.vazio{color:#9aa59d;text-align:center}.mapa tr.totais td,.mapa tr.totais th{border-top:2px solid #1d2a22}.vt{font-size:13.5px;font-weight:800}
 .cond{font-size:10px;color:#5f6b63;text-align:center}.legenda{font-size:10px;color:#5f6b63;margin:5px 0 0}
 .fora{font-size:11px;margin:6px 0 0;padding:5px 10px;border:1px dashed #c9d2cb;border-radius:6px}
-.aprov{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:28px;border:1.5px solid #1d2a22;border-radius:8px;padding:9px 16px 8px;margin-top:10px;page-break-inside:avoid}
+.aprov{display:grid;grid-template-columns:1fr 1fr;gap:48px;border:1.5px solid #1d2a22;border-radius:8px;padding:9px 16px 8px;margin-top:10px;page-break-inside:avoid}
 .aprov h2{font-size:12px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.06em}.caixas{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:12.5px;font-weight:700;margin:0 0 8px}.caixas>div{white-space:nowrap}
 .caixas span{display:inline-block;width:13px;height:13px;border:1.5px solid #1d2a22;margin-right:6px;vertical-align:-2px}.lin{border-bottom:1px solid #9aa59d;height:17px}
 .aprov .assin-l{height:34px}.aprov .assin-n{font-size:13px;min-height:17px;margin-top:2px}.aprov .assin-r{font-size:10px}.logo{height:46px;margin:-4px 0 4px 16px}</style>
@@ -789,9 +789,7 @@ ${s.observacao ? `<div class="obsm"><b>Observação da solicitação:</b> ${esc(
 <tr class="totais"><th colspan="2">Total da proposta<div class="cod" style="text-transform:none;letter-spacing:0">com frete, em R$</div></th>${totais}</tr><tr><td colspan="2" class="cod">Condições</td>${cond}</tr></tbody></table>
 <div class="legenda"><b>✔</b> escolhido para a compra (em verde) · <b>★</b> menor preço do item (empate: menor prazo) · US$ convertido pela PTAX ${dolar ? fmtBr(dolar, 4) : '–'} · equalizado: o total somando, nos itens que faltaram, o menor preço dos outros fornecedores.</div>
 ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado', recusado: 'recusado na aprovação' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
-<div class="aprov"><div><h2>Aprovação</h2><div class="caixas"><div><span></span>Aprovado</div><div><span></span>Aprovado com ressalvas</div><div><span></span>Reprovado</div></div>
-<div class="cod" style="font-size:10px;color:#5f6b63">Observações</div><div class="lin"></div><div class="lin"></div></div>
-${assin('Comprador', comprador?.nome, dataImpressao)}${assin('Aprovador', '')}</div>`));
+<div class="aprov">${assin('Comprador', comprador?.nome, dataImpressao)}${assin('Aprovador', '')}</div>`));
   }));
 
   /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */

@@ -162,8 +162,8 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    e-mail/página de aprovação), no recebimento e no romaneio (janela e impresso). O item do pedido guarda a observação
    (`sup_pedido_itens.observacao`); pedidos gerados antes disso ficam sem ela.
    **Mapa em PDF**: A4 deitado, com os três totais no alto (menor preço por item, melhor fornecedor único, escolhido),
-   o escolhido marcado com ✔ (sai em impressora preto e branco), e aprovação com Aprovado / Com ressalvas / Reprovado,
-   observações e assinaturas do comprador e do aprovador.
+   o escolhido marcado com ✔ (sai em impressora preto e branco) e as assinaturas do comprador (com a data da
+   impressão) e do aprovador.
    **Anexos do mapa** (abaixo do mapa): o comprador anexa arquivos à cotação (justificativa da escolha, proposta extra,
    catálogo); todos que abrem a solicitação veem e baixam. As propostas de cada fornecedor continuam na cotação.
 5. **Aprovação do pedido** pela alçada (valor do pedido em R$). Reprovado ou cancelado: a cotação volta ao mapa.
