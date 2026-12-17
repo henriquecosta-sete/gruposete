@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { pedir, fmtData, fmtMoeda, s, COR } from '../comum';
+import { pedir, fmtData, fmtHora, fmtMoeda, s, COR } from '../comum';
 import { TopoTela, useSincronizacao, naUrl } from '../ui';
 
 /**
@@ -32,7 +32,7 @@ const SIT = {
   ok: { nome: 'Recebida', curto: 'Recebida', cor: COR.verdeForte, fundo: COR.verdeClaro, ajuda: 'Recebimento com o nº da NF e a mesma quantidade.' },
   conjunto: { nome: 'Recebimento conjunto', curto: 'Conjunto', cor: AZUL, fundo: '#e6efff', ajuda: 'Um recebimento para várias NFs.' },
   unidade: { nome: 'Unidade a conferir', curto: 'Unidade', cor: CINZA, fundo: '#eef0f3', ajuda: 'Unidades que não se comparam (saco × kg, caixa × litro).' },
-  nao_insumo: { nome: 'Despesa, não insumo', curto: 'Não insumo', cor: CINZA, fundo: '#eef0f3', ajuda: 'Lançada como despesa de outro tipo: não entra em estoque.' },
+  nao_insumo: { nome: 'Não é insumo', curto: 'Não é insumo', cor: CINZA, fundo: '#eef0f3', ajuda: 'Lançada como despesa de outro tipo, ou marcada à mão com o motivo: não entra em estoque.' },
   outras: { nome: 'Não é compra', curto: 'Não é compra', cor: CINZA, fundo: '#eef0f3', ajuda: 'CFOP de devolução, remessa ou bonificação: não se espera entrada no estoque.' },
 };
 const CARTOES_PRINCIPAIS = ['sem_recebimento', 'diferenca', 'pelo_pedido', 'sem_nota', 'ok'];
@@ -50,7 +50,7 @@ const Link = ({ children, aoClicar, titulo, cor = AZUL, forte }) => (
 const Dias = ({ d }) => (d == null ? null : <span style={{ fontSize: 12, fontWeight: 700, color: d > 30 ? COR.vermelho : d > 10 ? AMBAR : COR.suave }}>há {d} dia{d === 1 ? '' : 's'}</span>);
 
 // ---------- estado no endereço
-const lerUrl = () => { const u = naUrl(); return { safra: u.get('safra'), doc: u.get('doc') || '', sit: u.get('sit') || 'sem_recebimento', q: u.get('q') || '', nf: u.get('nf') || '' }; };
+const lerUrl = () => { const u = naUrl(); return { safra: u.get('safra'), doc: u.get('doc') || '', sit: u.get('sit') || 'sem_recebimento', q: u.get('q') || '', nf: u.get('nf') || '', rec: u.get('rec') || '' }; };
 function gravarUrl(est) {
   const u = new URL(window.location.href);
   for (const [k, v] of Object.entries(est)) { if (v) u.searchParams.set(k, v); else u.searchParams.delete(k); }
@@ -76,19 +76,28 @@ function conclusao(l) {
     case 'ok': return { cor: COR.verdeForte, texto: `Recebida em ${datas} com o nº da NF e a mesma quantidade da nota (${fmtQ(l.quantidade, un)}).` };
     case 'conjunto': return { cor: AZUL, texto: `Recebida em ${datas} num recebimento que cita mais de uma NF (${recs.map((r) => r.documento).join(', ')}): conferir a soma.` };
     case 'unidade': return { cor: CINZA, texto: `Recebida em ${datas}, mas em unidade que não se compara com a da nota (nota ${fmtQ(l.quantidade, un)}, recebido ${fmtQ(l.recebido)}). Conferir à mão.` };
-    case 'nao_insumo': return { cor: CINZA, texto: `A nota foi lançada na SSCrop como despesa de ${(l.despesa?.tipos || []).join(', ') || 'outro tipo'}, que não é insumo: não se espera entrada no estoque.` };
+    case 'nao_insumo': if (l.marcada) return { cor: CINZA, texto: `Marcada como não é insumo por ${l.marcada.por || '–'} em ${fmtHora(l.marcada.em)}: “${l.marcada.motivo}”. Sem a marcação, a conferência daria: ${SIT[l.situacao_calculada]?.nome || l.situacao_calculada}.` };
+      return { cor: CINZA, texto: `A nota foi lançada na SSCrop como despesa de ${(l.despesa?.tipos || []).join(', ') || 'outro tipo'}, que não é insumo: não se espera entrada no estoque.` };
     default: return { cor: CINZA, texto: `CFOP ${l.cfop || '–'}: ${l.natureza}${l.natureza === 'Devolução' ? ' (o fornecedor devolvendo mercadoria que recebeu da fazenda)' : ''}. Não é nota de compra: não se espera entrada no estoque e fica fora dos totais.` };
   }
 }
 
 // ---------- dossiê da nota (painel lateral)
-function Dossie({ l, compras, aoFechar, aoAnterior, aoProxima, posicao, aoFornecedor }) {
+function Dossie({ l, compras, aoFechar, aoAnterior, aoProxima, posicao, aoFornecedor, podeClassificar, aoClassificar }) {
   useEffect(() => {
     const tecla = (e) => { if (e.key === 'Escape') aoFechar(); if (e.key === 'ArrowLeft' && aoAnterior) aoAnterior(); if (e.key === 'ArrowRight' && aoProxima) aoProxima(); };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
   }, [aoFechar, aoAnterior, aoProxima]);
   const [copiou, setCopiou] = useState(false);
+  const [motivo, setMotivo] = useState(null); // null = fechado; texto = escrevendo o motivo
+  const [salvando, setSalvando] = useState(false);
+  const [erroCl, setErroCl] = useState('');
+  useEffect(() => { setMotivo(null); setErroCl(''); }, [l.chave]);
+  const classificar = async (classificacao, mot) => {
+    setSalvando(true); setErroCl('');
+    try { await aoClassificar(l.chave, classificacao, mot); setMotivo(null); } catch (e) { setErroCl(e.message); } finally { setSalvando(false); }
+  };
   const c = conclusao(l);
   const sit = sitDa(l);
   const secao = (titulo, conteudo) => (
@@ -124,6 +133,33 @@ function Dossie({ l, compras, aoFechar, aoAnterior, aoProxima, posicao, aoFornec
         <div style={{ marginTop: 16, padding: '14px 16px', borderRadius: 12, background: SIT[sit]?.fundo || '#f4f4f4', borderLeft: `4px solid ${c.cor}`, fontSize: 14, lineHeight: 1.5 }}>
           <b style={{ color: c.cor }}>Conclusão.</b> {c.texto}
         </div>
+        {l.compra && l.parece_insumo === false && !l.marcada && l.situacao !== 'nao_insumo' && (
+          <div style={{ marginTop: 8, fontSize: 13, color: CINZA }}>Nenhum produto da nota aparece no cadastro de insumos da SSCrop: pode não ser insumo (peça, utensílio, material). Confira e, se for o caso, marque abaixo.</div>
+        )}
+        {l.compra && podeClassificar && (
+          <div style={{ marginTop: 10 }}>
+            {l.marcada ? (
+              <button type="button" style={{ ...s.botaoSec, padding: '6px 14px' }} disabled={salvando} onClick={() => classificar('desfeita', '')}>Desfazer “não é insumo”</button>
+            ) : motivo == null ? (
+              <button type="button" style={{ ...s.botaoSec, padding: '6px 14px' }} onClick={() => setMotivo('')}>Marcar como “não é insumo”…</button>
+            ) : (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input autoFocus style={{ ...s.select, flex: 1, minWidth: 260 }} placeholder="Por quê? (ex.: utensílio de laboratório, peça de pulverizador)" value={motivo}
+                  onChange={(e) => setMotivo(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && motivo.trim().length >= 3) classificar('nao_insumo', motivo); if (e.key === 'Escape') setMotivo(null); }} />
+                <button type="button" style={{ ...s.botao, padding: '8px 14px' }} disabled={salvando || motivo.trim().length < 3} onClick={() => classificar('nao_insumo', motivo)}>Salvar</button>
+                <button type="button" style={{ ...s.botaoSec, padding: '8px 14px' }} onClick={() => setMotivo(null)}>Cancelar</button>
+              </div>
+            )}
+            {erroCl && <div style={{ ...s.erro, marginTop: 8 }}>{erroCl}</div>}
+          </div>
+        )}
+        {l.historico?.length > 0 && (
+          <div style={{ marginTop: 10, fontSize: 12.5, color: COR.suave }}>
+            {l.historico.map((h, k) => (
+              <div key={k}>{fmtHora(h.em)} · {h.por || '–'} · {h.classificacao === 'nao_insumo' ? <>marcou “não é insumo”: {h.motivo}</> : 'desfez a marcação'}</div>
+            ))}
+          </div>
+        )}
 
         {secao('Nota fiscal', (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
@@ -173,6 +209,109 @@ function Dossie({ l, compras, aoFechar, aoAnterior, aoProxima, posicao, aoFornec
             {campo('Comprado × recebido', `${fmtQ(x.comprado)} × ${fmtQ(x.recebido)}`)}{campo('Saldo a receber', <b style={{ color: x.saldo > 0.5 ? AMBAR : COR.verdeForte }}>{fmtQ(x.saldo)}</b>)}
           </div>
         )))}
+      </aside>
+    </div>
+  );
+}
+
+// ---------- ficha do recebimento sem nota (painel lateral)
+const FORMA = {
+  pedido: { nome: 'Pelo nº do pedido', cor: AZUL },
+  nota: { nome: 'Por nota fiscal', cor: '#7a2fc0' },
+  outro: { nome: 'Outro documento', cor: AMBAR },
+  sem_documento: { nome: 'Sem documento', cor: COR.vermelho },
+};
+function conclusaoRecebimento(r) {
+  const doc = `${r.documento_tipo ? `${r.documento_tipo} ` : ''}${r.documento || ''}`.trim();
+  const base = `Entrada de ${fmtQ(r.quantidade)} de ${r.insumo || 'insumo'} em ${fmtData(r.data)} (${r.ponto_estoque || 'ponto de estoque não informado'})`;
+  if (r.forma === 'pedido') return `${base}, lançada pelo nº do pedido ${r.pedido}, sem citar nota fiscal. Nenhuma nota do fornecedor foi ligada a ela (nem pela quantidade nem pelo saldo do pedido): pedir a NF ao fornecedor ou conferir com o almoxarifado.`;
+  if (r.forma === 'sem_documento') return `${base}, sem documento nenhum. Não dá para saber de que nota é: conferir com o almoxarifado.`;
+  if (r.forma === 'outro') return `${base}, lançada por ${doc}, não por nota fiscal. Conferir se houve nota (empréstimo, transferência, devolução?).`;
+  const cit = r.notas_citadas || [];
+  const mesmo = cit.filter((n) => n.mesmo_fornecedor);
+  const outros = cit.filter((n) => !n.mesmo_fornecedor);
+  if (mesmo.length) return `${base}, citando a NF ${r.documento}. A nota é deste fornecedor (emitida em ${mesmo.map((n) => fmtData(n.emissao)).join(', ')}), mas não foi ligada: fora do período consultado, ou o recebimento não bate com ela. Abra a nota abaixo.`;
+  if (outros.length) return `${base}, citando a NF ${r.documento}. Essa NF está no receptor, mas emitida por ${outros.map((n) => n.emitente).join(', ')}, não por este fornecedor: o recebimento pode ter sido lançado no pedido errado ou com o nº errado.`;
+  return `${base}, citando a NF ${r.documento}, que não está no receptor de notas da fazenda: a nota pode ter sido emitida contra outro CNPJ, estar com outro número ou não existir.`;
+}
+function FichaRecebimento({ r, compra, aoFechar, aoAnterior, aoProxima, posicao, aoFornecedor, aoAbrirNota, notaNoPainel }) {
+  useEffect(() => {
+    const tecla = (e) => { if (e.key === 'Escape') aoFechar(); if (e.key === 'ArrowLeft' && aoAnterior) aoAnterior(); if (e.key === 'ArrowRight' && aoProxima) aoProxima(); };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  }, [aoFechar, aoAnterior, aoProxima]);
+  const f = FORMA[r.forma] || FORMA.outro;
+  const secao = (titulo, conteudo) => (
+    <div style={{ marginTop: 22 }}>
+      <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: COR.suave, marginBottom: 8 }}>{titulo}</div>
+      {conteudo}
+    </div>
+  );
+  const campo = (rot, val) => <div><div style={{ fontSize: 12, color: COR.suave }}>{rot}</div><div style={{ fontSize: 14, marginTop: 2 }}>{val ?? '–'}</div></div>;
+  const th = { ...s.th, padding: '6px 8px' };
+  const td = { ...s.td, padding: '8px', fontSize: 13 };
+  return (
+    <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex', justifyContent: 'flex-end', background: 'rgba(20,30,20,0.25)' }} onMouseDown={(e) => { if (e.target === e.currentTarget) aoFechar(); }}>
+      <aside role="dialog" aria-label="Recebimento sem nota" style={{ width: 'min(720px, 100%)', height: '100%', overflowY: 'auto', background: '#fff', boxShadow: '-10px 0 40px rgba(0,0,0,0.15)', padding: '22px 28px 40px', boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button type="button" style={{ ...s.botaoSec, padding: '6px 12px', opacity: aoAnterior ? 1 : 0.4 }} disabled={!aoAnterior} onClick={aoAnterior} title="Anterior (←)">‹</button>
+            <button type="button" style={{ ...s.botaoSec, padding: '6px 12px', opacity: aoProxima ? 1 : 0.4 }} disabled={!aoProxima} onClick={aoProxima} title="Próximo (→)">›</button>
+            <span style={{ fontSize: 12, color: COR.suave, marginLeft: 6 }}>{posicao}</span>
+          </div>
+          <button type="button" onClick={aoFechar} title="Fechar (Esc)" style={{ all: 'unset', cursor: 'pointer', fontSize: 24, color: COR.suave, padding: '0 6px' }}>×</button>
+        </div>
+        <div style={{ marginTop: 14 }}>
+          <Selo sit="sem_nota" /> <span style={{ marginLeft: 6, padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, color: f.cor, border: `1px solid ${f.cor}` }}>{f.nome}</span>
+          <h2 style={{ margin: '10px 0 2px', fontSize: 22, fontWeight: 800 }}>Recebimento {r.documento || 'sem documento'}</h2>
+          <div style={{ fontSize: 14 }}><Link aoClicar={() => aoFornecedor(r.doc)} titulo="Ver só este fornecedor">{r.fornecedor_nota}</Link> <span style={{ color: COR.suave }}>· {fmtDoc(r.doc)}</span></div>
+        </div>
+        <div style={{ marginTop: 16, padding: '14px 16px', borderRadius: 12, background: SIT.sem_nota.fundo, borderLeft: `4px solid ${SIT.sem_nota.cor}`, fontSize: 14, lineHeight: 1.5 }}>
+          <b style={{ color: SIT.sem_nota.cor }}>Conclusão.</b> {conclusaoRecebimento(r)}
+        </div>
+
+        {secao('Lançamento do recebimento na SSCrop', (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
+            {campo('Data', fmtData(r.data))}
+            {campo('Documento', <>{r.documento || '–'} <span style={{ color: COR.suave, fontSize: 12 }}>{r.documento_tipo}</span></>)}
+            {campo('Forma', <b style={{ color: f.cor }}>{f.nome}</b>)}
+            {campo('Quantidade', <b>{fmtQ(r.quantidade)}</b>)}
+            {campo('Quantidade na origem', r.quantidade_origem == null ? '–' : fmtQ(r.quantidade_origem))}
+            {campo('Insumo', r.insumo)}
+            {campo('Ponto de estoque', r.ponto_estoque)}
+            {campo('Fazenda · safra', [r.fazenda, r.safra].filter(Boolean).join(' · ') || '–')}
+            {campo('Placa', r.placa || '–')}
+            {campo('Frete', r.frete ? fmtMoeda(r.frete, 'R$') : '–')}
+            {campo('Valor da NF informado', r.valor_nf ? fmtMoeda(r.valor_nf, 'R$') : '–')}
+            {campo('Nº do recebimento (SSCrop)', r.id)}
+          </div>
+        ))}
+
+        {secao('Pedido de compra (lançamento da despesa)', r.lancamento_id ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
+            {campo('Pedido', <>{r.pedido || '–'} <span style={{ color: COR.suave, fontSize: 12 }}>{r.pedido_tipo}</span></>)}
+            {campo('Data', fmtData(r.pedido_data))}
+            {campo('Lançamento (SSCrop)', r.lancamento_id)}
+            {campo('Item comprado', r.item_comprado == null ? '–' : fmtQ(r.item_comprado))}
+            {campo('Recebido no item', compra ? fmtQ(compra.recebido) : '–')}
+            {campo('Saldo a receber', compra ? <b style={{ color: compra.saldo > 0.5 ? AMBAR : compra.saldo < -0.5 ? COR.vermelho : COR.verdeForte }}>{fmtQ(compra.saldo)}</b> : '–')}
+            {campo('Valor do item', compra ? fmtMoeda(compra.valor, compra.moeda) : r.item_valor == null ? '–' : fmtMoeda(r.item_valor))}
+            {r.pedido_obs && <div style={{ gridColumn: '1 / -1' }}>{campo('Observação do lançamento', <span style={{ whiteSpace: 'pre-wrap' }}>{r.pedido_obs}</span>)}</div>}
+          </div>
+        ) : <div style={{ fontSize: 14, color: COR.vermelho }}>Recebimento sem item de compra ligado.</div>)}
+
+        {r.forma === 'nota' && secao(`Nota citada no receptor (${r.notas_citadas?.length || 0})`, r.notas_citadas?.length ? (
+          <table style={s.tabela}><thead><tr><th style={th}>NF</th><th style={th}>Emissão</th><th style={th}>Emitente</th><th style={th}>Destinatário</th><th style={{ ...th, textAlign: 'right' }}>Valor</th></tr></thead>
+            <tbody>{r.notas_citadas.map((n) => (
+              <tr key={n.chave}>
+                <td style={td}>{notaNoPainel(n.chave) ? <Link forte aoClicar={() => aoAbrirNota(n.chave)}>{n.numero}</Link> : n.numero}{n.serie ? `-${n.serie}` : ''}</td>
+                <td style={td}>{fmtData(n.emissao)}</td>
+                <td style={td}>{n.emitente}<div style={{ fontSize: 11, color: n.mesmo_fornecedor ? COR.verdeForte : COR.vermelho, fontWeight: 700 }}>{fmtDoc(n.emitente_doc)} · {n.mesmo_fornecedor ? 'mesmo fornecedor' : 'outro emitente'}</div></td>
+                <td style={td}>{n.destinatario}</td>
+                <td style={{ ...td, ...s.num }}>{fmtMoeda(n.valor, 'R$')}</td>
+              </tr>
+            ))}</tbody></table>
+        ) : <div style={{ fontSize: 14, color: COR.vermelho, fontWeight: 600 }}>Nenhuma nota com esse número no receptor.</div>)}
       </aside>
     </div>
   );
@@ -244,11 +383,13 @@ export default function Auditoria() {
   const [sit, setSit] = useState(inicial.sit);
   const [busca, setBusca] = useState(inicial.q);
   const [nf, setNf] = useState(inicial.nf);
+  const [rec, setRec] = useState(inicial.rec);
   const [painel, setPainel] = useState(null);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [mostrarOutros, setMostrarOutros] = useState(false);
   const [mostrarPedidos, setMostrarPedidos] = useState(false);
+  const [recarga, setRecarga] = useState(0);
   // escolher um fornecedor mostra todas as notas dele (recebida ou não); voltar para todos volta ao alerta
   const escolherForn = (d) => { setDoc(d); setNf(''); setSit(d ? 'todas' : 'sem_recebimento'); };
 
@@ -270,13 +411,11 @@ export default function Auditoria() {
     setCarregando(true); setErro('');
     const q = new URLSearchParams({ ...(periodo.de ? { de: periodo.de } : {}), ...(periodo.ate ? { ate: periodo.ate } : {}) });
     pedir(`/auditoria/insumos/painel?${q}`).then(setPainel).catch((e) => setErro(e.message)).finally(() => setCarregando(false));
-  }, [periodo.de, periodo.ate, safras, safra == null, sync.ultima]);
+  }, [periodo.de, periodo.ate, safras, safra == null, sync.ultima, recarga]);
 
-  useEffect(() => { if (safra != null) gravarUrl({ safra, doc, sit: sit === 'sem_recebimento' ? '' : sit, q: busca, nf }); }, [safra, doc, sit, busca, nf]);
+  useEffect(() => { if (safra != null) gravarUrl({ safra, doc, sit: sit === 'sem_recebimento' ? '' : sit, q: busca, nf, rec }); }, [safra, doc, sit, busca, nf, rec]);
 
   const forn = painel?.fornecedores.find((f) => f.doc === doc) || null;
-  const comprasForn = forn ? forn.compras.filter((c) => !periodo.de || c.safra === periodo.nome) : [];
-  const comSaldo = comprasForn.filter((c) => c.saldo > 0.5);
   const daVez = useMemo(() => {
     if (!painel) return { linhas: [], semNota: [], contagem: {}, total: [] };
     const t = semAcento(busca);
@@ -291,9 +430,31 @@ export default function Auditoria() {
     return { linhas, semNota, contagem, total: base.filter((l) => l.compra) };
   }, [painel, doc, sit, busca]);
 
+  // pedidos do fornecedor seguindo os filtros: safra; situação (os itens de pedido dos recebimentos da lista; sem
+  // recebimento: os com saldo a receber, onde a mercadoria da nota deveria entrar); busca (insumo ou nº do pedido)
+  const [todosPedidos, setTodosPedidos] = useState(false);
+  const pedidos = useMemo(() => {
+    if (!forn) return { lista: [], filtro: '' };
+    const daSafra = forn.compras.filter((c) => !periodo.de || c.safra === periodo.nome);
+    if (todosPedidos) return { lista: daSafra, filtro: '' };
+    let lista = daSafra; let filtro = '';
+    if (sit === 'sem_recebimento') { lista = lista.filter((c) => c.saldo > 0.5); filtro = 'com saldo a receber'; }
+    else if (sit !== 'todas') {
+      const itens = new Set((sit === 'sem_nota' ? daVez.semNota.map((r) => r.item_id) : daVez.linhas.flatMap((l) => (l.recebimentos || []).map((r) => r.item_id))).filter((x) => x != null).map(String));
+      lista = lista.filter((c) => itens.has(String(c.id))); filtro = `dos recebimentos da lista (${SIT[sit]?.nome.toLowerCase()})`;
+    }
+    const q = semAcento(busca);
+    if (q) { lista = lista.filter((c) => semAcento(`${c.insumo} ${c.documento}`).includes(q) || daVez.linhas.some((l) => (l.recebimentos || []).some((r) => String(r.item_id) === String(c.id)))); filtro = filtro ? `${filtro}, busca “${busca}”` : `busca “${busca}”`; }
+    return { lista, filtro, total: daSafra.length };
+  }, [forn, periodo, sit, busca, daVez, todosPedidos]);
+  const comprasForn = pedidos.lista;
+  const comSaldo = comprasForn.filter((c) => c.saldo > 0.5);
+
   const fundoLinha = (l) => (l.chave === nf ? '#f1f6ff' : sit === 'todas' && sitDa(l) === 'sem_recebimento' ? '#fff5f4' : undefined);
   const aberta = nf ? painel?.linhas.find((l) => l.chave === nf) : null;
   const idx = aberta ? daVez.linhas.findIndex((l) => l.chave === nf) : -1;
+  const recAberto = rec && !aberta ? painel?.sem_nota.find((r) => String(r.id) === String(rec)) : null;
+  const idxRec = recAberto ? daVez.semNota.findIndex((r) => String(r.id) === String(rec)) : -1;
 
   const cartao = (k) => {
     const x = SIT[k]; const c = daVez.contagem?.[k] || { notas: 0, valor: 0 }; const ativo = sit === k;
@@ -334,6 +495,28 @@ export default function Auditoria() {
         </div>
       </section>
 
+      {safra != null && (() => {
+        const chips = [
+          safra !== 'todas' && { k: 'safra', rot: periodo.nome, tira: () => setSafra('todas') },
+          doc && { k: 'doc', rot: `Fornecedor: ${forn?.fornecedor || fmtDoc(doc)}`, tira: () => escolherForn('') },
+          sit !== 'todas' && { k: 'sit', rot: `Situação: ${SIT[sit]?.nome}`, tira: () => setSit('todas') },
+          busca && { k: 'q', rot: `Busca: “${busca}”`, tira: () => setBusca('') },
+        ].filter(Boolean);
+        if (!chips.length) return null;
+        return (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '-6px 2px 14px', fontSize: 13 }}>
+            <span style={{ color: COR.suave }}>Filtros:</span>
+            {chips.map((c) => (
+              <button key={c.k} type="button" onClick={() => { c.tira(); setNf(''); setRec(''); }} title="Remover este filtro"
+                style={{ all: 'unset', cursor: 'pointer', display: 'inline-flex', gap: 6, alignItems: 'center', padding: '4px 6px 4px 12px', borderRadius: 999, background: '#fff', border: `1px solid ${COR.borda}`, fontWeight: 600 }}>
+                {c.rot}<span style={{ display: 'inline-grid', placeItems: 'center', width: 18, height: 18, borderRadius: 999, background: '#eef0f3', color: CINZA, fontSize: 13, lineHeight: 1 }}>×</span>
+              </button>
+            ))}
+            {chips.length > 1 && <Link aoClicar={() => { setSafra('todas'); setDoc(''); setSit('todas'); setBusca(''); setNf(''); }}>limpar filtros</Link>}
+          </div>
+        );
+      })()}
+
       {!painel ? <section style={s.painel}><div style={s.aviso}>{carregando ? 'Conferindo as notas…' : 'Carregando…'}</div></section> : (
         <>
           {/* fornecedor escolhido */}
@@ -369,18 +552,20 @@ export default function Auditoria() {
           <section style={{ ...s.painel, padding: '18px 20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
               <h2 style={s.secao}>{sit === 'todas' ? 'Todas as notas de compra' : SIT[sit]?.nome} <span style={{ color: COR.suave, fontWeight: 600, fontSize: 15 }}>({sit === 'sem_nota' ? daVez.semNota.length : daVez.linhas.length})</span></h2>
-              <div style={{ fontSize: 13, color: COR.suave }}>{sit === 'sem_nota' ? SIT.sem_nota.ajuda : `${sit === 'todas' ? '' : `${SIT[sit]?.ajuda} `}Clique numa nota para ver o dossiê.`}</div>
+              <div style={{ fontSize: 13, color: COR.suave }}>{sit === 'sem_nota' ? `${SIT.sem_nota.ajuda}${painel.receptor_desde ? ` O receptor tem notas desde ${fmtData(painel.receptor_desde)}: só entram recebimentos a partir de ${fmtData(painel.sem_nota_desde)}.` : ''} Clique para ver o lançamento.` : `${sit === 'todas' ? '' : `${SIT[sit]?.ajuda} `}Clique numa nota para ver o dossiê.`}</div>
             </div>
             {sit === 'sem_nota' ? (
               daVez.semNota.length === 0 ? <div style={s.aviso}>Nenhum.</div> : (
                 <div style={{ overflowX: 'auto' }}><table style={s.tabela}>
-                  <thead><tr><th style={th}>Data</th><th style={th}>Fornecedor</th><th style={th}>Insumo</th><th style={th}>Documento</th><th style={{ ...th, textAlign: 'right' }}>Quantidade</th><th style={th}>Ponto de estoque</th></tr></thead>
+                  <thead><tr><th style={th}>Data</th><th style={th}>Fornecedor</th><th style={th}>Insumo</th><th style={th}>Documento</th><th style={th}>Forma</th><th style={th}>Pedido</th><th style={{ ...th, textAlign: 'right' }}>Quantidade</th><th style={th}>Ponto de estoque</th></tr></thead>
                   <tbody>{daVez.semNota.map((r) => (
-                    <tr key={r.id}>
-                      <td style={td}>{fmtData(r.data)}</td>
-                      <td style={td}><Link aoClicar={() => escolherForn(r.doc)}>{r.fornecedor_nota}</Link></td>
+                    <tr key={r.id} onClick={() => setRec(String(r.id))} style={{ cursor: 'pointer', background: String(r.id) === String(rec) ? '#f1f6ff' : undefined }}>
+                      <td style={td}><Link forte aoClicar={() => setRec(String(r.id))} titulo="Ver o lançamento na SSCrop">{fmtData(r.data)}</Link></td>
+                      <td style={td}><Link aoClicar={() => escolherForn(r.doc)} cor={COR.texto}>{r.fornecedor_nota}</Link></td>
                       <td style={td}>{r.insumo}</td>
                       <td style={td}>{r.documento || '–'} <span style={{ fontSize: 12, color: COR.suave }}>{r.documento_tipo}</span></td>
+                      <td style={{ ...td, fontSize: 12.5, fontWeight: 700, color: (FORMA[r.forma] || FORMA.outro).cor }}>{(FORMA[r.forma] || FORMA.outro).nome}{r.forma === 'nota' && <div style={{ fontWeight: 400, color: COR.suave }}>{r.notas_citadas?.length ? (r.notas_citadas.some((n) => n.mesmo_fornecedor) ? 'NF do fornecedor, não ligada' : 'NF de outro emitente') : 'NF fora do receptor'}</div>}</td>
+                      <td style={td}>{r.pedido || '–'}</td>
                       <td style={{ ...td, ...s.num, fontWeight: 700 }}>{fmtQ(r.quantidade)}</td>
                       <td style={td}>{r.ponto_estoque}<div style={{ fontSize: 12, color: COR.suave }}>{r.safra}</div></td>
                     </tr>
@@ -399,7 +584,7 @@ export default function Auditoria() {
                     <td style={td}><Link forte aoClicar={() => setNf(l.chave)} titulo="Abrir o dossiê da nota">{l.numero}</Link></td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>{fmtData(l.emissao)}{l.situacao === 'sem_recebimento' && <div><Dias d={l.dias} /></div>}</td>
                     {!doc && <td style={td}><Link aoClicar={() => escolherForn(l.doc)} titulo="Ver só este fornecedor" cor={COR.texto}>{l.fornecedor}</Link></td>}
-                    <td style={{ ...td, fontSize: 13, maxWidth: 320 }}>{l.produtos.join(' / ') || '–'}</td>
+                    <td style={{ ...td, fontSize: 13, maxWidth: 320 }}>{l.produtos.join(' / ') || '–'}{l.compra && l.parece_insumo === false && l.situacao !== 'nao_insumo' && <div title="Nenhum produto da nota aparece no cadastro de insumos da SSCrop. Abra a nota para marcar como não insumo." style={{ marginTop: 3 }}><span style={{ fontSize: 11, fontWeight: 700, color: CINZA, background: '#eef0f3', padding: '1px 7px', borderRadius: 999 }}>não parece insumo</span></div>}{l.marcada && <div style={{ fontSize: 11.5, color: CINZA, marginTop: 3 }}>marcada por {l.marcada.por}: {l.marcada.motivo}</div>}</td>
                     <td style={{ ...td, ...s.num }}>{fmtQ(l.quantidade, l.unidade)}</td>
                     <td style={{ ...td, ...s.num }}>
                       {l.recebido == null ? <span style={{ color: COR.vermelho, fontWeight: 700 }}>nada</span> : <b>{fmtQ(l.recebido, l.unidade)}</b>}
@@ -415,12 +600,15 @@ export default function Auditoria() {
           </section>
 
           {/* pedidos do fornecedor: chamada extra */}
-          {forn && comprasForn.length > 0 && (
+          {forn && pedidos.total > 0 && (
             <section style={{ ...s.painel, padding: '14px 20px' }}>
               <button type="button" onClick={() => setMostrarPedidos((v) => !v)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
                 <b style={{ fontSize: 15 }}>{mostrarPedidos ? '▾' : '▸'} Pedidos de compra na SSCrop: comprado × recebido</b>
-                <span style={{ fontSize: 13, color: COR.suave }}>{comprasForn.length} item(ns) de pedido{periodo.de ? ` da ${periodo.nome}` : ''} · {comSaldo.length ? <b style={{ color: AMBAR }}>{comSaldo.length} com saldo a receber</b> : 'todos recebidos'}</span>
+                <span style={{ fontSize: 13, color: COR.suave }}>{comprasForn.length} item(ns) de pedido{periodo.de ? ` da ${periodo.nome}` : ''}{pedidos.filtro ? ` · ${pedidos.filtro}` : ''} · {comSaldo.length ? <b style={{ color: AMBAR }}>{comSaldo.length} com saldo a receber</b> : comprasForn.length ? 'todos recebidos' : 'nenhum'}</span>
               </button>
+              {(pedidos.filtro || todosPedidos) && (
+                <span style={{ marginLeft: 12, fontSize: 13 }}><Link aoClicar={() => { setTodosPedidos((v) => !v); setMostrarPedidos(true); }}>{todosPedidos ? 'seguir os filtros' : `ver todos os ${pedidos.total} da safra`}</Link></span>
+              )}
               {mostrarPedidos && (
                 <div style={{ overflowX: 'auto', marginTop: 12 }}><table style={s.tabela}>
                   <thead><tr><th style={th}>Pedido</th><th style={th}>Insumo</th><th style={th}>Safra</th><th style={{ ...th, textAlign: 'right' }}>Comprado</th><th style={{ ...th, textAlign: 'right' }}>Recebido</th><th style={{ ...th, textAlign: 'right' }}>Saldo a receber</th><th style={{ ...th, textAlign: 'right' }}>Valor</th></tr></thead>
@@ -440,12 +628,21 @@ export default function Auditoria() {
         </>
       )}
 
+      {recAberto && (
+        <FichaRecebimento r={recAberto} compra={painel.fornecedores.find((f) => f.doc === recAberto.doc)?.compras.find((c) => String(c.id) === String(recAberto.item_id))}
+          aoFechar={() => setRec('')} aoFornecedor={(d) => { setRec(''); escolherForn(d); }}
+          aoAnterior={idxRec > 0 ? () => setRec(String(daVez.semNota[idxRec - 1].id)) : null}
+          aoProxima={idxRec >= 0 && idxRec < daVez.semNota.length - 1 ? () => setRec(String(daVez.semNota[idxRec + 1].id)) : null}
+          posicao={idxRec >= 0 ? `${idxRec + 1} de ${daVez.semNota.length}` : ''}
+          notaNoPainel={(chave) => painel.linhas.some((l) => l.chave === chave)} aoAbrirNota={(chave) => { setRec(''); setNf(chave); }} />
+      )}
       {aberta && (
         <Dossie l={aberta} compras={painel.fornecedores.find((f) => f.doc === aberta.doc)?.compras || []} aoFechar={() => setNf('')}
           aoAnterior={idx > 0 ? () => setNf(daVez.linhas[idx - 1].chave) : null}
           aoProxima={idx >= 0 && idx < daVez.linhas.length - 1 ? () => setNf(daVez.linhas[idx + 1].chave) : null}
           posicao={idx >= 0 ? `${idx + 1} de ${daVez.linhas.length}` : ''}
-          aoFornecedor={escolherForn} />
+          aoFornecedor={escolherForn} podeClassificar={painel.pode_classificar}
+          aoClassificar={async (chave, classificacao, motivo) => { await pedir('/auditoria/insumos/classificar', { method: 'POST', body: JSON.stringify({ chave, classificacao, motivo }) }); setRecarga((x) => x + 1); }} />
       )}
     </>
   );

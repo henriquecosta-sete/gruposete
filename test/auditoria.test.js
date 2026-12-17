@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
-const { cruzarInsumos, numerosDoc, quantidadeEstoque } = require('../server/auditoria');
+const { cruzarInsumos, numerosDoc, quantidadeEstoque, catalogoInsumos, pareceInsumo } = require('../server/auditoria');
 const { rotasAuditoria } = require('../server/rotas/auditoria');
 const { criarRepo } = require('../server/repo');
 
@@ -73,7 +73,8 @@ test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra)
   const router = express.Router();
   const rota = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } };
   let libera = true;
-  app.use((req, res, next) => { req.sscropUsuario = { id: 'x' }; next(); });
+  app.use(express.json());
+  app.use((req, res, next) => { req.sscropUsuario = { id: 'x', nome: 'Auditor' }; next(); });
   rotasAuditoria(router, { repo: criarRepo({ query, dialeto: 'postgres' }), rota, podeVerAuditoria: () => libera });
   app.use(router);
   const srv = app.listen(0);
@@ -90,6 +91,23 @@ test('rotas da auditoria: fornecedor pelo CNPJ (pessoa do lançamento da compra)
     assert.equal(r.linhas[0].recebimentos[0].insumo, 'Cloreto de Potássio em Pó');
     assert.deepEqual(r.compras.map((c) => [c.insumo, c.comprado, c.recebido, c.saldo, c.moeda]), [['Cloreto de Potássio em Pó', 1000000, 48329, 951671, 'US$']]);
     assert.equal((await fetch(`${url}/auditoria/insumos?doc=1`)).status, 400);
+    // classificação manual: "não é insumo" tira do alerta, com quem e por quê; desfazer volta
+    const painel = async () => (await (await fetch(`${url}/auditoria/insumos/painel`)).json());
+    const sitDe = async (n) => (await painel()).linhas.find((l) => l.numero === n);
+    assert.equal((await sitDe('82473')).situacao, 'sem_recebimento');
+    assert.equal((await painel()).pode_classificar, true);
+    const post = (corpo) => fetch(`${url}/auditoria/insumos/classificar`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+    assert.equal((await post({ chave: 'n2', classificacao: 'nao_insumo', motivo: '' })).status, 400); // sem motivo
+    assert.equal((await post({ chave: 'n2', classificacao: 'nao_insumo', motivo: 'utensílio' })).status, 200);
+    let l = await sitDe('82473');
+    assert.equal(l.situacao, 'nao_insumo');
+    assert.equal(l.situacao_calculada, 'sem_recebimento');
+    assert.deepEqual([l.marcada.por, l.marcada.motivo], ['Auditor', 'utensílio']);
+    assert.equal((await painel()).fornecedores.find((f) => f.doc === '31009644000174').sem_recebimento, 0);
+    assert.equal((await post({ chave: 'n2', classificacao: 'desfeita' })).status, 200);
+    l = await sitDe('82473');
+    assert.equal(l.situacao, 'sem_recebimento');
+    assert.deepEqual(l.historico.map((h) => h.classificacao), ['nao_insumo', 'desfeita']);
     libera = false;
     assert.equal((await fetch(`${url}/auditoria/insumos?doc=31009644000174`)).status, 403);
   } finally { srv.close(); }
@@ -143,4 +161,12 @@ test('recebimento lançado pelo pedido: casa pela quantidade, depois pelo saldo 
   assert.deepEqual(r.sem_nota.map((x) => x.id), [3]);
   assert.equal(r.totais.pendentes, 2);
   assert.equal(r.totais.pelo_pedido, 3);
+});
+
+test('parece insumo: alguma palavra do produto está no cadastro de insumos da SSCrop (sem as do nome do fornecedor)', () => {
+  const cat = catalogoInsumos(['Cloreto de Potássio em Pó', 'Clorfenapir', 'Gransete Spartan']);
+  assert.equal(pareceInsumo(['CLORETO DE POTASSIO STD'], 'Mosaic', cat), true);
+  assert.equal(pareceInsumo(['JARRA PLASTICA 2L GRADUADA'], 'Jerley Candido', cat), false);
+  assert.equal(pareceInsumo(['CLORFENAPIR NORTOX 2X10'], 'Nortox S/A', cat), true);
+  assert.equal(pareceInsumo(['GRANSETE COPO'], 'L Sete', cat), false); // "GRANSETE" é marca, não produto
 });

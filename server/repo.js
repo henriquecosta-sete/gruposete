@@ -806,7 +806,9 @@ function criarRepo({ query, dialeto = 'postgres' }) {
    */
   const auditoriaRecebimentos = () => q(`SELECT r.id, r.data, r.quantidade, r.quantidade_origem, r.doc_numero AS doc_recebimento,
       td.nome AS doc_recebimento_tipo, pe.nome AS ponto_estoque, t.nome AS insumo, p.nome AS fornecedor, p.documento AS fornecedor_doc,
-      f.nome AS fazenda, sa.nome AS safra, r.item_id, i.lancamento_id, l.doc_numero AS doc_compra
+      f.nome AS fazenda, sa.nome AS safra, r.item_id, i.lancamento_id, l.doc_numero AS doc_compra,
+      r.placa, r.frete, r.valor_nf, l.data AS data_compra, ltd.nome AS doc_compra_tipo, l.observacao AS obs_compra,
+      i.quantidade AS item_comprado, i.valor AS item_valor
     FROM sscrop_recebimentos_insumos r
       LEFT JOIN sscrop_itens_compra i ON i.id = r.item_id AND i.excluido_em IS NULL
       LEFT JOIN sscrop_lancamentos l ON l.id = i.lancamento_id
@@ -814,6 +816,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
       LEFT JOIN sscrop_tipos_despesa t ON t.id = i.tipo_id
       LEFT JOIN sscrop_pontos_estoque pe ON pe.id = r.ponto_estoque_id
       LEFT JOIN sscrop_tipos_documento td ON td.id = r.doc_tipo_id
+      LEFT JOIN sscrop_tipos_documento ltd ON ltd.id = l.doc_tipo_id
       LEFT JOIN sscrop_fazendas f ON f.id = l.fazenda_id
       LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id
     WHERE r.excluido_em IS NULL ORDER BY r.data, r.id`);
@@ -832,6 +835,32 @@ function criarRepo({ query, dialeto = 'postgres' }) {
         JOIN sscrop_tipos_despesa t ON t.id = i.tipo_id AND t.tipo_sistema = 'I'
         LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id LEFT JOIN sscrop_fazendas f ON f.id = l.fazenda_id
       WHERE i.excluido_em IS NULL AND l.tipo_dc = 'D' AND l.pessoa_id IN (${pessoaIds.map(() => '?').join(',')}) ORDER BY l.data`, pessoaIds);
+  }
+  /** Classificações manuais das notas na auditoria (todas, da mais antiga para a mais nova: a última de cada nota vale). */
+  async function auditoriaClassificacoes() {
+    return q('SELECT id, nota_chave, classificacao, motivo, criado_em, criado_por FROM auditoria_classificacoes ORDER BY criado_em, id');
+  }
+  /** Acrescenta uma classificação (nao_insumo | desfeita) à nota, com o motivo e quem. */
+  async function classificarNotaAuditoria(chave, classificacao, motivo, usuario) {
+    const quem = usuario ? String(usuario.nome || usuario.id || '').slice(0, 255) : null;
+    await q('INSERT INTO auditoria_classificacoes (id, nota_chave, classificacao, motivo, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?)',
+      [crypto.randomUUID(), String(chave).slice(0, 255), classificacao, motivo ? String(motivo).slice(0, 500) : null, agoraISO(), quem]);
+  }
+  /** Emissão da nota NF-e mais antiga do receptor: antes disso não dá para cruzar recebimento com nota. */
+  async function auditoriaInicioReceptor() {
+    return (await q("SELECT MIN(emissao) AS inicio FROM sscrop_notas_compra WHERE excluido_em IS NULL AND tipo = 'nfe'"))[0]?.inicio || null;
+  }
+  /** Notas (de qualquer emitente) com estes números (sem zeros à esquerda): a NF citada num recebimento sem nota. */
+  async function auditoriaNotasPorNumero(numeros) {
+    const nums = [...new Set(numeros.map(String).filter(Boolean))].slice(0, 500);
+    if (!nums.length) return [];
+    const limpo = dialeto === 'postgres' ? "LTRIM(numero, '0')" : "TRIM(LEADING '0' FROM numero)";
+    return q(`SELECT chave, numero, serie, emissao, fornecedor, fornecedor_doc, destinatario, valor_total FROM sscrop_notas_compra
+      WHERE excluido_em IS NULL AND ${limpo} IN (${nums.map(() => '?').join(', ')})`, nums);
+  }
+  /** Nomes dos insumos cadastrados na SSCrop (tipo de despesa de sistema I): o catálogo para "parece insumo?". */
+  async function auditoriaCatalogoInsumos() {
+    return (await q("SELECT nome FROM sscrop_tipos_despesa WHERE tipo_sistema = 'I' AND excluido_em IS NULL")).map((r) => r.nome);
   }
   /** Notas NF-e do fornecedor (CNPJ só com dígitos) no período, e os itens delas. */
   async function auditoriaNotas(doc, { de, ate } = {}) {
@@ -856,6 +885,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
 
   return {
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
+    auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
     colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, contratosVenda, cotacoesDolar,
     notasComXml, notasSemXml, marcarXml, andamentoXml, itensNotasCompra, filtrosNotasCompra,

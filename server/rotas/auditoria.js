@@ -3,11 +3,11 @@
  * Rotas da tela Auditoria: recebimentos de insumos (SSCrop) × notas fiscais de compra do fornecedor. Ver server/auditoria.js.
  */
 
-const { cruzarInsumos, resumoCompras, so } = require('../auditoria');
+const { cruzarInsumos, resumoCompras, so, catalogoInsumos, pareceInsumo, numerosDoc } = require('../auditoria');
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 
-function rotasAuditoria(router, { repo, rota, podeVerAuditoria }) {
+function rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarAuditoria = podeVerAuditoria }) {
   const exigir = (fn) => rota(async (req, res) => {
     if (!(await podeVerAuditoria(req.sscropUsuario))) return res.status(403).json({ error: 'Sem permissão para ver a auditoria.' });
     return fn(req, res);
@@ -42,9 +42,16 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria }) {
   router.get('/auditoria/insumos/painel', exigir(async (req, res) => {
     const de = DATA.test(String(req.query.de || '')) ? String(req.query.de) : '';
     const ate = DATA.test(String(req.query.ate || '')) ? String(req.query.ate) : '';
-    const [docsInsumo, recebimentos, pessoas] = await Promise.all([repo.auditoriaDocsInsumo(), repo.auditoriaRecebimentos(), repo.auditoriaPessoas()]);
+    const [docsInsumo, recebimentos, pessoas, classificacoes, nomesInsumo, inicioReceptor] = await Promise.all([repo.auditoriaDocsInsumo(), repo.auditoriaRecebimentos(),
+      repo.auditoriaPessoas(), repo.auditoriaClassificacoes(), repo.auditoriaCatalogoInsumos(), repo.auditoriaInicioReceptor()]);
+    const catalogo = catalogoInsumos(nomesInsumo);
+    const historicoDe = new Map(); // nota → classificações (a última vale)
+    for (const c of classificacoes) { if (!historicoDe.has(c.nota_chave)) historicoDe.set(c.nota_chave, []); historicoDe.get(c.nota_chave).push(c); }
     const docs = [...new Set([...docsInsumo.map((d) => so(d.documento)), ...recebimentos.map((r) => so(r.fornecedor_doc))].filter((d) => d.length >= 11))];
-    const { notas, itens, lancamentos } = await repo.auditoriaNotas(docs, { de, ate });
+    // notas emitidas até 120 dias antes do período também entram no cruzamento (o recebimento do começo do período pode
+    // ser de uma nota emitida antes); na lista só ficam as emitidas no período
+    const deAntes = de ? new Date(Date.parse(`${de}T12:00:00Z`) - 120 * 864e5).toISOString().slice(0, 10) : '';
+    const { notas, itens, lancamentos } = await repo.auditoriaNotas(docs, { de: deAntes, ate });
     const agrupar = (lista, chave) => { const m = new Map(); for (const x of lista) { const k = chave(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
     const notasDe = agrupar(notas, (n) => so(n.fornecedor_doc));
     const itensDe = agrupar(itens, (i) => i.nota_chave);
@@ -52,6 +59,10 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria }) {
     const recDe = agrupar(recebimentos, (r) => so(r.fornecedor_doc));
     const pessoasDe = agrupar(pessoas, (p) => so(p.documento));
     const noPeriodo = (d) => (!de || String(d) >= de) && (!ate || String(d) <= ate);
+    // recebido sem nota só a partir de 30 dias depois da nota mais antiga do receptor (antes, a nota não está lá)
+    const semNotaDesde = inicioReceptor ? new Date(Date.parse(`${inicioReceptor}T12:00:00Z`) + 30 * 864e5).toISOString().slice(0, 10) : '';
+    const semNotaConta = (d) => noPeriodo(d) && (!semNotaDesde || String(d) >= semNotaDesde);
+    const soma = (ls) => ls.reduce((x, l) => x + l.valor, 0);
     const hoje = Date.now();
     const dias = (d) => (d ? Math.floor((hoje - new Date(`${d}T12:00:00`).getTime()) / 864e5) : null);
     const linhas = []; const semNota = []; const fornecedores = [];
@@ -64,16 +75,35 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria }) {
       const its = ns.flatMap((n) => itensDe.get(n.chave) || []);
       const lancs = ns.flatMap((n) => lancDe.get(String(n.id_sscrop)) || []);
       const r = cruzarInsumos({ notas: ns, itens: its, recebimentos: recDe.get(d) || [], lancamentos: lancs });
+      r.linhas = r.linhas.filter((l) => noPeriodo(l.emissao));
+      for (const l of r.linhas) {
+        l.parece_insumo = pareceInsumo(l.produtos, l.emitente, catalogo);
+        const hist = historicoDe.get(l.chave);
+        if (!hist) continue;
+        l.historico = hist.map((c) => ({ classificacao: c.classificacao, motivo: c.motivo, em: c.criado_em, por: c.criado_por }));
+        const ultima = hist.at(-1);
+        // marcada à mão como não insumo: sai do alerta, guarda a situação calculada
+        if (ultima.classificacao === 'nao_insumo' && l.compra) { l.situacao_calculada = l.situacao; l.situacao = 'nao_insumo'; l.marcada = l.historico.at(-1); }
+      }
       const nomeSscrop = (pessoasDe.get(d) || [])[0]?.nome || null;
       const emitente = ns.at(-1)?.fornecedor || nomeSscrop || d;
       for (const l of r.linhas) linhas.push({ ...l, doc: d, fornecedor: emitente, nome_sscrop: nomeSscrop, dias: dias(l.emissao) });
-      for (const x of r.sem_nota.filter((y) => noPeriodo(y.data))) semNota.push({ ...x, doc: d, fornecedor_nota: emitente, dias: dias(x.data) });
+      for (const x of r.sem_nota.filter((y) => semNotaConta(y.data))) semNota.push({ ...x, doc: d, fornecedor_nota: emitente, dias: dias(x.data) });
       const idsPessoa = new Set((pessoasDe.get(d) || []).map((p) => String(p.id)));
       const compras = resumoCompras(comprasTodas.filter((c) => idsPessoa.has(String(c.pessoa_id))), recDe.get(d) || []);
       const conta = (sit) => r.linhas.filter((l) => l.compra && l.situacao === sit).length;
       fornecedores.push({ doc: d, fornecedor: emitente, nome_sscrop: nomeSscrop && nomeSscrop.toUpperCase() !== String(emitente).toUpperCase() ? nomeSscrop : null,
         notas: r.linhas.filter((l) => l.compra).length, sem_recebimento: conta('sem_recebimento'), diferenca: conta('diferenca'), pelo_pedido: conta('pelo_pedido'),
-        sem_nota: r.sem_nota.filter((y) => noPeriodo(y.data)).length, valor: r.totais.valor, valor_sem_recebimento: r.totais.valor_pendente, compras });
+        sem_nota: r.sem_nota.filter((y) => semNotaConta(y.data)).length, valor: soma(r.linhas.filter((l) => l.compra)), valor_sem_recebimento: soma(r.linhas.filter((l) => l.compra && l.situacao === 'sem_recebimento')), compras });
+    }
+    // a NF citada no recebimento sem nota existe no receptor? (de outro emitente, ou fora do período)
+    const citadas = await repo.auditoriaNotasPorNumero(semNota.filter((x) => x.forma === 'nota').flatMap((x) => numerosDoc(x.documento)));
+    for (const x of semNota) {
+      if (x.forma !== 'nota') continue;
+      const nums = numerosDoc(x.documento);
+      x.notas_citadas = citadas.filter((n) => nums.includes(String(n.numero).replace(/^0+/, '')))
+        .map((n) => ({ chave: n.chave, numero: n.numero, serie: n.serie, emissao: n.emissao, emitente: n.fornecedor, emitente_doc: so(n.fornecedor_doc),
+          destinatario: n.destinatario, valor: Number(n.valor_total) || 0, mesmo_fornecedor: so(n.fornecedor_doc) === x.doc }));
     }
     const compra = linhas.filter((l) => l.compra);
     const resumo = {};
@@ -86,7 +116,19 @@ function rotasAuditoria(router, { repo, rota, podeVerAuditoria }) {
     resumo.total = { notas: compra.length, valor: compra.reduce((a, l) => a + l.valor, 0) };
     linhas.sort((a, b) => String(b.emissao).localeCompare(String(a.emissao)));
     fornecedores.sort((a, b) => b.sem_recebimento - a.sem_recebimento || b.valor_sem_recebimento - a.valor_sem_recebimento || String(a.fornecedor).localeCompare(String(b.fornecedor)));
-    res.json({ periodo: { de, ate }, resumo, linhas, sem_nota: semNota, fornecedores });
+    res.json({ periodo: { de, ate }, receptor_desde: inicioReceptor, sem_nota_desde: semNotaDesde, resumo, linhas, sem_nota: semNota, fornecedores, pode_classificar: Boolean(await podeClassificarAuditoria(req.sscropUsuario)) });
+  }));
+
+  /** Classifica a nota à mão: { chave, classificacao: 'nao_insumo' | 'desfeita', motivo }. Fica o histórico (quem, quando, por quê). */
+  router.post('/auditoria/insumos/classificar', exigir(async (req, res) => {
+    if (!(await podeClassificarAuditoria(req.sscropUsuario))) return res.status(403).json({ error: 'Sem permissão para classificar notas na auditoria.' });
+    const { chave, classificacao } = req.body || {};
+    const motivo = String(req.body?.motivo || '').trim();
+    if (!chave || typeof chave !== 'string') return res.status(400).json({ error: 'Nota inválida.' });
+    if (!['nao_insumo', 'desfeita'].includes(classificacao)) return res.status(400).json({ error: 'Classificação inválida.' });
+    if (classificacao === 'nao_insumo' && motivo.length < 3) return res.status(400).json({ error: 'Diga por que a nota não é de insumo.' });
+    await repo.classificarNotaAuditoria(chave, classificacao, motivo, req.sscropUsuario);
+    res.json({ ok: true });
   }));
 
   /** ?doc=<CNPJ>&de=AAAA-MM-DD&ate=AAAA-MM-DD&destinatario=<nome> → compras, cruzamento nota a nota e recebido sem nota. */

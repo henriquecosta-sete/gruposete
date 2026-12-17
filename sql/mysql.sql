@@ -930,3 +930,14 @@ CREATE TABLE IF NOT EXISTS sscrop_itens_compra (
   sincronizado_em      VARCHAR(30),
   excluido_em          VARCHAR(30)
 ) DEFAULT CHARSET = utf8mb4;
+
+-- Auditoria: classificação manual de uma nota (ex.: "não é insumo"), com motivo, quem e quando. Só acrescenta linhas:
+-- a última de cada nota vale ("desfeita" volta a nota para a situação calculada); as anteriores são o histórico.
+CREATE TABLE IF NOT EXISTS auditoria_classificacoes (
+  id                   VARCHAR(40)   PRIMARY KEY,
+  nota_chave           VARCHAR(255)  NOT NULL,
+  classificacao        VARCHAR(30)   NOT NULL,
+  motivo               VARCHAR(500),
+  criado_em            VARCHAR(30)   NOT NULL,
+  criado_por           VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;

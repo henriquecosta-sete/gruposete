@@ -290,6 +290,19 @@ estoque.
   produto emitidas até 15 dias depois do último recebimento. Fica separado das recebidas: conferir.
 - CFOP que não é compra (devolução x.201/x.202, remessa por conta e ordem x.923, bonificação x.910...) fica em
   "não é compra", fora dos totais.
+- Filtros ativos aparecem como etiquetas com × (remove um por um) e "limpar filtros". O quadro de pedidos também segue os
+  filtros: safra, situação (os itens de pedido dos recebimentos da lista; em "sem recebimento", os com saldo a receber)
+  e busca; "ver todos da safra" mostra o resto.
+- **Não é insumo**: nota sem nenhum produto no cadastro de insumos da SSCrop ganha a etiqueta "não parece insumo" (só
+  sugestão: não sai do alerta sozinha). No dossiê, "Marcar como não é insumo" pede o motivo e tira a nota do alerta;
+  fica o histórico (quem, quando, por quê) e dá para desfazer. Perfil de acesso: Auditoria · Editar. Tabela
+  `auditoria_classificacoes` (só acrescenta linhas; a última de cada nota vale).
+- **Recebido sem nota**: clicar abre o lançamento na SSCrop (data, documento, quantidade, ponto de estoque, placa,
+  frete, valor da NF informado), a **forma** (pelo nº do pedido, por nota fiscal, outro documento ou sem documento), o
+  pedido de compra (comprado × recebido × saldo, observação) e, se cita NF, se ela está no receptor (do mesmo
+  fornecedor ou de outro emitente). Só entram recebimentos a partir de 30 dias depois da nota mais antiga do receptor
+  (antes disso a nota não está lá). O cruzamento usa também as notas emitidas até 120 dias antes do período: o
+  recebimento do começo da safra pode ser de nota emitida na anterior.
 - Planilha (CSV) da lista aberta, com a conclusão de cada nota.
 - Dados: `sscrop_recebimentos_insumos` (carga inteira a cada sincronização, ~20 s) e `sscrop_itens_compra` (itens dos
   lançamentos, vêm com `/debt_credits`; no dia a dia só os lançamentos alterados). O relatório

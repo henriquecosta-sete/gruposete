@@ -16,6 +16,19 @@ const norm = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toU
 /** Números de nota citados no documento do recebimento ("14872/14873", "NF 000123") → ['14872', '14873']. */
 const numerosDoc = (doc) => String(doc || '').split(/[^\d]+/).filter(Boolean).map(semZeros);
 
+/**
+ * Como o recebimento foi lançado na SSCrop: pelo nº do pedido (documento = nº do lançamento da compra), por nota fiscal
+ * (tipo de documento NF, ou só números), por outro documento (romaneio, empréstimo...) ou sem documento.
+ */
+function formaRecebimento(r) {
+  const doc = String(r.doc_recebimento || '').trim();
+  if (!doc) return 'sem_documento';
+  const nums = numerosDoc(doc);
+  if (r.doc_compra && nums.length && numerosDoc(r.doc_compra).some((n) => nums.includes(n))) return 'pedido';
+  if (/nota|nf/i.test(String(r.doc_recebimento_tipo || '')) || /^[\d\s./-]+$/.test(doc)) return 'nota';
+  return 'outro';
+}
+
 /** Quantidade do item na unidade do estoque: tonelada vira kg; as outras ficam como estão. */
 function quantidadeEstoque(qtd, unidade) {
   const n = Number(qtd) || 0;
@@ -60,7 +73,7 @@ const mesmoProduto = (insumo, produtos, emitente = '') => {
 };
 const diasEntre = (a, b) => (new Date(`${b}T12:00:00`) - new Date(`${a}T12:00:00`)) / 864e5;
 const recebimentoLinha = (r, como) => ({ id: r.id, data: r.data, quantidade: Number(r.quantidade) || 0, quantidade_origem: r.quantidade_origem == null ? null : Number(r.quantidade_origem),
-  insumo: r.insumo, ponto_estoque: r.ponto_estoque, fazenda: r.fazenda, safra: r.safra, documento: r.doc_recebimento, pedido: r.doc_compra || null, como });
+  insumo: r.insumo, ponto_estoque: r.ponto_estoque, fazenda: r.fazenda, safra: r.safra, documento: r.doc_recebimento, pedido: r.doc_compra || null, item_id: r.item_id ?? null, como });
 
 /**
  * Recebimento lançado pelo pedido (sem o nº da NF no documento): liga às notas ainda sem recebimento do fornecedor.
@@ -165,6 +178,12 @@ function cruzarInsumos({ notas, itens, recebimentos, lancamentos = [] }) {
   const semNota = recebimentos.filter((r) => !usados.has(r.id)).map((r) => ({
     id: r.id, data: r.data, insumo: r.insumo, fornecedor: r.fornecedor, quantidade: Number(r.quantidade) || 0, documento: r.doc_recebimento,
     documento_tipo: r.doc_recebimento_tipo, ponto_estoque: r.ponto_estoque, fazenda: r.fazenda, safra: r.safra,
+    pedido: r.doc_compra || null, item_id: r.item_id ?? null, lancamento_id: r.lancamento_id ?? null,
+    quantidade_origem: r.quantidade_origem == null ? null : Number(r.quantidade_origem), placa: r.placa || null,
+    frete: r.frete == null ? null : Number(r.frete), valor_nf: r.valor_nf == null ? null : Number(r.valor_nf),
+    pedido_data: r.data_compra || null, pedido_tipo: r.doc_compra_tipo || null, pedido_obs: r.obs_compra || null,
+    item_comprado: r.item_comprado == null ? null : Number(r.item_comprado), item_valor: r.item_valor == null ? null : Number(r.item_valor),
+    forma: formaRecebimento(r),
   }));
 
   const soma = (arr, f) => arr.reduce((a, x) => a + (Number(f(x)) || 0), 0);
@@ -198,4 +217,19 @@ function resumoCompras(compras, recebimentos) {
   });
 }
 
-module.exports = { cruzarInsumos, resumoCompras, numerosDoc, quantidadeEstoque, norm, so };
+/**
+ * A nota parece de insumo? Alguma palavra da descrição dos itens (4+ letras, sem as do nome do fornecedor) aparece no
+ * nome de um insumo cadastrado na SSCrop. Só sugestão (jarra, ponta de pulverização, grampo de cerca não batem; um
+ * insumo que nunca foi cadastrado também não): quem decide é a classificação manual.
+ */
+function catalogoInsumos(nomes) {
+  const cat = new Set();
+  for (const n of nomes) for (const p of norm(n).split(/[^A-Z0-9]+/)) if (p.length >= 4 && !/^\d+$/.test(p) && p !== 'GRANSETE') cat.add(p);
+  return cat;
+}
+function pareceInsumo(produtos, emitente, catalogo) {
+  const doFornecedor = new Set(norm(emitente).split(/[^A-Z0-9]+/));
+  return norm(produtos.join(' ')).split(/[^A-Z0-9]+/).some((p) => p.length >= 4 && !/^\d+$/.test(p) && !doFornecedor.has(p) && catalogo.has(p));
+}
+
+module.exports = { cruzarInsumos, resumoCompras, numerosDoc, quantidadeEstoque, norm, so, catalogoInsumos, pareceInsumo };

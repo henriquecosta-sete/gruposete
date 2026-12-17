@@ -19,6 +19,7 @@
  *     podeVerCompras: (usuario) => usuario.perfil === 'financeiro',        // opcional: quem vê as notas de compra
  *     podeVerFinanceiro: (usuario) => usuario.perfil === 'financeiro',     // opcional: quem vê o financeiro (padrão: = compras)
  *     podeVerAuditoria: (usuario) => usuario.perfil === 'financeiro',      // opcional: quem vê a auditoria (padrão: = compras)
+ *     podeClassificarAuditoria: (usuario) => usuario.admin === true,      // opcional: quem marca "não é insumo" (padrão: = auditoria)
  *     podeReclassificarSafra: (usuario) => usuario.admin === true,         // opcional: quem reclassifica a safra (padrão: = financeiro)
  *     podeVerLavouras: (usuario) => true,                                  // opcional: quem vê Lavouras (padrão: todos)
  *     podeVerSuprimentos: (usuario) => true,                               // opcional: quem vê o menu Suprimentos (padrão: todos)
@@ -58,6 +59,8 @@ function criarModuloSscrop(opcoes = {}) {
   const podeVerFinanceiro = typeof opcoes.podeVerFinanceiro === 'function' ? opcoes.podeVerFinanceiro : podeVerCompras;
   // Quem vê a Auditoria (recebimentos de insumos × notas). Padrão: quem vê as notas de compra.
   const podeVerAuditoria = typeof opcoes.podeVerAuditoria === 'function' ? opcoes.podeVerAuditoria : podeVerCompras;
+  // quem classifica notas à mão na Auditoria ("não é insumo"): padrão, quem vê a auditoria
+  const podeClassificarAuditoria = typeof opcoes.podeClassificarAuditoria === 'function' ? opcoes.podeClassificarAuditoria : podeVerAuditoria;
   // quem reclassifica a safra dos lançamentos no portal (padrão: quem vê o financeiro)
   const podeReclassificarSafra = typeof opcoes.podeReclassificarSafra === 'function' ? opcoes.podeReclassificarSafra : podeVerFinanceiro;
   // Quem vê as telas Lavouras e Suprimentos (padrão: todos; o site publicado restringe pelos papéis do usuário).
@@ -119,7 +122,7 @@ function criarModuloSscrop(opcoes = {}) {
   rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos });
   rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
   rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });
-  rotasAuditoria(router, { repo, rota, podeVerAuditoria });
+  rotasAuditoria(router, { repo, rota, podeVerAuditoria, podeClassificarAuditoria });
   rotasSuprimentos(router, { query: opcoes.query, dialeto: opcoes.dialeto || 'postgres', rota, logger, atualizarNotas: () => sync.notasRecentes() });
 
   router.get('/status', rota(async (req, res) => {
