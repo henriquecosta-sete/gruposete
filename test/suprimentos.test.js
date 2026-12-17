@@ -592,20 +592,34 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(lp.recebimentos[0].codigo, 'RC-00001');
     // romaneio: não manda mais que o saldo no almoxarifado
     assert.equal((await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 70 }] })).status, 400);
-    const env = await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, motorista: 'João', veiculo: 'ABC1D23', itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: '50' }] });
+    assert.equal((await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 50 }] })).status, 400); // sem destinatário
+    assert.equal((await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, destinatario_id: 'nao-existe', itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 50 }] })).status, 400);
+    const env = await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, motorista: 'João', veiculo: 'ABC1D23', destinatario: 'Zé da Fazenda', itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: '50' }] });
+    assert.equal(env.corpo.alerta, null); // não é usuário do portal: sem alerta
     assert.equal(env.status, 200);
     assert.equal(env.corpo.codigo, 'RM-00001');
     lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
     assert.deepEqual([lp.saldos[0].no_almox, lp.saldos[0].em_transito], [10, 50]);
     const rom = (await chamar('alm', 'GET', `/envios/${env.corpo.id}/romaneio`)).corpo.toString();
-    assert.ok(rom.includes('RM-00001') && rom.includes('João') && rom.includes('Recebimento no destino'));
+    assert.ok(rom.includes('RM-00001') && rom.includes('João') && rom.includes('Recebimento no destino') && rom.includes('Destinatário') && rom.includes('Zé da Fazenda'));
     // cancelar devolve ao almoxarifado; outro romaneio chega e quem pediu confirma
     assert.equal((await chamar('alm', 'POST', `/envios/${env.corpo.id}/cancelar`, {})).status, 400); // sem motivo
     assert.equal((await chamar('alm', 'POST', `/envios/${env.corpo.id}/cancelar`, { motivo: 'caminhão quebrou' })).status, 200);
     lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
     assert.equal(lp.saldos[0].no_almox, 60);
-    const env2 = await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 60 }] });
-    assert.equal((await chamar('apr', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 403); // nem pediu nem é almoxarife
+    // destinatário usuário do portal: alerta por e-mail, aviso no sino e pode confirmar a chegada
+    const idRec = (await chamar('rec', 'GET', '/sessao')).corpo.usuario.id;
+    const env2 = await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, destinatario_id: idRec, destinatario: 'ignorado', itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 60 }] });
+    assert.equal(env2.status, 200);
+    assert.deepEqual([env2.corpo.destinatario, env2.corpo.alerta.ok], ['Rec', true]);
+    const alerta = emails.filter((m) => m.para === 'rec@x.com' && m.assunto.includes('RM-00002')).pop();
+    assert.ok(alerta && alerta.html.includes('a caminho') && alerta.html.includes(`sol=${sid}`));
+    const sino = (await chamar('rec', 'GET', '/pendencias')).corpo.itens.find((x) => x.id === `rm-${env2.corpo.id}`);
+    assert.deepEqual([sino.numero, sino.sol], ['RM-00002', sid]);
+    assert.ok((await chamar('alm', 'GET', `/envios/${env2.corpo.id}/romaneio`)).corpo.toString().includes('Rec'));
+    assert.ok(!JSON.stringify((await chamar('alm', 'GET', '/logistica')).corpo.envios).includes('rec@x.com')); // e-mail não vai para a tela
+    assert.equal((await chamar('apr', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 403); // nem pediu, nem destinatário, nem almoxarife
+    assert.equal((await chamar('rec', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 61 }] })).status, 400); // destinatário passa da permissão (cai na conferência)
     // conferência na chegada: chegou menos sem divergência é recusado; com falta descrita, fica registrado
     assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58 }] })).status, 400);
     assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58, divergencia: 'falta' }] })).status, 400);

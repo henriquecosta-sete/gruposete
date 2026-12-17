@@ -180,7 +180,8 @@ valor e itens.
   (falta, avaria, item errado, sobra; exige descrição), nº da NF e foto/canhoto.
 - **Romaneio** (`RM-…`): do CD ao destino da solicitação (máquina/fazenda ou ponto de estoque), com
   motorista, veículo e quantidades (envio parcial vale). Impresso com assinaturas de expedição, motorista e recebimento.
-- **Chegada**: quem pediu ou o almoxarife confere item a item (quantidade que chegou, divergência e observação; chegou menos exige divergência descrita). Vale como entregue o conferido; a diferença fica registrada (`dif_chegada`, no romaneio impresso e no histórico), não volta ao CD. Cancelar o romaneio (em trânsito) devolve os itens ao CD.
+- **Destinatário** do romaneio (obrigatório): um usuário do portal (começa em quem pediu) ou só o nome de quem recebe (botão "Não usa o portal"). Sai na tela, na ficha da solicitação e no romaneio impresso (também no bloco "Recebimento no destino"). Sendo usuário, recebe um e-mail ("Romaneio RM-… a caminho", com os itens e o link da solicitação) e o aviso no sino do portal até confirmar a chegada. Falha no e-mail não trava o envio: o histórico registra se o alerta saiu.
+- **Chegada**: o destinatário, quem pediu ou o almoxarife confere item a item (quantidade que chegou, divergência e observação; chegou menos exige divergência descrita). Vale como entregue o conferido; a diferença fica registrada (`dif_chegada`, no romaneio impresso e no histórico), não volta ao CD. Cancelar o romaneio (em trânsito) devolve os itens ao CD.
 - Nas listas, o documento principal de cada romaneio é o pedido (PC, com o fornecedor); a solicitação aparece como referência.
 - Saldos por item (`fluxo.saldosPedido`): pedido, recebido, a receber, no CD, em trânsito, entregue; no
   detalhe da solicitação, seção *Recebimento e entrega*.

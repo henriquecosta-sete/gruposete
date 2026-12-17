@@ -11,10 +11,10 @@ function avisar(novos) {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !novos.length) return;
   const p = novos[0];
   const n = new Notification(novos.length === 1 ? `${p.acao}: ${p.numero}` : `${novos.length} novas etapas para você`, {
-    body: novos.length === 1 ? `Solicitação de ${p.solicitante}${p.imobilizado ? ` · ${p.imobilizado}` : ''}` : novos.map((x) => `${x.numero} · ${x.acao}`).join('\n'),
+    body: novos.length === 1 ? `${p.sol ? '' : 'Solicitação de '}${p.solicitante}${p.imobilizado ? ` · ${p.imobilizado}` : ''}` : novos.map((x) => `${x.numero} · ${x.acao}`).join('\n'),
     tag: 'gs-pendencias',
   });
-  n.onclick = () => { window.focus(); window.location.href = `?tela=suprimentos&sol=${p.id}`; };
+  n.onclick = () => { window.focus(); window.location.href = `?tela=suprimentos&sol=${p.sol || p.id}`; };
 }
 
 /**
@@ -79,7 +79,7 @@ export default function Sino() {
           {!total && <div style={{ padding: '18px 14px', fontSize: 13.5, color: COR.suave }}>Nenhuma etapa do fluxo de compras está com você.</div>}
           <div style={{ maxHeight: 380, overflowY: 'auto' }}>
             {dados.itens.map((p, n) => (
-              <a key={p.id} href={`?tela=suprimentos&sol=${p.id}`}
+              <a key={p.id} href={`?tela=suprimentos&sol=${p.sol || p.id}`}
                 style={{ display: 'block', padding: '10px 14px', textDecoration: 'none', color: COR.texto, background: n % 2 ? '#fafbfa' : '#fff', borderTop: n ? `1px solid ${COR.borda}` : 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <b style={{ fontSize: 13.5 }}>{p.acao}</b>

@@ -975,3 +975,6 @@ CREATE TABLE IF NOT EXISTS auditoria_classificacoes (
   criado_em            VARCHAR(30)   NOT NULL,
   criado_por           VARCHAR(255)
 );
+-- romaneio: quem recebe no destino (usuário do portal ou só o nome)
+ALTER TABLE sup_envios ADD COLUMN IF NOT EXISTS destinatario_id VARCHAR(40);
+ALTER TABLE sup_envios ADD COLUMN IF NOT EXISTS destinatario VARCHAR(160);

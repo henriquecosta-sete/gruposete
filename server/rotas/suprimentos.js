@@ -322,10 +322,15 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   /** Etapas que chegaram para o usuário (sino do portal): as mais urgentes e antigas primeiro. */
   const ORDEM_PRIORIDADE = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
   router.get('/sup/pendencias', logado(async (req, res) => {
-    const itens = (await montarCards(req.sup)).filter((c) => c.acao)
+    const etapas = (await montarCards(req.sup)).filter((c) => c.acao)
       .sort((a, b) => ((ORDEM_PRIORIDADE[a.prioridade] ?? 2) - (ORDEM_PRIORIDADE[b.prioridade] ?? 2)) || String(a.desde).localeCompare(String(b.desde)))
       .map((c) => ({ id: c.id, numero: c.numero, acao: c.acao, etapa: c.etapa, prioridade: c.prioridade, solicitante: c.solicitante, desde: c.desde,
         imobilizado: c.imobilizado, valor_brl: c.valor_brl }));
+    // romaneios a caminho do usuário (destinatário): conferir e confirmar a chegada
+    const romaneios = (await repo.envios.paraDestinatario(req.sup.id)).map((e) => ({ id: `rm-${e.id}`, sol: e.solicitacao_id,
+      numero: F.numeroFmt('RM', e.numero), acao: 'Romaneio a caminho: confirmar a chegada', etapa: 'envio', prioridade: 'normal',
+      solicitante: `enviado por ${e.expedidor || 'CD'} para ${e.destino || ''}`, desde: e.enviado_em }));
+    const itens = [...romaneios, ...etapas];
     res.json({ total: itens.length, itens });
   }));
 
@@ -421,7 +426,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     };
     const imobilizado = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
     const logPeds = peds.some((p) => ['aprovado', 'faturado'].includes(p.status)) ? (await montarLogistica(id)).pedidos : [];
-    const logEnvs = logPeds.length ? await Promise.all((await repo.envios.lista([id])).map(async (e) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: await repo.envios.itensDo(e.id) }))) : [];
+    const logEnvs = logPeds.length ? await Promise.all((await repo.envios.lista([id])).map(async ({ destinatario_email: _, ...e }) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: await repo.envios.itensDo(e.id) }))) : [];
     const logistica = logPeds.length ? { pedidos: logPeds, envios: logEnvs } : null;
     const [anexos, compradores] = await Promise.all([repo.anexos.listar('solicitacao', [id]), acoes.trocar_comprador ? compradoresAtivos() : null]);
     return { solicitacao: { ...s, codigo: F.numeroFmt('SC', s.numero), origem_numero: s.origem_numero ? F.numeroFmt('SC', s.origem_numero) : null,
@@ -1638,7 +1643,10 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const envItens = await repo.envios.itens();
     res.json({
       pedidos,
-      envios: envs.map((e) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: envItens.filter((i) => i.envio_id === e.id) })),
+      envios: envs.map(({ destinatario_email: _, ...e }) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: envItens.filter((i) => i.envio_id === e.id) })),
+      // destinatário do romaneio: usuários ativos (o escolhido recebe o alerta e confirma a chegada)
+      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo)).map((u) => ({ id: u.id, nome: u.nome }))
+        .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')),
       divergencias: F.DIVERGENCIAS,
     });
   }, 'recebimento.ver'));
@@ -1680,6 +1688,36 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     return res.json({ ok: true, id });
   }));
 
+  /** Alerta ao destinatário (usuário do portal): o romaneio saiu do CD para ele. Falha no e-mail não trava o envio. */
+  async function alertarDestinatario(req, e, u, linhas, p0) {
+    if (!/^\S+@\S+\.\S+$/.test(String(u.email || ''))) return { ok: false, erro: 'sem e-mail' };
+    try {
+      const codigo = F.numeroFmt('RM', e.numero);
+      const link = `${origemPortal(req)}/?tela=suprimentos&sol=${e.solicitacao_id}`;
+      const romaneio = `${origemPortal(req)}${req.baseUrl}/sup/envios/${e.id}/romaneio`;
+      const itens = linhas.map((l) => `<tr><td style="padding:6px 8px;border-top:1px solid #e3e8e3">${esc(l.descricao)}</td><td style="padding:6px 8px;border-top:1px solid #e3e8e3;text-align:right;white-space:nowrap">${fmtBr(l.quantidade, 2)} ${esc(l.unidade || '')}</td></tr>`).join('');
+      const env = await enviar({ para: u.email, assunto: `Romaneio ${codigo} a caminho · ${p0.destino}`,
+        html: `<div style="font-family:Arial,Helvetica,sans-serif;color:#1d2b1d;max-width:560px;margin:0 auto;padding:24px">
+<div style="font-size:13px;color:#6b776b">Portal Grupo Sete · Suprimentos</div>
+<h2 style="margin:6px 0 14px">Romaneio ${codigo} a caminho</h2>
+<p>Olá, ${esc(u.nome)}. Você é o destinatário deste envio do CD${p0.solicitacao ? ` (solicitação ${esc(p0.solicitacao)})` : ''}.</p>
+<p style="margin:0 0 4px"><b>Destino:</b> ${esc(p0.destino)}</p>
+${e.motorista ? `<p style="margin:0 0 4px"><b>Motorista:</b> ${esc(e.motorista)}${e.veiculo ? ` · ${esc(e.veiculo)}` : ''}</p>` : ''}
+${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observacao)}</p>` : ''}
+<table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:14px"><thead><tr><th style="text-align:left;padding:6px 8px;color:#6b776b">Item</th><th style="text-align:right;padding:6px 8px;color:#6b776b">Quantidade</th></tr></thead><tbody>${itens}</tbody></table>
+<p>Quando chegar, confira os itens e confirme a chegada no portal.</p>
+<p style="margin:22px 0"><a href="${esc(link)}" style="background:#3c8f25;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Abrir no portal</a>
+&nbsp; <a href="${esc(romaneio)}" style="color:#2853a8">ver o romaneio</a></p>
+</div>`,
+        texto: `Romaneio ${codigo} a caminho de ${p0.destino}. Itens: ${linhas.map((l) => `${l.descricao} (${fmtBr(l.quantidade, 2)} ${l.unidade || ''})`).join('; ')}.\nQuando chegar, confirme no portal: ${link}` }, logger);
+      if (!env.ok) logger.error(`[romaneio] alerta não saiu para ${u.email}: ${env.erro || ''}`);
+      return { ok: Boolean(env.ok), para: u.nome, erro: env.ok ? undefined : env.erro };
+    } catch (x) {
+      logger.error(`[romaneio] alerta: ${x.message}`);
+      return { ok: false, para: u.nome, erro: x.message };
+    }
+  }
+
   /** Romaneio: envio do CD ao destino (itens recebidos de uma solicitação). */
   router.post('/sup/envios', logado(async (req, res) => {
     const b = req.body || {};
@@ -1697,12 +1735,24 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       linhas.push({ pedido_id: p.id, ordem: sd.ordem, descricao: sd.descricao, unidade: sd.unidade, quantidade: q });
     }
     if (!linhas.length) return res.status(400).json({ error: 'Escolha os itens e as quantidades do romaneio.' });
+    // destinatário: um usuário do portal (recebe o alerta e pode confirmar a chegada) ou só o nome de quem recebe
+    let dest = null;
+    if (b.destinatario_id) {
+      dest = await repo.usuarios.porId(String(b.destinatario_id));
+      if (!dest || !Number(dest.ativo)) return res.status(400).json({ error: 'Destinatário não encontrado entre os usuários ativos do portal.' });
+    }
+    const destNome = dest ? dest.nome : txt(b.destinatario, 160);
+    if (!destNome) return res.status(400).json({ error: 'Informe o destinatário: quem vai receber no destino.' });
     const p0 = pedidos[0];
     const id = await repo.envios.criar({ solicitacao_id: p0.solicitacao_id, destino: p0.destino, ponto_estoque_id: p0.tipo === 'estoque' ? p0.ponto_estoque_id : null,
-      imobilizado_id: p0.imobilizado_id || null, motorista: txt(b.motorista, 120), veiculo: txt(b.veiculo, 120), observacao: txt(b.observacao, 2000), enviado_por: req.sup.id }, linhas);
+      imobilizado_id: p0.imobilizado_id || null, motorista: txt(b.motorista, 120), veiculo: txt(b.veiculo, 120), destinatario_id: dest ? dest.id : null, destinatario: destNome,
+      observacao: txt(b.observacao, 2000), enviado_por: req.sup.id }, linhas);
     const e = await repo.envios.obter(id);
-    await repo.historico.add(p0.solicitacao_id, 'envio', `Romaneio ${F.numeroFmt('RM', e.numero)} enviado para ${p0.destino}: ${linhas.length} item(ns)${b.motorista ? ` · motorista ${txt(b.motorista, 120)}` : ''}`, req.sup, b.observacao);
-    return res.json({ ok: true, id, codigo: F.numeroFmt('RM', e.numero) });
+    const codigo = F.numeroFmt('RM', e.numero);
+    const alerta = dest ? await alertarDestinatario(req, e, dest, linhas, p0) : null;
+    await repo.historico.add(p0.solicitacao_id, 'envio', `Romaneio ${codigo} enviado para ${p0.destino}: ${linhas.length} item(ns) · destinatário ${destNome}`
+      + `${b.motorista ? ` · motorista ${txt(b.motorista, 120)}` : ''}${alerta ? (alerta.ok ? ` · alerta por e-mail para ${dest.nome}` : ` · alerta por e-mail para ${dest.nome} não saiu`) : ''}`, req.sup, b.observacao);
+    return res.json({ ok: true, id, codigo, destinatario: destNome, alerta });
   }, 'recebimento.incluir'));
 
   /** Chegada no destino: quem pediu, o almoxarife ou o administrador confirma. */
@@ -1711,7 +1761,9 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     if (!e) return res.status(404).json({ error: 'Romaneio não encontrado.' });
     if (e.status !== 'em_transito') return res.status(409).json({ error: 'Este romaneio não está em trânsito.' });
     const sol = await repo.solicitacoes.obter(e.solicitacao_id);
-    if (!(F.pode(req.sup, 'recebimento', 'editar') || sol.solicitante_id === req.sup.id)) return res.status(403).json({ error: 'Quem confirma a chegada é quem pediu ou o almoxarife.' });
+    if (!(F.pode(req.sup, 'recebimento', 'editar') || sol.solicitante_id === req.sup.id || (e.destinatario_id && e.destinatario_id === req.sup.id))) {
+      return res.status(403).json({ error: 'Quem confirma a chegada é o destinatário, quem pediu ou o almoxarife.' });
+    }
     const b = req.body || {};
     const obs = txt(b.observacao, 1000);
     // conferência por item: sem itens, tudo chegou conforme
@@ -1764,14 +1816,14 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
 <div class="sub">Grupo Sete · do <b>CD (cidade)</b> para <b>${esc(e.destino || '')}</b> · saída ${quando(e.enviado_em)}</div>
 <div class="sub" style="margin-top:-10px"><b>Pedido(s):</b> ${[...new Set(its.map((i) => i.pedido_id))].map((pid) => { const p = peds.find((x) => x.id === pid); return p ? `${F.numeroFmt('PC', p.numero)} (${esc(p.fornecedor)})` : ''; }).filter(Boolean).join(', ')} · solicitação ${F.numeroFmt('SC', sol.numero)}</div>
 ${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}
-<div class="grade"><div><b>Motorista</b>${esc(e.motorista || '________________')}</div><div><b>Veículo / placa</b>${esc(e.veiculo || '________________')}</div><div><b>Situação</b>${e.status === 'entregue' ? `entregue em ${quando(e.entregue_em)}` : e.status === 'cancelado' ? 'CANCELADO' : 'em trânsito'}</div></div>
+<div class="grade" style="grid-template-columns:repeat(4,1fr)"><div><b>Destinatário</b>${esc(e.destinatario || '________________')}</div><div><b>Motorista</b>${esc(e.motorista || '________________')}</div><div><b>Veículo / placa</b>${esc(e.veiculo || '________________')}</div><div><b>Situação</b>${e.status === 'entregue' ? `entregue em ${quando(e.entregue_em)}` : e.status === 'cancelado' ? 'CANCELADO' : 'em trânsito'}</div></div>
 <table><thead><tr><th>#</th><th>Item</th><th>Pedido</th><th>Un.</th><th class="n">Quantidade</th><th>Conferido no destino</th></tr></thead><tbody>${linhas}</tbody></table>
 ${e.observacao ? `<div class="sub" style="margin-top:12px">Observação: ${esc(e.observacao)}</div>` : ''}
 ${e.status === 'entregue' && e.obs_chegada ? `<div class="sub">Observação na chegada: ${esc(e.obs_chegada)}</div>` : ''}
 <div class="assins" style="grid-template-columns:1fr 1fr 1fr">
 ${bloco('Expedição (CD)', e.expedidor, `Saída em ${quando(e.enviado_em)}`)}
 ${bloco('Motorista', e.motorista, 'Retirada')}
-${bloco('Recebimento no destino', e.recebedor || '', e.entregue_em ? `<span class="ok">✓ Chegada confirmada em ${quando(e.entregue_em)}</span>` : 'Data: ____/____/______')}
+${bloco('Recebimento no destino', e.recebedor || e.destinatario || '', e.entregue_em ? `<span class="ok">✓ Chegada confirmada em ${quando(e.entregue_em)}</span>` : 'Data: ____/____/______')}
 </div>`));
   }));
 

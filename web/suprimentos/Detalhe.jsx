@@ -1007,7 +1007,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
                 {L.envios.map((e) => (
                   <div key={e.id} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '8px 0', borderTop: `1px solid ${COR.borda}` }}>
                     <b>{e.codigo}</b><EtiquetaStatus st={e.status} mapa={STATUS_ENVIO} />
-                    <span style={{ fontSize: 13, color: COR.suave }}>saída {fmtHora(e.enviado_em)}{e.motorista ? ` · ${e.motorista}` : ''}{e.entregue_em ? ` · chegou ${fmtHora(e.entregue_em)} (${e.recebedor})` : ''}{e.status === 'cancelado' && e.obs_chegada ? ` · ${e.obs_chegada}` : ''}</span>
+                    <span style={{ fontSize: 13, color: COR.suave }}>saída {fmtHora(e.enviado_em)}{e.destinatario ? ` · para ${e.destinatario}` : ''}{e.motorista ? ` · motorista ${e.motorista}` : ''}{e.entregue_em ? ` · chegou ${fmtHora(e.entregue_em)} (${e.recebedor})` : ''}{e.status === 'cancelado' && e.obs_chegada ? ` · ${e.obs_chegada}` : ''}</span>
                     <div style={{ marginLeft: 'auto' }}><AcoesEnvio e={e} eu={eu} solicitanteId={sol.solicitante_id} aoMudar={recarregar} setErro={setErro} /></div>
                     <div style={{ flexBasis: '100%', paddingLeft: 4 }}><ItensEnvio e={e} /></div>
                   </div>

@@ -384,16 +384,21 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       }
       return id;
     },
-    obter: (id) => um(`SELECT e.*, u.nome AS expedidor, c.nome AS recebedor FROM sup_envios e LEFT JOIN sup_usuarios u ON u.id = e.enviado_por
+    obter: (id) => um(`SELECT e.*, u.nome AS expedidor, c.nome AS recebedor, d.email AS destinatario_email FROM sup_envios e LEFT JOIN sup_usuarios u ON u.id = e.enviado_por
+      LEFT JOIN sup_usuarios d ON d.id = e.destinatario_id
       LEFT JOIN sup_usuarios c ON c.id = e.entregue_por WHERE e.id = ?`, [id]),
     atualizar: (id, e) => atualizar('sup_envios', id, e),
-    lista: (solicitacaoIds = null) => q(`SELECT e.*, u.nome AS expedidor, c.nome AS recebedor FROM sup_envios e LEFT JOIN sup_usuarios u ON u.id = e.enviado_por
+    lista: (solicitacaoIds = null) => q(`SELECT e.*, u.nome AS expedidor, c.nome AS recebedor, d.email AS destinatario_email FROM sup_envios e LEFT JOIN sup_usuarios u ON u.id = e.enviado_por
+      LEFT JOIN sup_usuarios d ON d.id = e.destinatario_id
       LEFT JOIN sup_usuarios c ON c.id = e.entregue_por
       ${solicitacaoIds ? (solicitacaoIds.length ? `WHERE e.solicitacao_id IN (${solicitacaoIds.map(() => '?').join(', ')})` : 'WHERE 1 = 0') : ''} ORDER BY e.enviado_em DESC`, solicitacaoIds || []),
     /** Itens dos envios (com a situação do envio), dos pedidos dados; null = todos. */
     itens: (pedidoIds = null) => q(`SELECT i.*, e.status, e.numero AS envio_numero FROM sup_envio_itens i JOIN sup_envios e ON e.id = i.envio_id
       WHERE e.status <> 'cancelado' ${pedidoIds ? (pedidoIds.length ? `AND i.pedido_id IN (${pedidoIds.map(() => '?').join(', ')})` : 'AND 1 = 0') : ''} ORDER BY i.envio_id, i.linha`, pedidoIds || []),
     itensDo: (envioId) => q('SELECT * FROM sup_envio_itens WHERE envio_id = ? ORDER BY linha', [envioId]),
+    /** Romaneios em trânsito endereçados ao usuário (sino do portal). */
+    paraDestinatario: (usuarioId) => q(`SELECT e.id, e.numero, e.solicitacao_id, e.destino, e.enviado_em, u.nome AS expedidor FROM sup_envios e
+      LEFT JOIN sup_usuarios u ON u.id = e.enviado_por WHERE e.destinatario_id = ? AND e.status = 'em_transito' ORDER BY e.enviado_em`, [usuarioId]),
     conferirItem: (envioId, linha, c) => q('UPDATE sup_envio_itens SET quantidade_recebida = ?, divergencia = ?, obs_chegada = ? WHERE envio_id = ? AND linha = ?',
       [c.quantidade_recebida, c.divergencia, c.obs_chegada || null, envioId, linha]),
   };

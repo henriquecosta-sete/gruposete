@@ -858,6 +858,8 @@ CREATE TABLE IF NOT EXISTS sup_envios (
   imobilizado_id     BIGINT,
   motorista          VARCHAR(120),
   veiculo            VARCHAR(120),
+  destinatario_id    VARCHAR(40),
+  destinatario       VARCHAR(160),
   observacao         VARCHAR(2000),
   status             VARCHAR(20)   NOT NULL,
   enviado_por        VARCHAR(40),
