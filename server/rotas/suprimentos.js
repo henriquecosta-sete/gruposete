@@ -2045,7 +2045,8 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     const e = await repo.envios.obter(req.params.id);
     if (!e) return res.status(404).json({ error: 'Romaneio não encontrado.' });
     if (e.status !== 'em_transito') return res.status(409).json({ error: 'Este romaneio não está em trânsito.' });
-    if (!(F.pode(req.sup, 'recebimento', 'incluir') || F.pode(req.sup, 'recebimento', 'editar'))) {
+    // só o almoxarifado (Recebimento e envio · Incluir): "editar" sozinho não confirma no destino
+    if (!F.pode(req.sup, 'recebimento', 'incluir')) {
       return res.status(403).json({ error: 'Quem confirma a chegada é o almoxarifado (perfil Almoxarife).' });
     }
     const b = req.body || {};

@@ -282,7 +282,7 @@ export function ItensEnvio({ e }) {
 /** Ações de um romaneio: imprimir, conferir chegada, cancelar. */
 export function AcoesEnvio({ e, eu, solicitanteId, aoMudar, setErro }) {
   // perfil: confirmar chegada (editar) e cancelar romaneio (excluir) em Recebimento e envio
-  const almox = temPerm(eu, 'recebimento.editar') || temPerm(eu, 'recebimento.incluir');
+  const almox = temPerm(eu, 'recebimento.incluir'); // confirmar a chegada: o almoxarifado
   const podeCancelar = temPerm(eu, 'recebimento.excluir');
   const [conferir, setConferir] = useState(false);
   const chegada = () => setConferir(true);
