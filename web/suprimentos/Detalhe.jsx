@@ -477,6 +477,8 @@ function ItensSemFornecedor({ itens, ocupado, aoFechar, aoConfirmar }) {
   );
 }
 
+const FRETE_CHIP = { fontWeight: 800, background: '#fff1c9', border: '1px solid #c98a00', borderRadius: 4, padding: '0 5px', color: '#1d2a22' };
+
 /** Mapa de cotações: itens × fornecedores, menor preço destacado, escolha por item e a sugestão. */
 function Mapa({ d, podeMexer, aoMudar, setErro }) {
   const { mapa } = d.cotacao;
@@ -494,6 +496,10 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
   const fechada = d.cotacao.status === 'fechada';
   const nomeF = (id) => fs.find((f) => f.id === id)?.nome || '';
   const totalEsc = mapa.linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === esc[l.item.ordem])?.total_brl || 0), 0);
+  const fatorF = (f) => (f.moeda === 'US$' ? Number(d.cotacao.dolar) || 0 : 1);
+  const freteEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? (Number(f.valor_frete) || 0) * fatorF(f) : 0); }, 0);
+  const descEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? (Number(f.valor_desconto) || 0) * fatorF(f) : 0); }, 0);
+  const temFrete = fs.some((f) => Number(f.valor_frete) > 0 || f.frete);
   const fretesEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? ((Number(f.valor_frete) || 0) - (Number(f.valor_desconto) || 0)) * (f.moeda === 'US$' ? Number(d.cotacao.dolar) || 0 : 1) : 0); }, 0); // frete − desconto
 
   if (!fs.length) return <div style={s.aviso}>O mapa aparece quando o primeiro fornecedor responder.</div>;
@@ -585,7 +591,8 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
         <div style={{ border: `1.5px solid ${COR.verde}`, borderRadius: 12, padding: '12px 16px' }}>
           <div style={s.cartaoRotulo}>Escolhido</div>
           <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>{R(totalEsc + fretesEsc)}</div>
-          <div style={s.aviso}>{Object.keys(esc).length} de {mapa.linhas.length} itens · {new Set(Object.values(esc)).size} pedido(s){fretesEsc ? ` · frete ${R(fretesEsc)}` : ''}</div>
+          <div style={s.aviso}>{Object.keys(esc).length} de {mapa.linhas.length} itens · {new Set(Object.values(esc)).size} pedido(s)
+            {freteEsc > 0 && <> · <span style={FRETE_CHIP}>frete {R(freteEsc)}</span></>}{descEsc > 0 && ` · desconto ${R(descEsc)}`}</div>
         </div>
       </div>
       <div style={{ overflowX: 'auto' }}>
@@ -660,6 +667,22 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
                 })}
               </tr>
             ))}
+            {temFrete && (
+              <tr>
+                <td style={{ ...s.td, fontWeight: 800, borderTop: '1.5px solid #c98a00' }} colSpan={2}>Frete <span style={{ fontWeight: 400, fontSize: 12, color: COR.suave }}>(somado no total da proposta)</span></td>
+                {fs.map((f) => {
+                  const v = Number(f.valor_frete) || 0;
+                  const escF = Object.values(esc).includes(f.id);
+                  if (!v) return <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, borderTop: '1.5px solid #c98a00', textAlign: 'center', fontSize: 12.5, color: COR.suave }}>{f.frete ? `${f.frete}${/cif/i.test(f.frete) ? ' · incluso' : ''}` : 'sem frete'}</td>;
+                  return (
+                    <td key={f.id} colSpan={2} style={{ ...s.td, textAlign: 'center', fontWeight: 800, background: escF ? '#ffe08a' : '#fff1c9', border: '1.5px solid #c98a00' }}>
+                      Frete{f.frete ? ` ${f.frete}` : ''} <span style={{ fontSize: 15 }}>{fmtMoeda(v, f.moeda)}</span>
+                      {f.moeda === 'US$' && <div style={{ fontSize: 12, fontWeight: 600, color: COR.suave }}>{R(v * fatorF(f))}</div>}
+                    </td>
+                  );
+                })}
+              </tr>
+            )}
             <tr>
               <td style={{ ...s.td, fontWeight: 800 }} colSpan={2}>Total da proposta (com frete, em R$)</td>
               {fs.map((f) => (
@@ -677,7 +700,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
             </tr>
             <tr>
               <td style={{ ...s.td, color: COR.suave }} colSpan={2}>Condições</td>
-              {fs.map((f) => <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, color: COR.suave, textAlign: 'right' }}>{[f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${fmtMoeda(f.valor_frete, f.moeda)}` : ''}`, Number(f.valor_desconto) && `desconto ${fmtMoeda(f.valor_desconto, f.moeda)}`, f.validade && `válida até ${fmtData(f.validade)}`].filter(Boolean).join(' · ') || '–'}</td>)}
+              {fs.map((f) => <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, color: COR.suave, textAlign: 'right' }}>{[f.condicao_pagamento, Number(f.valor_desconto) && `desconto ${fmtMoeda(f.valor_desconto, f.moeda)}`, f.validade && `válida até ${fmtData(f.validade)}`].filter(Boolean).join(' · ') || '–'}</td>)}
             </tr>
           </tbody>
         </table>

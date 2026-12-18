@@ -805,6 +805,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const mapaPdf = (await chamar('adm', 'GET', `/cotacoes/${c3}/mapa`)).corpo.toString();
     assert.match(mapaPdf, /Itens fora da compra/); // retirado e recotado saem das linhas do mapa
     assert.match(mapaPdf, /retirado: Fora de linha/);
+    await db.query("UPDATE sup_cotacao_fornecedores SET frete = 'FOB', valor_frete = 150 WHERE id = (SELECT MIN(id) FROM sup_cotacao_fornecedores WHERE cotacao_id = $1)", [c3]);
+    const comFrete = (await chamar('adm', 'GET', `/cotacoes/${c3}/mapa`)).corpo.toString();
+    assert.match(comFrete, /<tr class="fretes">.*class="n fr[^"]*">Frete FOB <span class="frv">R\$ 150,00/s); // linha própria, destacada
 
     // mais de um comprador: pela categoria dos itens ou quem abrir primeiro; o gestor de compras troca
     await query(`INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema) VALUES (500, 'PEÇAS', 1, 1, 'I')`);
