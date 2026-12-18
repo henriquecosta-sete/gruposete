@@ -321,7 +321,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   const removerAnexo = async (x) => {
     if (!window.confirm(`Remover o arquivo "${x.nome}" desta resposta? Os preços já salvos não mudam.`)) return;
     setErro(''); setOk('');
-    try { await sup(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/anexos/${x.id}`, { method: 'DELETE' }); aoSalvar(false); setOk(`${x.nome} removido.`); } catch (e) { setErro(e.message); }
+    try { await sup(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/anexos/${x.id}`, { method: 'DELETE', body: '{}' }); aoSalvar(false); setOk(`${x.nome} removido.`); } catch (e) { setErro(e.message); }
   };
   const lerDeNovo = async (anexoId) => {
     setErro(''); setOk(''); setSalvando(true);
