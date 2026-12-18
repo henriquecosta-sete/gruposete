@@ -548,6 +548,30 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f2}/resposta`, {
       precos: [{ ordem: 1, preco_unitario: '9,00' }, { ordem: 2, preco_unitario: 25 }], condicoes: { moeda: 'R$', prazo_entrega_dias: 5, valor_desconto: '20,00' } })).status, 200);
 
+    // cotação em imagem: sem a chave da IA só anexa; com a IA, lê e propõe o vínculo como no PDF
+    const IA = require('../server/suprimentos/ia');
+    const chaveAntes = process.env.ANTHROPIC_API_KEY; const lerAntes = IA.lerCotacaoIA;
+    delete process.env.ANTHROPIC_API_KEY;
+    const semIa = await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f2}/resposta`, { arquivo: { nome: 'foto.jpg', base64: Buffer.from('jpg').toString('base64') } });
+    assert.equal(semIa.status, 200); assert.equal(semIa.corpo.pdf, null);
+    process.env.ANTHROPIC_API_KEY = 'teste';
+    IA.lerCotacaoIA = async () => ({ itens: [{ codigo: 'X9', descricao: 'qualquer', quantidade: 3, unidade: 'UN', preco_unitario: 7.5, total: 22.5 }], condicoes: { valor_frete: 12 }, pela_ia: true });
+    try {
+      const comIa = await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f2}/resposta`, { arquivo: { nome: 'foto2.png', base64: Buffer.from('png').toString('base64') } });
+      assert.equal(comIa.corpo.pdf.pela_ia, true); assert.equal(comIa.corpo.pdf.itens.length, 1); assert.equal(comIa.corpo.pdf.condicoes.valor_frete, 12);
+      assert.equal((await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo.ia_leitura, true);
+    } finally {
+      IA.lerCotacaoIA = lerAntes;
+      if (chaveAntes == null) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = chaveAntes;
+    }
+
+    // sugestão de frete: % do frete destacado nas notas do mesmo fornecedor (raiz do CNPJ), sobre o valor dos itens
+    await db.query("UPDATE sscrop_notas_compra SET fornecedor_cidade = 'Luís Eduardo Magalhães', fornecedor_uf = 'BA', valor_frete = 30, valor_produtos = 1000, frete_lido = 1 WHERE chave = 'NF1'");
+    const sf = (await chamar('adm', 'GET', `/cotacoes/${cid}/fornecedores/${f1}/sugestao-frete?valor=2000`)).corpo;
+    assert.deepEqual([sf.sugestao.nivel, sf.sugestao.pct, sf.sugestao.valor_sugerido, sf.cidade], ['fornecedor', 3, 60, 'Luís Eduardo Magalhães']);
+    const sf2 = (await chamar('adm', 'GET', `/cotacoes/${cid}/fornecedores/${f2}/sugestao-frete?valor=2000`)).corpo;
+    assert.equal(sf2.sugestao, null); // outro fornecedor, sem cidade conhecida
+
     let d = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo;
     assert.equal(d.etapa, 'mapa');
     assert.equal(d.cotacao.fornecedores.find((f) => f.id === f1).prazo_entrega_dias, 10);
@@ -1045,3 +1069,60 @@ test('NF do pedido: com CNPJ só a mesma raiz; sem CNPJ, nome sem palavras gené
   const semDoc = F.sugerirNotas({ fornecedor: 'Agrosul Maquinas Ltda', valor_brl: 100, criado_em: '2099-01-01' }, [], notas);
   assert.deepEqual(semDoc.map((n) => n.chave), ['a']);
 });
+
+test('sugestão de frete: mesmo fornecedor, depois cidade, depois UF; compras de valor parecido', () => {
+  const { sugerirFrete } = require('../server/suprimentos/frete');
+  const h = (documento, cidade, uf, vp, vf, origem = 'nota') => ({ origem, data: '2026-10-01', numero: '1', fornecedor: 'X', documento, cidade, uf, valor_produtos: vp, valor_frete: vf });
+  const hist = [
+    h('11222333000144', 'Barreiras', 'BA', 1000, 50), h('11222333000225', 'Barreiras', 'BA', 10000, 200),
+    h('11222333000144', null, null, 100000, 1000, 'pedido'), // pedido do portal: cidade pela raiz
+    h('99888777000166', 'Barreiras', 'BA', 2000, 60), h('55444333000122', 'Salvador', 'BA', 3000, 300),
+    h('12312312000100', 'Goiânia', 'GO', 1000, 900), // frete acima de 50%: fora
+  ];
+  const a = sugerirFrete(hist, { documento: '11.222.333/0009-99', valor: 5000 });
+  assert.equal(a.nivel, 'fornecedor'); assert.equal(a.n, 3); assert.equal(a.pct, 2); // mediana de 5%, 2%, 1%
+  const b = sugerirFrete(hist, { documento: '11222333000144', valor: 12000 });
+  assert.equal(b.n, 3); // só 1 compra de valor parecido (10 mil): não basta, usa todas
+  const c = sugerirFrete(hist, { documento: '77777777000177', cidade: 'BARREIRAS', uf: 'ba', valor: 1000 });
+  assert.equal(c.nivel, 'cidade'); assert.equal(c.n, 4);
+  const u = sugerirFrete(hist, { documento: '77777777000177', cidade: 'Ilhéus', uf: 'BA', valor: 1000 });
+  assert.equal(u.nivel, 'uf'); assert.equal(u.n, 3); assert.match(u.descricao, /valor parecido/); // 1, 2 e 3 mil
+  assert.equal(sugerirFrete(hist, { documento: '77777777000177', cidade: 'Goiânia', uf: 'GO', valor: 1000 }), null);
+});
+
+test('NF-e: totais do XML para o histórico de fretes e cidade do fornecedor na lista', () => {
+  const { totaisDoXml, notaNfe } = require('../server/notas');
+  const xml = '<NFe><infNFe><dest><enderDest><xMun>Formosa do Rio Preto</xMun><UF>BA</UF></enderDest></dest>'
+    + '<total><ICMSTot><vProd>1000.00</vProd><vFrete>35.50</vFrete><vNF>1035.50</vNF></ICMSTot></total><transp><modFrete>0</modFrete></transp></infNFe></NFe>';
+  assert.deepEqual(totaisDoXml(xml), { valor_frete: 35.5, valor_produtos: 1000, mod_frete: '0', entrega_cidade: 'Formosa do Rio Preto', entrega_uf: 'BA' });
+  assert.equal(totaisDoXml('<x/>'), null);
+  const n = notaNfe({ id: 1, emission_date: '2026-12-01', person_br: { name: 'Maxum', city: 'CORRENTINA', state: 'BA', cpf_cnpj: '1' }, nfe_issuer: {} });
+  assert.deepEqual([n.fornecedor_cidade, n.fornecedor_uf], ['CORRENTINA', 'BA']);
+});
+
+test('cotação em imagem: leitura pela IA (cliente falso), mesmo formato do PDF', async () => {
+  const { lerCotacaoIA, normalizarLeitura, tipoDoArquivo } = require('../server/suprimentos/ia');
+  assert.equal(tipoDoArquivo('foto.JPG'), 'image/jpeg');
+  assert.equal(tipoDoArquivo('x.docx'), null);
+  let pedido = null;
+  const resposta = { itens: [
+    { codigo: 'A1', descricao: 'FILTRO DE OLEO', unidade: 'UN', quantidade: 4, preco_unitario: 252.37, valor_total: 1009.48 },
+    { codigo: null, descricao: 'CORREIA', unidade: 'PC', quantidade: 2, preco_unitario: null, valor_total: 90 }, // unitário pelo total
+    { codigo: null, descricao: 'TOTAL', unidade: null, quantidade: null, preco_unitario: null, valor_total: 1099.48 }, // sem qtd: fora
+  ], condicoes: { moeda: 'R$', condicao_pagamento: '28 dias', validade: '2026-12-30', prazo_entrega_dias: 5, frete: 'FOB', valor_frete: 0, valor_desconto: 10 } };
+  const cliente = { beta: { messages: { create: async (p) => { pedido = p; return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(resposta) }] }; } } } };
+  const r = await lerCotacaoIA(Buffer.from('img'), 'orcamento.png', { cliente });
+  assert.equal(pedido.model, 'claude-opus-5-5');
+  assert.equal(pedido.messages[0].content[0].type, 'image');
+  assert.equal(pedido.messages[0].content[0].source.media_type, 'image/png');
+  assert.equal(pedido.output_config.format.type, 'json_schema');
+  assert.deepEqual(r.itens.map((i) => [i.descricao, i.quantidade, i.preco_unitario]), [['FILTRO DE OLEO', 4, 252.37], ['CORREIA', 2, 45]]);
+  assert.deepEqual([r.condicoes.frete, r.condicoes.valor_frete, r.condicoes.valor_desconto, r.condicoes.validade], ['FOB', null, 10, '2026-12-30']);
+  assert.equal(r.pela_ia, true);
+  await lerCotacaoIA(Buffer.from('%PDF'), 'scan.pdf', { cliente });
+  assert.equal(pedido.messages[0].content[0].type, 'document');
+  const recusa = { beta: { messages: { create: async () => ({ stop_reason: 'refusal', content: [] }) } } };
+  await assert.rejects(lerCotacaoIA(Buffer.from('x'), 'a.jpg', { cliente: recusa }), /Digite os preços/);
+  assert.equal(normalizarLeitura({ itens: [], condicoes: { validade: '30 dias' } }).condicoes.validade, null);
+});
+

@@ -144,8 +144,12 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    quantidade. Linhas de total ("TOTAL PEÇAS") não viram item. As condições saem pelos rótulos: condição/forma/prazo
    de pagamento, validade (data, a última de "De … até …", ou "N dias" da emissão), prazo de entrega (dias ou data −
    emissão), valor do frete e o desconto do orçamento (só o que não está nos itens: soma dos itens + frete − total
-   geral). Sem cabeçalho reconhecido, vale o jeito antigo (os dois últimos valores da linha). PDF escaneado (imagem)
-   não tem o que ler. Cada item da solicitação é ligado a uma linha do fornecedor: pelo
+   geral). Sem cabeçalho reconhecido, vale o jeito antigo (os dois últimos valores da linha).
+   **Cotação em imagem ou PDF escaneado** (`server/suprimentos/ia.js`): foto/print (PNG, JPG, WEBP) e PDF sem texto
+   (ou em que o leitor não achou linhas com preço) são lidos pela IA (Claude, modelo `claude-opus-5-5`, pela API da
+   Anthropic): itens, preço final unitário, condições, frete e desconto, no mesmo formato do PDF, para o comprador
+   conferir antes de salvar ("Lido pela IA"). O arquivo vai para a API da Anthropic. Só funciona com
+   `ANTHROPIC_API_KEY` no `.env` e nas variáveis do Vercel; sem ela, a imagem só fica anexada. Cada item da solicitação é ligado a uma linha do fornecedor: pelo
    **de-para** já feito com esse fornecedor, pelo **código da peça** (no código, descrição ou observação do nosso
    item) ou pela **descrição** (palavra cortada vale: RESFRIAME = RESFRIAMENTO). Descrição só parecida vira
    **sugestão** (em amarelo, para conferir); o que não ligou, o comprador vincula na lista. Ao salvar, os vínculos
@@ -277,6 +281,15 @@ pedido gerado (`sup_pedidos.valor_desconto`), no quadro de aprovação do pedido
 inteira: se só parte dos itens for comprada do fornecedor, o desconto continua no pedido (acerte a resposta antes de
 gerar). **Editar resposta / Ver proposta**: antes de gerar os pedidos o comprador edita a resposta; depois (ou para quem
 não é o comprador) o botão "👁 Ver proposta" abre a mesma janela só para leitura.
+
+**Sugestão de frete** (janela da resposta, "🚚 Sugerir frete pelo histórico", em R$): o frete vira % do valor dos itens
+e a sugestão é a mediana do % nos fretes já pagos: NF-e de compra com frete destacado na nota (`vFrete` do XML, em
+`sscrop_notas_compra.valor_frete`, com `valor_produtos`, `mod_frete` e o município de entrega) e pedidos do portal com
+frete. Procura, nesta ordem, o mesmo fornecedor (raiz do CNPJ), fornecedores da mesma cidade e da mesma UF (cidade/UF do
+fornecedor vêm da lista de notas da SSCrop); dentro do grupo, se houver 3 ou mais compras de valor parecido (de 1/3 a 3×
+o valor cotado), usa só elas. Mostra a faixa e os fretes usados; "Usar" põe o valor no campo. Frete pago à transportadora
+(CT-e, FOB sem frete na nota) não está na API da SSCrop e não entra. Os totais do XML das notas antigas são lidos uma
+vez, em segundo plano, depois do XML das notas novas.
 
 **Observação do aprovador**: o comentário escrito ao aprovar a solicitação (portal, e-mail, link ou Outlook) fica em
 `sup_solicitacoes.aprovacao_obs` e aparece, em azul, no quadro de dados da solicitação e no alto de cada etapa

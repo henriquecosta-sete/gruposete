@@ -204,6 +204,14 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   const [pdf, setPdf] = useState(null);
   const [vinc, setVinc] = useState({});
   const precoTxt = (v) => String(Number(v)).replace('.', ',');
+  // sugestão de frete pelo histórico (notas de compra e pedidos com frete): % do valor dos itens
+  const [sugFrete, setSugFrete] = useState(null);
+  const numTxt = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.')) || 0;
+  const totalItens = () => d.itens.reduce((t, i) => t + (precos[i.ordem].situacao === 'nao_tem' ? 0 : numTxt(precos[i.ordem].preco) * Number(i.quantidade)), 0);
+  const sugerirFrete = async () => {
+    setSugFrete({ carregando: true });
+    try { setSugFrete(await sup(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/sugestao-frete?valor=${totalItens().toFixed(2)}`)); } catch (e) { setSugFrete({ erro: e.message }); }
+  };
   const aplicarPdf = (r) => {
     const p = r.pdf;
     setPdf(p);
@@ -220,7 +228,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
       valor_frete: a.valor_frete || (c.valor_frete != null ? precoTxt(c.valor_frete) : ''), valor_desconto: a.valor_desconto || (c.valor_desconto != null ? precoTxt(c.valor_desconto) : '') }));
     if (p.aviso) { setOk(''); setErro(p.aviso); return; }
     const n = Object.keys(v).length; const conferir = Object.values(p.vinculos || {}).filter((x) => x.como === 'sugestao').length;
-    setOk(`PDF lido: ${p.itens.length} linha(s) com preço · ${n} de ${d.itens.length} itens ligados${conferir ? ` (${conferir} para conferir, em amarelo)` : ''}. Confira o vínculo de cada item e salve.`);
+    setOk(`${p.pela_ia ? 'Lido pela IA (confira preços e quantidades com o arquivo)' : 'PDF lido'}: ${p.itens.length} linha(s) com preço · ${n} de ${d.itens.length} itens ligados${conferir ? ` (${conferir} para conferir, em amarelo)` : ''}. Confira o vínculo de cada item e salve.`);
   };
   const vincular = (ordem, k) => {
     setVinc((v) => { const n = { ...v }; if (k === '') delete n[ordem]; else n[ordem] = Number(k); return n; });
@@ -238,10 +246,11 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
       if (/\.xlsx$/i.test(arq.name)) {
         setSalvando(true);
         preencher(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { arquivo: a }));
-      } else if (/\.pdf$/i.test(arq.name)) {
-        // o PDF já fica anexado e é lido na hora; os preços só entram no mapa ao salvar
+      } else if (/\.(pdf|png|jpe?g|webp)$/i.test(arq.name)) {
+        // o PDF (ou a imagem, lida pela IA) já fica anexado e é lido na hora; os preços só entram no mapa ao salvar
         setSalvando(true);
-        aplicarPdf(await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { arquivo: a }));
+        const r = await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { arquivo: a });
+        if (r.pdf) aplicarPdf(r); else setOk(`${arq.name} anexado. Digite os preços abaixo.`); // imagem sem a leitura pela IA configurada
         aoSalvar(false);
       } else {
         setArquivo(a);
@@ -265,7 +274,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
     setErro(''); setOk(''); setSalvando(true);
     try {
       const r = await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, { anexo_id: anexoId });
-      if (r.pdf) aplicarPdf(r); else preencher(r);
+      if (r.pdf) aplicarPdf(r); else if (r.precos) preencher(r); else setOk('Este arquivo não é lido automaticamente. Digite os preços abaixo.');
     } catch (x) { setErro(x.message); } finally { setSalvando(false); }
   };
   const planilhas = d.cotacao.anexos.filter((x) => x.entidade_id === f.id && /\.xlsx$/i.test(x.nome));
@@ -299,7 +308,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
           {pdfs.map((x) => (
             <React.Fragment key={x.id}>
               <a href={urlSup(`/anexos/${x.id}`)} target="_blank" rel="noreferrer" style={{ ...botaoPeq, textDecoration: 'none' }}>📎 {x.nome}</a>
-              {/\.pdf$/i.test(x.nome) && !somenteLer && <button type="button" style={botaoPeqVerde} disabled={salvando} onClick={() => lerDeNovo(x.id)}>{salvando ? 'Lendo…' : 'Ler os preços do PDF'}</button>}
+              {(/\.pdf$/i.test(x.nome) || (d.ia_leitura && /\.(png|jpe?g|webp)$/i.test(x.nome))) && !somenteLer && <button type="button" style={botaoPeqVerde} disabled={salvando} onClick={() => lerDeNovo(x.id)}>{salvando ? 'Lendo…' : /\.pdf$/i.test(x.nome) ? 'Ler os preços do PDF' : 'Ler os preços da imagem (IA)'}</button>}
             </React.Fragment>
           ))}
         </div>
@@ -368,6 +377,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
         <label style={rotulo}>Desconto (valor)<input style={entrada} inputMode="decimal" placeholder="0,00" value={cond.valor_desconto} onChange={(e) => mudarCond('valor_desconto', e.target.value)} /></label>
         <label style={rotulo}>Validade<input type="date" style={entrada} value={cond.validade} onChange={(e) => mudarCond('validade', e.target.value)} /></label>
       </div>
+      {!somenteLer && cond.moeda === 'R$' && <SugestaoFrete sug={sugFrete} aoPedir={sugerirFrete} aoUsar={(v) => mudarCond('valor_frete', precoTxt(v))} />}
       <label style={{ ...rotulo, marginTop: 12 }}>Observações<input style={entrada} value={cond.observacao} onChange={(e) => mudarCond('observacao', e.target.value)} /></label>
       </fieldset>
       {(() => {
@@ -391,6 +401,39 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
         {!somenteLer && <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>Salvar preços</button>}
       </div>
     </Janela>
+  );
+}
+
+/** Sugestão de frete pelo histórico de fretes pagos (mesmo fornecedor, cidade ou UF; compras de valor parecido). */
+function SugestaoFrete({ sug, aoPedir, aoUsar }) {
+  const pct = (v) => `${fmtNum(v, 2)}%`;
+  const caixa = { marginTop: 10, padding: '10px 12px', borderRadius: 10, background: COR.trilha, fontSize: 13, color: COR.suave };
+  if (!sug) return <div style={{ marginTop: 10 }}><button type="button" style={botaoPeq} onClick={aoPedir}>🚚 Sugerir frete pelo histórico</button></div>;
+  if (sug.carregando) return <div style={caixa}>Buscando os fretes pagos…</div>;
+  if (sug.erro) return <div style={caixa}>{sug.erro} <button type="button" style={botaoPeq} onClick={aoPedir}>Tentar de novo</button></div>;
+  const g = sug.sugestao;
+  if (!g) {
+    return <div style={caixa}>{sug.sem_documento ? 'Este fornecedor está sem CNPJ na cotação: não dá para cruzar com o histórico de fretes.'
+      : `Sem histórico de frete pago para este fornecedor${sug.cidade ? `, para ${sug.cidade}/${sug.uf} ou ${sug.uf}` : ''}.`}</div>;
+  }
+  return (
+    <div style={caixa}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <span>
+          Frete sugerido {g.valor_sugerido != null ? <b style={{ color: COR.texto }}>{R(g.valor_sugerido)}</b> : null} — <b style={{ color: COR.texto }}>{pct(g.pct)}</b> do valor dos itens
+          {' '}(mediana de {g.descricao}{g.n > 1 ? `; de ${pct(g.faixa.min)} a ${pct(g.faixa.max)}` : ''})
+        </span>
+        {g.valor_sugerido != null && <button type="button" style={botaoPeq} onClick={() => aoUsar(g.valor_sugerido)}>Usar</button>}
+        <button type="button" style={botaoPeq} onClick={aoPedir} title="Calcular de novo com os preços digitados">↻</button>
+      </div>
+      {g.valor_sugerido == null && <div style={{ marginTop: 4 }}>Digite os preços dos itens para calcular o valor.</div>}
+      <details style={{ marginTop: 6 }}>
+        <summary style={{ cursor: 'pointer' }}>Fretes usados</summary>
+        <div style={{ marginTop: 4 }}>{g.exemplos.map((e, k) => (
+          <div key={k}>{fmtData(e.data)} · {e.origem === 'nota' ? `NF ${e.numero}` : `PC-${String(e.numero).padStart(5, '0')}`} · {e.fornecedor}{e.cidade ? ` (${e.cidade}/${e.uf})` : ''} · itens {R(e.valor_produtos)} · frete {R(e.valor_frete)} ({pct(e.pct)})</div>
+        ))}</div>
+      </details>
+    </div>
   );
 }
 

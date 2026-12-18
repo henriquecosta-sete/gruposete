@@ -992,3 +992,14 @@ ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS aprovacao_obs VARCHAR(1000
 -- Desconto da proposta do fornecedor (valor na moeda da proposta): sai do total no mapa e no pedido.
 ALTER TABLE sup_cotacao_fornecedores ADD COLUMN IF NOT EXISTS valor_desconto NUMERIC(18,2);
 ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS valor_desconto NUMERIC(18,2);
+
+-- Histórico de fretes (sugestão de frete na cotação): cidade/UF do fornecedor (lista da SSCrop) e, do XML da NF-e,
+-- frete e valor dos produtos (ICMSTot), modalidade do frete e município de entrega. frete_lido: totais já lidos do XML.
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS fornecedor_cidade VARCHAR(120);
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS fornecedor_uf VARCHAR(2);
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS valor_frete NUMERIC(18,2);
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS valor_produtos NUMERIC(18,2);
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS mod_frete VARCHAR(2);
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS entrega_cidade VARCHAR(120);
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS entrega_uf VARCHAR(2);
+ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS frete_lido SMALLINT;

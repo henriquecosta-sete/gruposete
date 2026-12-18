@@ -453,7 +453,32 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { ...n, itens: await q('SELECT codigo, descricao, unidade, quantidade, valor_unitario, valor_total FROM sscrop_notas_itens WHERE nota_chave = ? AND excluido_em IS NULL ORDER BY n_item', [chave]) };
   };
 
-  return { q, perfis, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota };
+  /**
+   * Histórico de fretes para a sugestão: NF-e (frete destacado na nota) e pedidos do portal com frete,
+   * dos últimos `meses`. Cada linha: origem, data, fornecedor, raiz do CNPJ, cidade/UF do fornecedor, valor dos produtos, frete.
+   */
+  async function historicoFretes(meses = 24) {
+    const desde = new Date(Date.now() - meses * 30.4 * 864e5).toISOString().slice(0, 10);
+    const notas = await q(`SELECT 'nota' AS origem, emissao AS data, numero, fornecedor, fornecedor_doc AS documento, fornecedor_cidade AS cidade,
+        fornecedor_uf AS uf, entrega_cidade, entrega_uf, valor_produtos, valor_frete, mod_frete
+      FROM sscrop_notas_compra WHERE tipo = 'nfe' AND excluido_em IS NULL AND frete_lido = 1 AND emissao >= ?
+        AND valor_frete > 0 AND valor_produtos > 0`, [desde]);
+    const pedidos = await q(`SELECT 'pedido' AS origem, SUBSTRING(criado_em, 1, 10) AS data, numero, fornecedor, documento,
+        valor_total - valor_frete + COALESCE(valor_desconto, 0) AS valor_produtos, valor_frete, frete AS mod_frete
+      FROM sup_pedidos WHERE status NOT IN ('cancelado', 'reprovado') AND moeda = 'R$' AND valor_frete > 0 AND criado_em >= ?`, [desde]);
+    return [...notas, ...pedidos];
+  }
+
+  /** Cidade/UF do fornecedor (pela raiz do CNPJ), da nota mais recente dele. */
+  async function cidadeFornecedor(raiz) {
+    if (!raiz) return null;
+    const r = await q(`SELECT fornecedor_cidade AS cidade, fornecedor_uf AS uf FROM sscrop_notas_compra
+      WHERE REPLACE(REPLACE(REPLACE(fornecedor_doc, '.', ''), '/', ''), '-', '') LIKE ? AND fornecedor_cidade IS NOT NULL
+      ORDER BY emissao DESC LIMIT 1`, [`${raiz}%`]);
+    return r[0] || null;
+  }
+
+  return { q, perfis, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota, historicoFretes, cidadeFornecedor };
 }
 
 module.exports = { criarRepoSuprimentos };

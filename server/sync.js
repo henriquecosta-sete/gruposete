@@ -12,7 +12,7 @@
  */
 
 const { buscarDolar } = require('./cambio');
-const { itensDaLista, itensDoXml, notaNfe, notaNfse, itemServico, linhaItem } = require('./notas');
+const { itensDaLista, itensDoXml, totaisDoXml, notaNfe, notaNfse, itemServico, linhaItem } = require('./notas');
 
 const bool = (v) => (v === true || v === 1 || v === '1' || v === 'true' ? 1 : 0);
 const dec = (v) => (v == null || v === '' ? null : String(v));
@@ -380,10 +380,11 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
           if (e.status === 404) { await repo.marcarXml(nota.chave, 'indisponivel'); continue; }
           throw e;
         }
-        const itens = itensDoXml(typeof xml === 'string' ? xml : '');
+        const texto = typeof xml === 'string' ? xml : '';
+        const itens = itensDoXml(texto);
         if (itens.length) {
           await repo.gravar('sscrop_notas_itens', itens.map((it) => linhaItem(nota.chave, it, 'xml')), new Date().toISOString());
-          await repo.marcarXml(nota.chave, 'ok');
+          await repo.marcarXml(nota.chave, 'ok', totaisDoXml(texto));
           n += 1;
         } else {
           await repo.marcarXml(nota.chave, 'vazio');
@@ -391,9 +392,29 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
       }
     }
   }
+  // Notas lidas antes do histórico de fretes: baixa o XML de novo só para os totais (frete, produtos, entrega).
+  async function lerFretesXml() {
+    const desde = cfg.notasDesde || '2025-07-01';
+    let n = 0;
+    for (;;) {
+      const pendentes = await repo.notasSemFrete(desde, 50);
+      if (!pendentes.length) return n;
+      for (const nota of pendentes) {
+        let xml;
+        try {
+          xml = await api.get(`/nfe_receiveds/${nota.id_sscrop}/download.xml`);
+        } catch (e) {
+          if (e.status === 404) { await repo.gravarTotaisXml(nota.chave, { valor_frete: null, valor_produtos: null }); continue; }
+          throw e;
+        }
+        await repo.gravarTotaisXml(nota.chave, totaisDoXml(typeof xml === 'string' ? xml : '') || { valor_frete: null, valor_produtos: null });
+        n += 1;
+      }
+    }
+  }
   function iniciarXmls() {
     if (!xmlEmAndamento) {
-      xmlEmAndamento = executar('xml das notas', baixarXmls).finally(() => { xmlEmAndamento = null; });
+      xmlEmAndamento = executar('xml das notas', async () => (await baixarXmls()) + (await lerFretesXml())).finally(() => { xmlEmAndamento = null; });
     }
     return xmlEmAndamento;
   }

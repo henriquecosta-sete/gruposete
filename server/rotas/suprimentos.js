@@ -13,6 +13,8 @@ const { enviarEmail } = require('../email');
 const outlook = require('../outlook');
 const { gerarXlsx, lerXlsx } = require('../suprimentos/xlsx');
 const { lerCotacaoPdf } = require('../suprimentos/pdf');
+const { sugerirFrete, raizDoc } = require('../suprimentos/frete');
+const IA = require('../suprimentos/ia');
 const F = require('../suprimentos/fluxo');
 
 const COOKIE = 'gs_sup';
@@ -447,7 +449,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   router.get('/sup/solicitacoes/:id', logado(async (req, res) => {
     const d = await detalhe(req.params.id, req.sup);
     if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
-    return res.json(d);
+    return res.json({ ...d, ia_leitura: IA.iaConfigurada() });
   }));
 
   // criar ou editar (rascunho ou reprovada → volta a rascunho); enviar: true manda para aprovação
@@ -841,6 +843,20 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
 <div class="aprov">${assin('Comprador', comprador?.nome, dataImpressao)}${assin('Aprovador', '')}</div>`));
   }));
 
+  /**
+   * Sugestão de frete para a proposta deste fornecedor (valor = itens da proposta, em R$): mediana do % de frete
+   * nas notas de compra (frete destacado na NF-e) e nos pedidos do portal, do mesmo fornecedor, da mesma cidade ou UF.
+   */
+  router.get('/sup/cotacoes/:id/fornecedores/:fid/sugestao-frete', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    const f = await repo.cotacoes.fornecedor(req.params.fid);
+    if (!f || f.cotacao_id !== c.id) return res.status(404).json({ error: 'Fornecedor não encontrado.' });
+    const raiz = raizDoc(f.documento);
+    const local = await repo.cidadeFornecedor(raiz);
+    const sugestao = sugerirFrete(await repo.historicoFretes(), { documento: f.documento, cidade: local?.cidade, uf: local?.uf, valor: numBr(req.query.valor) });
+    res.json({ sugestao, cidade: local?.cidade || null, uf: local?.uf || null, sem_documento: !raiz });
+  }));
+
   /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */
   router.post('/sup/cotacoes/:id/fornecedores/:fid/resposta', logado(async (req, res) => {
     const c = await cotacaoDoComprador(req, res); if (!c) return null;
@@ -881,17 +897,39 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
     }
     // cotação no PDF do próprio fornecedor: lê as linhas com preço e propõe o vínculo com os nossos itens
     // (de-para salvo, código, descrição); a tela mostra para conferir e só grava os preços ao salvar
+    // imagem (foto, print) ou PDF escaneado / que o leitor não entendeu: leitura pela IA (Claude), se configurada
     let pdf = null;
-    if (buf && /\.pdf$/i.test(nome)) {
-      try {
-        const lidoPdf = await lerCotacaoPdf(buf);
-        const dp = await repo.depara.doFornecedor(F.chaveFornecedor(f));
-        pdf = { itens: lidoPdf.itens, condicoes: lidoPdf.condicoes, vinculos: F.vincularItens(itens, lidoPdf.itens, dp),
-          aviso: lidoPdf.itens.length ? null : lidoPdf.com_texto ? 'Não achei linhas de item com preço neste PDF. Digite os preços abaixo.'
-            : 'Este PDF não tem texto (parece imagem escaneada). Digite os preços abaixo.' };
-      } catch (e) {
-        logger.error(`[sscrop] suprimentos: leitura do PDF ${nome}: ${e.message}`);
-        pdf = { itens: [], condicoes: {}, vinculos: {}, aviso: 'Não consegui ler este PDF. Digite os preços abaixo.' };
+    const ehImagem = buf && /\.(png|jpe?g|webp|gif)$/i.test(nome);
+    if (buf && (/\.pdf$/i.test(nome) || ehImagem)) {
+      let leitura = null; let aviso = null;
+      if (!ehImagem) {
+        try {
+          leitura = await lerCotacaoPdf(buf);
+          if (!leitura.itens.length) aviso = leitura.com_texto ? 'Não achei linhas de item com preço neste PDF. Digite os preços abaixo.'
+            : 'Este PDF não tem texto (parece imagem escaneada). Digite os preços abaixo.';
+        } catch (e) {
+          logger.error(`[sscrop] suprimentos: leitura do PDF ${nome}: ${e.message}`);
+          aviso = 'Não consegui ler este PDF. Digite os preços abaixo.';
+        }
+      }
+      if (ehImagem || aviso) {
+        if (IA.iaConfigurada()) {
+          try {
+            leitura = await IA.lerCotacaoIA(buf, nome);
+            aviso = leitura.itens.length ? null : 'A IA não achou linhas de item com preço neste arquivo. Digite os preços abaixo.';
+          } catch (e) {
+            logger.error(`[sscrop] suprimentos: leitura pela IA de ${nome}: ${e.message}`);
+            aviso = /Digite/.test(e.message) ? e.message : 'Não consegui ler este arquivo pela IA. Digite os preços abaixo.';
+          }
+        } else if (ehImagem) {
+          aviso = null; // sem IA configurada: imagem só fica anexada (como antes)
+          leitura = null;
+        }
+      }
+      if (leitura || aviso) {
+        const its = leitura?.itens || [];
+        const dp = its.length ? await repo.depara.doFornecedor(F.chaveFornecedor(f)) : [];
+        pdf = { itens: its, condicoes: leitura?.condicoes || {}, vinculos: its.length ? F.vincularItens(itens, its, dp) : {}, pela_ia: Boolean(leitura?.pela_ia), aviso };
       }
     }
     if (buf && !b.anexo_id) {

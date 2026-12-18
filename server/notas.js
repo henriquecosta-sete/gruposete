@@ -79,6 +79,23 @@ function itensDoXml(xml) {
   return itens;
 }
 
+/**
+ * Totais da NF-e para o histórico de fretes: frete e valor dos produtos (ICMSTot), modalidade do frete
+ * (0 = por conta do emitente/CIF, 1 = do destinatário/FOB, 9 = sem frete...) e o município de entrega
+ * (<entrega>, senão o endereço do destinatário).
+ */
+function totaisDoXml(xml) {
+  const s = String(xml || '');
+  const tot = (s.match(/<ICMSTot>([\s\S]*?)<\/ICMSTot>/) || [])[1];
+  if (!tot) return null;
+  const transp = (s.match(/<transp>([\s\S]*?)<\/transp>/) || [])[1] || '';
+  const entrega = (s.match(/<entrega>([\s\S]*?)<\/entrega>/) || [])[1] || (s.match(/<enderDest>([\s\S]*?)<\/enderDest>/) || [])[1] || '';
+  return {
+    valor_frete: num(tag(tot, 'vFrete')), valor_produtos: num(tag(tot, 'vProd')), mod_frete: txt(tag(transp, 'modFrete'), 2),
+    entrega_cidade: txt(tag(entrega, 'xMun'), 120), entrega_uf: txt(tag(entrega, 'UF'), 2),
+  };
+}
+
 const RECUSADA = ['desconhecimento', 'nao_realizada'];
 
 /** NF-e recebida da lista → nota (ou null se não entra: cancelada, denegada ou recusada). */
@@ -92,6 +109,7 @@ function notaNfe(r) {
     chave: `nfe-${r.id}`, tipo: 'nfe', id_sscrop: Number(r.id), numero: txt(r.nfe_number, 20), serie: txt(r.nfe_serie, 10),
     chave_acesso: txt(r.nfe_key, 60), emissao: data(r.emission_date),
     fornecedor: txt(p.name || p.nick_name), fornecedor_doc: txt(p.cpf_cnpj, 20),
+    fornecedor_cidade: txt(p.city, 120), fornecedor_uf: txt(p.state, 2),
     destinatario: txt(d.issuer_name), destinatario_doc: txt(d.cpf_cnpj || r.destiny_doc, 20),
     valor_total: r.total_price == null ? null : String(r.total_price), status: txt(r.status_sefaz, 30),
     arquivada: r.archivied != null && r.archivied !== false ? 1 : 0, atualizado_api: txt(r.updated_at, 40),
@@ -111,6 +129,7 @@ function notaNfse(r) {
     chave: `nfse-${r.id}`, tipo: 'nfse', id_sscrop: Number(r.id), numero: txt(r.nfse_number, 20), serie: null,
     chave_acesso: txt(r.nfse_key, 60), emissao: data(r.emission_date),
     fornecedor: txt(r.razao_social || p.name || p.nick_name), fornecedor_doc: txt(r.cnpj_prestador, 20),
+    fornecedor_cidade: txt(p.city, 120), fornecedor_uf: txt(p.state, 2),
     destinatario: txt(d.issuer_name), destinatario_doc: txt(d.cpf_cnpj || r.cnpj_tomador, 20),
     valor_total: valor == null ? null : String(valor), status: txt(r.status_sefaz || 'autorizada', 30),
     arquivada: r.archived != null && r.archived !== false ? 1 : 0, atualizado_api: txt(r.updated_at, 40),
@@ -322,5 +341,5 @@ function resumoNaturezas(linhas) {
 }
 
 module.exports = {
-  resumoNaturezas, itensDaLista, itensDoXml, notaNfe, notaNfse, itemServico, linhaItem, montarExtrato, montarAnalitico, filtrarLinhas, descricaoServico,
+  resumoNaturezas, itensDaLista, itensDoXml, totaisDoXml, notaNfe, notaNfse, itemServico, linhaItem, montarExtrato, montarAnalitico, filtrarLinhas, descricaoServico,
 };

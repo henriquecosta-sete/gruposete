@@ -436,8 +436,22 @@ function criarRepo({ query, dialeto = 'postgres' }) {
   }
 
   /** Resultado da leitura do XML (UPDATE direto: não mexe em sincronizado_em, que é da carga da lista). */
-  async function marcarXml(chave, status) {
+  async function marcarXml(chave, status, totais = null) {
     await q('UPDATE sscrop_notas_compra SET xml_status = ?, xml_tentado_em = ? WHERE chave = ?', [status, agoraISO(), chave]);
+    if (totais) await gravarTotaisXml(chave, totais);
+  }
+
+  /** Frete, valor dos produtos, modalidade e município de entrega lidos do XML (histórico de fretes). */
+  async function gravarTotaisXml(chave, t) {
+    await q(`UPDATE sscrop_notas_compra SET valor_frete = ?, valor_produtos = ?, mod_frete = ?, entrega_cidade = ?, entrega_uf = ?, frete_lido = 1
+      WHERE chave = ?`, [t.valor_frete ?? null, t.valor_produtos ?? null, t.mod_frete ?? null, t.entrega_cidade ?? null, t.entrega_uf ?? null, chave]);
+  }
+
+  /** NF-e com XML já lido (itens) mas sem os totais de frete: lidas de novo uma vez, da mais nova para a mais antiga. */
+  async function notasSemFrete(desde, limite = 50) {
+    return q(`SELECT chave, id_sscrop FROM sscrop_notas_compra
+      WHERE tipo = 'nfe' AND excluido_em IS NULL AND emissao >= ? AND xml_status = 'ok' AND frete_lido IS NULL
+      ORDER BY emissao DESC LIMIT ${Math.max(1, Math.min(500, Number(limite) || 50))}`, [desde]);
   }
 
   /** Quantas NF-e (desde a data) já têm XML e quantas faltam. */
@@ -931,7 +945,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento, notaParaPdf,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
     colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, contratosVenda, cotacoesDolar,
-    notasComXml, notasSemXml, marcarXml, andamentoXml, itensNotasCompra, filtrosNotasCompra,
+    notasComXml, notasSemXml, marcarXml, gravarTotaisXml, notasSemFrete, andamentoXml, itensNotasCompra, filtrosNotasCompra,
     deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
     financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,
     reclassificacoes, parcelasDosLancamentos, confirmarSafra, desfazerConfirmacao, desfazerPorAutor,
