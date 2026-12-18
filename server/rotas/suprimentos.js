@@ -894,6 +894,18 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
   }));
 
   /** Resposta do fornecedor: planilha (lida sozinha) e/ou preços digitados, e as condições. */
+  // remover um arquivo anexado à resposta do fornecedor (PDF/imagem errados, repetidos); os preços já salvos ficam
+  router.delete('/sup/cotacoes/:id/fornecedores/:fid/anexos/:aid', logado(async (req, res) => {
+    const c = await cotacaoDoComprador(req, res); if (!c) return null;
+    if (c.status === 'fechada') return res.status(409).json({ error: 'Cotação já fechada (pedidos gerados).' });
+    const f = await repo.cotacoes.fornecedor(req.params.fid);
+    if (!f || f.cotacao_id !== c.id) return res.status(404).json({ error: 'Fornecedor não encontrado.' });
+    const a = await repo.anexos.obter(req.params.aid);
+    if (!a || a.entidade !== 'fornecedor' || a.entidade_id !== f.id) return res.status(404).json({ error: 'Arquivo não encontrado.' });
+    await repo.anexos.remover(a.id);
+    await repo.historico.add(c.solicitacao_id, 'cotacao', `Arquivo removido da resposta de ${f.nome}: ${a.nome}`, req.sup);
+    return res.json({ ok: true });
+  }));
   router.post('/sup/cotacoes/:id/fornecedores/:fid/resposta', logado(async (req, res) => {
     const c = await cotacaoDoComprador(req, res); if (!c) return null;
     if (c.status === 'fechada') return res.status(409).json({ error: 'Cotação já fechada (pedidos gerados).' });

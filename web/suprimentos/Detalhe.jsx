@@ -186,6 +186,22 @@ function EtiquetaVinculo({ v, ligado }) {
   );
 }
 
+/** Arquivo anexado: abre ao clicar; com o mouse em cima aparece o X para remover. */
+function ChipAnexo({ x, podeRemover, aoRemover }) {
+  const [sobre, setSobre] = useState(false);
+  return (
+    <span style={{ position: 'relative', display: 'inline-flex' }} onMouseEnter={() => setSobre(true)} onMouseLeave={() => setSobre(false)}>
+      <a href={urlSup(`/anexos/${x.id}`)} target="_blank" rel="noreferrer" style={{ ...botaoPeq, textDecoration: 'none', paddingRight: podeRemover ? 30 : undefined }}>📎 {x.nome}</a>
+      {podeRemover && (
+        <button type="button" title="Remover este arquivo" aria-label={`Remover ${x.nome}`} onClick={aoRemover}
+          style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', width: 20, height: 20, borderRadius: 999, border: 0, padding: 0,
+            cursor: 'pointer', fontSize: 13, fontWeight: 800, lineHeight: '20px', color: '#fff', background: '#b3261e', opacity: sobre ? 1 : 0, transition: 'opacity .12s' }}
+          onFocus={() => setSobre(true)} onBlur={() => setSobre(false)}>×</button>
+      )}
+    </span>
+  );
+}
+
 /** Janela para registrar a resposta de um fornecedor: a planilha devolvida (lida sozinha) ou PDF + preços digitados. */
 function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   // item recusado na aprovação não é cotado
@@ -302,6 +318,11 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
     setOk(`Planilha lida: ${r.lidos} de ${r.itens} itens com preço${nt ? ` · ${nt} que o fornecedor não tem` : ''}, já no mapa de cotações. Confira abaixo.`);
     aoSalvar(false);
   };
+  const removerAnexo = async (x) => {
+    if (!window.confirm(`Remover o arquivo "${x.nome}" desta resposta? Os preços já salvos não mudam.`)) return;
+    setErro(''); setOk('');
+    try { await sup(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/anexos/${x.id}`, { method: 'DELETE' }); aoSalvar(false); setOk(`${x.nome} removido.`); } catch (e) { setErro(e.message); }
+  };
   const lerDeNovo = async (anexoId) => {
     setErro(''); setOk(''); setSalvando(true);
     try {
@@ -339,7 +360,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
           <span style={s.aviso}>Arquivo do fornecedor:</span>
           {pdfs.map((x) => (
             <React.Fragment key={x.id}>
-              <a href={urlSup(`/anexos/${x.id}`)} target="_blank" rel="noreferrer" style={{ ...botaoPeq, textDecoration: 'none' }}>📎 {x.nome}</a>
+              <ChipAnexo x={x} podeRemover={!somenteLer && !salvando} aoRemover={() => removerAnexo(x)} />
               {(/\.pdf$/i.test(x.nome) || (d.ia_leitura && /\.(png|jpe?g|webp)$/i.test(x.nome))) && !somenteLer && <button type="button" style={botaoPeqVerde} disabled={salvando} onClick={() => lerDeNovo(x.id)}>{salvando ? 'Lendo…' : /\.pdf$/i.test(x.nome) ? 'Ler os preços do PDF' : 'Ler os preços da imagem (IA)'}</button>}
             </React.Fragment>
           ))}

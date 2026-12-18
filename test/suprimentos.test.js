@@ -878,6 +878,16 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     let dpdf = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
     assert.equal(dpdf.cotacao.fornecedores.find((x) => x.id === fpdf).respondeu, 0); // só anexado
     assert.ok(dpdf.cotacao.anexos.some((x) => x.entidade_id === fpdf && x.nome === 'proposta.pdf'));
+    // remover um arquivo da resposta: só o comprador da cotação, só arquivo deste fornecedor
+    const extra = (await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores/${fpdf}/resposta`, { arquivo: { nome: 'repetido.pdf', base64: pdfDeTexto(linhaPdf).toString('base64') } }));
+    assert.equal(extra.status, 200);
+    const idRep = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo.cotacao.anexos.find((x) => x.nome === 'repetido.pdf').id;
+    assert.equal((await chamar('cp2', 'DELETE', `/cotacoes/${c4}/fornecedores/${fpdf}/anexos/nao-existe`)).status, 404);
+    assert.equal((await chamar('cp2', 'DELETE', `/cotacoes/${c4}/fornecedores/${fpdf}/anexos/${idRep}`)).status, 200);
+    const depoisRem = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
+    assert.ok(!depoisRem.cotacao.anexos.some((x) => x.id === idRep));
+    assert.ok(depoisRem.cotacao.anexos.some((x) => x.nome === 'proposta.pdf'));
+    assert.ok(depoisRem.historico.some((h) => /Arquivo removido da resposta de Forn: repetido\.pdf/.test(h.acao)));
     assert.equal((await chamar('cp2', 'POST', `/cotacoes/${c4}/fornecedores/${fpdf}/resposta`, { precos: [{ ordem: 1, preco_unitario: '45,00', marca: 'FA-9921' }], condicoes: { moeda: 'R$' },
       vinculos: [{ ordem: 1, codigo_fornecedor: 'FA-9921', descricao_fornecedor: 'FILTRO AR MOTOR' }] })).status, 200);
     dpdf = (await chamar('cp2', 'GET', `/solicitacoes/${s4}`)).corpo;
