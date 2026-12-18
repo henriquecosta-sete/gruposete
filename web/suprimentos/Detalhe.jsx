@@ -186,6 +186,33 @@ function EtiquetaVinculo({ v, ligado }) {
   );
 }
 
+/**
+ * A conta do preço do item lido do arquivo, numa faixa abaixo dele: embalagem (balde de 20 L → preço por litro) e
+ * desconto do item (vai para o campo Desconto, na quantidade pedida). Ex.: 1.221,92 − 195,51 = 1.026,41 por balde;
+ * por litro 61,096 (líquido 51,3205); 5 baldes; desconto 977,55.
+ */
+function ContaItem({ e, i, moeda }) {
+  const m = (v) => fmtMoeda(v, moeda);
+  const un = i.unidade || 'un.';
+  const qtd = Number(i.quantidade) || 0;
+  const emb = e.fator !== 1;
+  const n = emb ? qtd / e.fator : qtd; // embalagens (ou unidades) a comprar
+  const liq = e.bruto - e.descUn;
+  const nTxt = fmtNum(n, Number.isInteger(n) ? 0 : 2);
+  const caixa = { display: 'flex', flexWrap: 'wrap', gap: '4px 18px', alignItems: 'baseline', fontSize: 12.5, color: '#1d2a22', background: '#eef3ff', border: '1px solid #c9d6f2', borderRadius: 8, padding: '7px 12px' };
+  const rot = { fontSize: 10.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.05em', color: '#2853a8', marginRight: 6 };
+  return (
+    <div style={caixa} title="Conta feita a partir do arquivo do fornecedor. Digite outro preço para desfazer.">
+      {emb && <span><span style={rot}>Embalagem</span>{e.txt} = {fmtNum(e.fator, Number.isInteger(e.fator) ? 0 : 3)} {un}</span>}
+      <span><span style={rot}>{emb ? 'Por embalagem' : `Por ${un}`}</span>{m(e.bruto)}{e.descUn > 0 && <> − {m(e.descUn)} = <b>{m(liq)}</b> líquido</>}</span>
+      {emb && <span><span style={rot}>Por {un}</span>{m(e.bruto / e.fator)}{e.descUn > 0 && <> · <b>{m(liq / e.fator)}</b> líquido</>}</span>}
+      {emb && <span><span style={rot}>Comprar</span>{fmtNum(qtd, 2)} {un} = <b>{nTxt}</b> embalagem(ns)</span>}
+      {e.descUn > 0 && <span><span style={rot}>Desconto</span>{m(e.descUn)} × {nTxt} = <b style={{ color: '#1f5e12' }}>{m(e.descUn * n)}</b> (no campo Desconto)</span>}
+      <span><span style={rot}>Líquido do item</span><b>{m(liq * n)}</b></span>
+    </div>
+  );
+}
+
 /** Arquivo anexado: abre ao clicar; com o mouse em cima aparece o X para remover. */
 function ChipAnexo({ x, podeRemover, aoRemover }) {
   const [sobre, setSobre] = useState(false);
@@ -221,7 +248,13 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   const [vinc, setVinc] = useState({});
   const precoTxt = (v) => String(Number(v)).replace('.', ',');
   // embalagem (pedimos em litro/kg, o fornecedor cota o balde de 20 L): o preço vira por unidade nossa (÷ o conteúdo)
-  const comEmbalagem = (l, emb) => (emb ? { preco: precoTxt(Math.round((l.preco_unitario / emb.fator) * 1e4) / 1e4), emb: { ...emb, preco: l.preco_unitario } } : { preco: precoTxt(l.preco_unitario), emb: null });
+  // emb: a conta mostrada na faixa abaixo do item (embalagem e/ou desconto do item); null quando não há nada a explicar
+  const comEmbalagem = (l, emb) => {
+    const fator = emb?.fator || 1;
+    const descUn = Number(l.desconto) > 0 && Number(l.quantidade) > 0 ? Number(l.desconto) / Number(l.quantidade) : 0;
+    const info = fator !== 1 || descUn > 0 ? { fator, txt: emb?.txt || null, bruto: Number(l.preco_unitario), descUn } : null;
+    return { preco: precoTxt(Math.round((l.preco_unitario / fator) * 1e4) / 1e4), emb: info };
+  };
   // desconto dos itens do PDF (coluna de desconto): acompanha a quantidade pedida (o fornecedor cotou 1 balde, pedimos 5)
   // + o desconto geral do orçamento; só preenche sozinho enquanto ninguém digitou outro valor
   const [descAuto, setDescAuto] = useState(null); // { nota } quando o campo foi preenchido pelo PDF
@@ -381,10 +414,14 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
             const naoTem = precos[i.ordem].situacao === 'nao_tem';
             const pu = naoTem ? 0 : Number(String(precos[i.ordem].preco).replace(/\./g, '').replace(',', '.')) || 0;
             const mudar = (k, v) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], [k]: v } }));
+            const emb = !naoTem ? precos[i.ordem].emb : null;
+            const colunas = 7 + (pdf?.itens?.length > 0 ? 1 : 0);
+            const fundo = pdf?.itens?.length && (vinc[i.ordem] == null || pdf.vinculos?.[i.ordem]?.como === 'sugestao') ? '#fffaf0' : undefined;
             return (
-              <tr key={i.ordem} style={{ background: pdf?.itens?.length && (vinc[i.ordem] == null || pdf.vinculos?.[i.ordem]?.como === 'sugestao') ? '#fffaf0' : undefined }}>
-                <td style={tdM}>{i.ordem}</td>
-                <td style={tdM}>{i.descricao}<ObsItem t={i.observacao} /></td>
+              <React.Fragment key={i.ordem}>
+              <tr style={{ background: fundo }}>
+                <td style={{ ...tdM, ...(emb ? { borderBottom: 0 } : {}) }}>{i.ordem}</td>
+                <td style={{ ...tdM, minWidth: 150, ...(emb ? { borderBottom: 0 } : {}) }}>{i.descricao}<ObsItem t={i.observacao} /></td>
                 {pdf?.itens?.length > 0 && (
                   <td style={{ ...tdM, minWidth: 260 }}>
                     <select style={{ ...entrada, width: '100%', fontSize: 13 }} value={vinc[i.ordem] ?? ''} onChange={(e) => vincular(i.ordem, e.target.value)}>
@@ -403,16 +440,12 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
                     <option value="">Cotado</option><option value="nao_tem">Não tem</option><option value="similar">Similar</option>
                   </select>
                 </td>
-                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} />
-                  {!naoTem && precos[i.ordem].emb && (
-                    <div style={{ fontSize: 11.5, color: '#2853a8', marginTop: 3, textAlign: 'right', lineHeight: 1.35 }} title="O fornecedor cotou a embalagem; o preço foi convertido para a unidade da solicitação. Digite outro preço para desfazer.">
-                      {fmtMoeda(precos[i.ordem].emb.preco, cond.moeda)} a emb. {precos[i.ordem].emb.txt} ÷ {fmtNum(precos[i.ordem].emb.fator, Number.isInteger(precos[i.ordem].emb.fator) ? 0 : 3)}<br />
-                      = por {i.unidade} · {fmtNum(Number(i.quantidade) / precos[i.ordem].emb.fator, 2)} emb.
-                    </div>
-                  )}</td>
-                <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
+                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} /></td>
+                <td style={{ ...tdM, minWidth: 190 }}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
                 <td style={{ ...tdM, ...s.num }}>{naoTem ? 'não tem' : pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
               </tr>
+              {emb && <tr style={{ background: fundo }}><td style={{ ...tdM, paddingTop: 0 }} /><td colSpan={colunas - 1} style={{ ...tdM, paddingTop: 0 }}><ContaItem e={emb} i={i} moeda={cond.moeda} /></td></tr>}
+              </React.Fragment>
             );
           })}
         </tbody>

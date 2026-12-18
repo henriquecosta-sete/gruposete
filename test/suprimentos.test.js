@@ -1190,5 +1190,12 @@ test('cotação em imagem: leitura pela IA (cliente falso), mesmo formato do PDF
   const recusa = { beta: { messages: { create: async () => ({ stop_reason: 'refusal', content: [] }) } } };
   await assert.rejects(lerCotacaoIA(Buffer.from('x'), 'a.jpg', { cliente: recusa }), /Digite os preços/);
   assert.equal(normalizarLeitura({ itens: [], condicoes: { validade: '30 dias' } }).condicoes.validade, null);
+  // desconto do item (coluna de desconto): o preço fica sem ele e o desconto entra no valor_desconto (como no PDF)
+  const comDesc = normalizarLeitura({ itens: [{ codigo: '74641R61BR', descricao: 'AMBRA 10W40 (1X20L)', unidade: null, quantidade: 1, preco_unitario: 1221.92, desconto: 195.51, valor_total: 1026.41 }],
+    condicoes: { valor_desconto: 195.51 } }); // a IA repetiu o desconto do item no geral: conta uma vez
+  assert.deepEqual([comDesc.itens[0].preco_unitario, comDesc.itens[0].desconto, comDesc.condicoes.valor_desconto], [1221.92, 195.51, 195.51]);
+  // desconto que não fecha com o total da linha: o preço vira o líquido (total ÷ quantidade)
+  const naoFecha = normalizarLeitura({ itens: [{ codigo: null, descricao: 'X', unidade: 'UN', quantidade: 2, preco_unitario: 100, desconto: 50, valor_total: 180 }], condicoes: {} });
+  assert.deepEqual([naoFecha.itens[0].preco_unitario, naoFecha.itens[0].desconto, naoFecha.condicoes.valor_desconto], [90, undefined, null]);
 });
 

@@ -26,10 +26,10 @@ const ESQUEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['codigo', 'descricao', 'unidade', 'quantidade', 'preco_unitario', 'valor_total'],
+        required: ['codigo', 'descricao', 'unidade', 'quantidade', 'preco_unitario', 'desconto', 'valor_total'],
         properties: {
           codigo: nulo('string'), descricao: { type: 'string' }, unidade: nulo('string'),
-          quantidade: nulo('number'), preco_unitario: nulo('number'), valor_total: nulo('number'),
+          quantidade: nulo('number'), preco_unitario: nulo('number'), desconto: nulo('number'), valor_total: nulo('number'),
         },
       },
     },
@@ -49,12 +49,13 @@ const ESQUEMA = {
 const INSTRUCAO = `Este arquivo é o orçamento (cotação) de um fornecedor para uma fazenda. Extraia as linhas de produto com preço e as condições comerciais.
 
 Itens: uma entrada por produto cotado, na ordem do documento. Ignore linhas de subtotal, total, impostos e frete.
-- preco_unitario: o preço de uma unidade antes do desconto do item quando houver coluna de desconto em valor (o desconto vai para valor_desconto); quando só houver preço líquido/final (sem o valor do desconto), use o preço final. Não use preço de tabela/lista nem colunas de imposto (ICMS, IPI, ST).
-- valor_total: o total da linha como está no documento.
+- preco_unitario: o preço de uma unidade antes do desconto do item quando houver coluna de desconto em valor; quando só houver preço líquido/final (sem o valor do desconto), use o preço final.
+- desconto: o desconto em valor (R$) da linha inteira, como está na coluna de desconto do item; sem coluna de desconto em valor: null. Não use preço de tabela/lista nem colunas de imposto (ICMS, IPI, ST).
+- valor_total: o total da linha como está no documento (já com o desconto do item).
 - quantidade e unidade como estão no documento (UN, PC, CX, L, KG...). codigo: o código do produto no fornecedor, se houver.
 - Números como números (1.234,56 vira 1234.56). Campo que não aparece: null. Não invente valores.
 
-Condições: condicao_pagamento como escrita (ex.: "28/56 dias", "à vista"); validade da proposta em AAAA-MM-DD (se vier em dias, conte a partir da data do orçamento); prazo_entrega_dias em dias; frete CIF (por conta do fornecedor) ou FOB (por conta do comprador); valor_frete; valor_desconto: a soma dos descontos em valor dos itens (a coluna de desconto) mais o desconto geral sobre o total, quando houver; moeda R$ ou US$.`;
+Condições: condicao_pagamento como escrita (ex.: "28/56 dias", "à vista"); validade da proposta em AAAA-MM-DD (se vier em dias, conte a partir da data do orçamento); prazo_entrega_dias em dias; frete CIF (por conta do fornecedor) ou FOB (por conta do comprador); valor_frete; valor_desconto: só o desconto geral sobre o total do orçamento, fora os descontos dos itens (null se não houver); moeda R$ ou US$.`;
 
 let clientePadrao = null;
 const cliente = () => (clientePadrao ||= new Anthropic({ timeout: 55000, maxRetries: 1 }));
@@ -67,15 +68,27 @@ function normalizarLeitura(r) {
     const q = Number(i.quantidade) || null;
     let pu = Number(i.preco_unitario) || null;
     if (!pu && q && Number(i.valor_total)) pu = Number(i.valor_total) / q;
-    return { codigo: i.codigo || null, descricao: String(i.descricao || '').trim(), quantidade: q, unidade: i.unidade || null,
+    const item = { codigo: i.codigo || null, descricao: String(i.descricao || '').trim(), quantidade: q, unidade: i.unidade || null,
       preco_unitario: arred(pu, 6), total: arred(i.valor_total, 2) };
+    // desconto do item: o preço fica sem ele; confere com o total da linha (senão o preço vira o líquido)
+    const dsc = Number(i.desconto) || 0;
+    if (dsc > 0 && pu && q) {
+      const vt = Number(i.valor_total) || 0;
+      if (!vt || Math.abs(pu * q - dsc - vt) <= Math.max(0.05, vt * 0.01)) { item.desconto = arred(dsc, 2); item.total = arred(pu * q, 2); }
+      else if (vt) item.preco_unitario = arred(vt / q, 6);
+    }
+    return item;
   }).filter((i) => i.descricao && i.quantidade > 0 && i.preco_unitario > 0);
   const c = r?.condicoes || {};
+  // valor_desconto como no leitor de PDF: os descontos dos itens + o geral (se a IA repetiu a soma dos itens no geral, conta uma vez)
+  const dItens = itens.reduce((t, i) => t + (i.desconto || 0), 0);
+  const dGeral = Number(c.valor_desconto) > 0 ? Number(c.valor_desconto) : 0;
+  const desconto = dItens && Math.abs(dGeral - dItens) <= 0.05 ? dItens : dItens + dGeral;
   const validade = /^\d{4}-\d{2}-\d{2}$/.test(String(c.validade || '')) ? c.validade : null;
   return {
     itens,
     condicoes: { moeda: c.moeda || null, condicao_pagamento: c.condicao_pagamento || null, validade, prazo_entrega_dias: Number.isInteger(c.prazo_entrega_dias) ? c.prazo_entrega_dias : null,
-      frete: c.frete || null, valor_frete: Number(c.valor_frete) > 0 ? arred(c.valor_frete, 2) : null, valor_desconto: Number(c.valor_desconto) > 0 ? arred(c.valor_desconto, 2) : null },
+      frete: c.frete || null, valor_frete: Number(c.valor_frete) > 0 ? arred(c.valor_frete, 2) : null, valor_desconto: desconto > 0 ? arred(desconto, 2) : null },
     pela_ia: true,
   };
 }
