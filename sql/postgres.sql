@@ -1003,3 +1003,6 @@ ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS mod_frete VARCHAR(2);
 ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS entrega_cidade VARCHAR(120);
 ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS entrega_uf VARCHAR(2);
 ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS frete_lido SMALLINT;
+
+-- Pedido direto também vai do CD ao destino por romaneio: o romaneio dele não tem solicitação (os itens têm o pedido).
+ALTER TABLE sup_envios ALTER COLUMN solicitacao_id DROP NOT NULL;

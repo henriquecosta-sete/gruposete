@@ -351,11 +351,11 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       .map((c) => ({ id: c.id, numero: c.numero, acao: c.acao, etapa: c.etapa, prioridade: c.prioridade, solicitante: c.solicitante, desde: c.desde,
         imobilizado: c.imobilizado, valor_brl: c.valor_brl }));
     // romaneios a caminho do usuário (destinatário): conferir e confirmar a chegada
-    const romaneios = (await repo.envios.paraDestinatario(req.sup.id)).map((e) => ({ id: `rm-${e.id}`, sol: e.solicitacao_id,
+    const romaneios = (await repo.envios.paraDestinatario(req.sup.id)).map((e) => ({ id: `rm-${e.id}`, sol: e.solicitacao_id, link: e.solicitacao_id ? null : '?tela=suprimentos&aba=logistica',
       numero: F.numeroFmt('RM', e.numero), acao: 'Romaneio a caminho: confirmar a chegada', etapa: 'envio', prioridade: 'normal',
       solicitante: `enviado por ${e.expedidor || 'CD'} para ${e.destino || ''}`, desde: e.enviado_em }));
     // pedidos entregues direto na fazenda esperando a confirmação do usuário
-    const naFazenda = (await repo.pedidos.aConfirmarNaFazenda(req.sup.id)).map((p) => ({ id: `faz-${p.id}`, sol: p.solicitacao_id,
+    const naFazenda = (await repo.pedidos.aConfirmarNaFazenda(req.sup.id)).map((p) => ({ id: `faz-${p.id}`, sol: p.solicitacao_id, link: p.solicitacao_id ? null : '?tela=suprimentos&aba=logistica',
       numero: F.numeroFmt('PC', p.numero), acao: 'Entregue na fazenda: confirmar o recebimento', etapa: 'recebimento', prioridade: 'normal',
       solicitante: `${p.fornecedor}${p.informado_por ? ` · informado por ${p.informado_por}` : ''}`, desde: p.fazenda_informado_em }));
     const itens = [...naFazenda, ...romaneios, ...etapas];
@@ -1749,12 +1749,14 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   async function diretosComRecebimento(todos) {
     const peds = await repo.pedidos.diretos({ todos });
     const ids = peds.map((p) => p.id);
-    const [cad, itens, recs] = await Promise.all([repo.cadastros(), repo.pedidos.itensDe(ids), repo.recebimentos.lista(ids)]);
+    const [cad, itens, recs, envItens] = await Promise.all([repo.cadastros(), repo.pedidos.itensDe(ids), repo.recebimentos.lista(ids), repo.envios.itens(ids)]);
     const recItens = await repo.recebimentos.itens(recs.map((x) => x.id));
     const nomeEm = (lista, id) => (lista || []).find((x) => String(x.id) === String(id))?.nome || null;
     return peds.map((p) => {
       const its = itens.filter((i) => i.pedido_id === p.id);
-      const saldos = F.saldosPedido(its, recItens.filter((x) => x.pedido_id === p.id), [], { noDestino: true });
+      // no CD ou direto na fazenda (recebimento no_destino); do CD vai por romaneio
+      const saldos = F.saldosPedido(its, recItens.filter((x) => x.pedido_id === p.id),
+        envItens.filter((x) => x.pedido_id === p.id).map((x) => ({ ...x, entregue: x.status === 'entregue' })));
       const rs = recs.filter((x) => x.pedido_id === p.id).map((x) => ({ ...x, codigo: F.numeroFmt('RC', x.numero), itens: recItens.filter((i) => i.recebimento_id === x.id) }));
       const cancelado = !['aprovado', 'faturado'].includes(p.status);
       return { ...p, codigo: F.numeroFmt('PC', p.numero), direto: true, fazenda: nomeEm(cad.fazendas, p.fazenda_id), ponto_estoque: nomeEm(cad.pontos_estoque, p.ponto_estoque_id),
@@ -1773,7 +1775,9 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const ativo = pedido.situacao !== 'cancelado';
     return res.json({ pedido, itens, divergencias: F.DIVERGENCIAS,
       pode_editar: ativo && (F.pode(req.sup, 'pedido_direto', 'editar') || F.pode(req.sup, 'pedido_direto', 'incluir')),
-      pode_receber: ativo && pedido.saldos.some((x) => x.a_receber > 0.00001) && (F.pode(req.sup, 'recebimento', 'incluir') || pedido.aprovado_por === req.sup.id) });
+      // recebimento: o almoxarifado (no CD ou direto na fazenda) ou quem ele escolheu para confirmar na fazenda
+      pode_receber: ativo && pedido.saldos.some((x) => x.a_receber > 0.00001) && (F.pode(req.sup, 'recebimento', 'incluir') || pedido.fazenda_confirmador_id === req.sup.id),
+      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && F.pode(u, 'recebimento', 'incluir')).map((u) => ({ id: u.id, nome: u.nome })) });
   }, VER_DIRETOS));
   /** Acerta o destino (e a fazenda) do pedido direto: os lançados antes do destino, ou o que foi escolhido errado. */
   router.post('/sup/pedidos/:id/destino', logado(async (req, res) => {
@@ -1817,15 +1821,15 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
 
   // --- fase 2: recebimento no CD da cidade e envio ao destino
   /** Destino da mercadoria: ponto de estoque da fazenda (estoque) ou a máquina/fazenda (aplicação direta). Tudo chega
-   *  antes no CD da cidade, então todo destino recebe por romaneio (noDestino fica sempre falso). */
+   *  antes no CD da cidade (também o pedido direto) e vai ao destino por romaneio; o almoxarifado confirma a chegada.
+   *  noDestino fica sempre falso (o recebimento antigo marcado no_destino continua valendo como entregue). */
   function destinoDe(sol, cad) {
     if (sol.direto) {
-      // pedido direto: o fornecedor entrega na própria fazenda; o recebimento é a entrega (quem recebeu dá ciência)
       const faz = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));
       const pto = (cad.pontos_estoque || []).find((x) => String(x.id) === String(sol.ponto_estoque_id));
       const dest = sol.tipo === 'estoque' ? ['Estoque', pto && pto.nome]
         : sol.tipo === 'aplicacao' ? ['Aplicação direta', sol.imobilizado_codigo && `${sol.imobilizado_codigo} · ${sol.imobilizado_descricao || ''}`] : [];
-      return { texto: ['Pedido direto', ...dest.filter(Boolean), `entregue na fazenda${faz ? ` ${faz.nome}` : ''}`].join(' · '), noDestino: true };
+      return { texto: ['Pedido direto', ...dest.filter(Boolean), faz && faz.nome].filter(Boolean).join(' · '), noDestino: false };
     }
     const ponto = (cad.pontos_estoque || []).find((x) => String(x.id) === String(sol.ponto_estoque_id));
     const fazenda = (cad.fazendas || []).find((x) => String(x.id) === String(sol.fazenda_id));
@@ -1837,9 +1841,10 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     return { texto: ['Aplicação direta', maq, fazenda && fazenda.nome].filter(Boolean).join(' · '), noDestino: false };
   }
   /** Pedidos aprovados com itens, saldos (recebido, no CD, enviado, entregue), recebimentos e destino. */
-  async function montarLogistica(filtroSolicitacao = null) {
-    let peds = [...await repo.pedidos.aprovados(), ...(filtroSolicitacao ? [] : await repo.pedidos.diretos())];
+  async function montarLogistica(filtroSolicitacao = null, filtroPedido = null) {
+    let peds = [...(filtroPedido ? [] : await repo.pedidos.aprovados()), ...(filtroSolicitacao ? [] : await repo.pedidos.diretos())];
     if (filtroSolicitacao) peds = peds.filter((p) => p.solicitacao_id === filtroSolicitacao);
+    if (filtroPedido) peds = peds.filter((p) => p.id === filtroPedido);
     const ids = peds.map((p) => p.id);
     const [cad, itens, recs, envItens] = await Promise.all([repo.cadastros(), repo.pedidos.itensDe(ids), repo.recebimentos.lista(ids), repo.envios.itens(ids)]);
     const recItens = await repo.recebimentos.itens(recs.map((x) => x.id));
@@ -1862,8 +1867,8 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     res.json({
       pedidos,
       envios: envs.map(({ destinatario_email: _, ...e }) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: envItens.filter((i) => i.envio_id === e.id) })),
-      // destinatário do romaneio: usuários ativos (o escolhido recebe o alerta e confirma a chegada)
-      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo)).map((u) => ({ id: u.id, nome: u.nome }))
+      // destinatário do romaneio / quem confirma na fazenda: usuários ativos do almoxarifado (recebem o alerta e confirmam)
+      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && F.pode(u, 'recebimento', 'incluir')).map((u) => ({ id: u.id, nome: u.nome }))
         .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')),
       divergencias: F.DIVERGENCIAS,
     });
@@ -1876,13 +1881,13 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     if (!p) return res.status(404).json({ error: 'Pedido aprovado não encontrado.' });
     const b = req.body || {};
     // onde chegou: no CD (segue para o romaneio) ou direto na fazenda (já está no destino)
+    // onde chegou (pedido da solicitação ou direto): no CD (segue por romaneio) ou direto na fazenda
     const naFazenda = Boolean(p.no_destino) || b.local === 'fazenda';
-    // entregue na fazenda e aguardando confirmação: quem foi escolhido para confirmar (ou quem pediu) confere lá
-    const confirmaNaFazenda = Boolean(p.fazenda_confirmador_id) && [p.fazenda_confirmador_id, p.solicitante_id].includes(req.sup.id);
-    // no pedido direto, a ciência do recebimento na fazenda é do almoxarife ou de quem lançou o pedido
-    if (!(F.pode(req.sup, 'recebimento', 'incluir') || (p.direto && p.aprovado_por === req.sup.id) || (naFazenda && confirmaNaFazenda))) {
-      return res.status(403).json({ error: p.direto ? 'Quem dá ciência do recebimento é o almoxarife ou quem lançou o pedido direto.'
-        : confirmaNaFazenda ? 'Este pedido foi entregue na fazenda: confirme como recebido na fazenda.' : 'Seu perfil de acesso não dá entrada no recebimento.' });
+    // entregue na fazenda e aguardando confirmação: quem o almoxarife escolheu (do almoxarifado) confere lá
+    const confirmaNaFazenda = Boolean(p.fazenda_confirmador_id) && p.fazenda_confirmador_id === req.sup.id;
+    if (!(F.pode(req.sup, 'recebimento', 'incluir') || (naFazenda && confirmaNaFazenda))) {
+      return res.status(403).json({ error: confirmaNaFazenda ? 'Este pedido foi entregue na fazenda: confirme como recebido na fazenda.'
+        : 'Quem dá entrada no recebimento é o almoxarifado (perfil Almoxarife).' });
     }
     const linhas = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ ordem: Number(i.ordem), quantidade: numBr(i.quantidade) || 0,
       divergencia: i.divergencia in F.DIVERGENCIAS ? i.divergencia : 'ok', observacao: txt(i.observacao, 500) }))
@@ -1920,11 +1925,12 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   router.post('/sup/pedidos/:id/entrega-fazenda', logado(async (req, res) => {
     const { pedidos } = await montarLogistica();
     const p = pedidos.find((x) => x.id === req.params.id);
-    if (!p || p.direto) return res.status(404).json({ error: 'Pedido do fluxo não encontrado.' });
+    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
     if (!p.saldos.some((x) => x.a_receber > 0.00001)) return res.status(409).json({ error: 'Este pedido não tem mais nada a receber.' });
     const b = req.body || {};
     const u = b.confirmador_id ? await repo.usuarios.porId(String(b.confirmador_id)) : null;
     if (!u || !Number(u.ativo)) return res.status(400).json({ error: 'Escolha quem vai confirmar o recebimento na fazenda (usuário ativo do portal).' });
+    if (!F.pode(u, 'recebimento', 'incluir')) return res.status(400).json({ error: `${u.nome} não é do almoxarifado: quem confirma o recebimento tem o perfil Almoxarife.` });
     const obs = txt(b.observacao, 1000);
     await repo.pedidos.atualizar(p.id, { fazenda_confirmador_id: u.id, fazenda_informado_por: req.sup.id, fazenda_informado_em: new Date().toISOString(), fazenda_obs: obs });
     const alerta = await alertarFazenda(req, p, u, obs);
@@ -1944,7 +1950,7 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   async function alertarFazenda(req, p, u, obs) {
     if (!/^\S+@\S+\.\S+$/.test(String(u.email || ''))) return { ok: false, para: u.nome, erro: 'sem e-mail' };
     try {
-      const link = `${origemPortal(req)}/?tela=suprimentos&sol=${p.solicitacao_id}`;
+      const link = p.solicitacao_id ? `${origemPortal(req)}/?tela=suprimentos&sol=${p.solicitacao_id}` : `${origemPortal(req)}/?tela=suprimentos&aba=logistica`;
       const itens = p.saldos.filter((x) => x.a_receber > 0.00001).map((x) => `<tr><td style="padding:6px 8px;border-top:1px solid #e3e8e3">${esc(x.descricao)}</td><td style="padding:6px 8px;border-top:1px solid #e3e8e3;text-align:right;white-space:nowrap">${fmtBr(x.a_receber, 2)} ${esc(x.unidade || '')}</td></tr>`).join('');
       const env = await enviar({ para: u.email, assunto: `Confirmar recebimento na fazenda · pedido ${p.codigo} (${p.fornecedor})`,
         html: `<div style="font-family:Arial,Helvetica,sans-serif;color:#1d2b1d;max-width:560px;margin:0 auto;padding:24px">
@@ -1971,7 +1977,7 @@ ${obs ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(obs)}</p>` : ''}
     if (!/^\S+@\S+\.\S+$/.test(String(u.email || ''))) return { ok: false, erro: 'sem e-mail' };
     try {
       const codigo = F.numeroFmt('RM', e.numero);
-      const link = `${origemPortal(req)}/?tela=suprimentos&sol=${e.solicitacao_id}`;
+      const link = e.solicitacao_id ? `${origemPortal(req)}/?tela=suprimentos&sol=${e.solicitacao_id}` : `${origemPortal(req)}/?tela=suprimentos&aba=logistica`;
       const romaneio = `${origemPortal(req)}${req.baseUrl}/sup/envios/${e.id}/romaneio`;
       const itens = linhas.map((l) => `<tr><td style="padding:6px 8px;border-top:1px solid #e3e8e3">${esc(l.descricao)}</td><td style="padding:6px 8px;border-top:1px solid #e3e8e3;text-align:right;white-space:nowrap">${fmtBr(l.quantidade, 2)} ${esc(l.unidade || '')}</td></tr>`).join('');
       const env = await enviar({ para: u.email, assunto: `Romaneio ${codigo} a caminho · ${p0.destino}`,
@@ -1999,9 +2005,9 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
   /** Romaneio: envio do CD ao destino (itens recebidos de uma solicitação). */
   router.post('/sup/envios', logado(async (req, res) => {
     const b = req.body || {};
-    if (!b.solicitacao_id) return res.status(400).json({ error: 'Informe a solicitação do romaneio.' });
-    const { pedidos } = await montarLogistica(String(b.solicitacao_id));
-    if (!pedidos.length) return res.status(404).json({ error: 'Solicitação sem pedidos aprovados.' });
+    if (!b.solicitacao_id && !b.pedido_id) return res.status(400).json({ error: 'Informe a solicitação (ou o pedido direto) do romaneio.' });
+    const { pedidos } = b.solicitacao_id ? await montarLogistica(String(b.solicitacao_id)) : await montarLogistica(null, String(b.pedido_id));
+    if (!pedidos.length) return res.status(404).json({ error: b.solicitacao_id ? 'Solicitação sem pedidos aprovados.' : 'Pedido direto não encontrado.' });
     const linhas = [];
     for (const i of Array.isArray(b.itens) ? b.itens : []) {
       const q = numBr(i.quantidade) || 0;
@@ -2018,17 +2024,18 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     if (b.destinatario_id) {
       dest = await repo.usuarios.porId(String(b.destinatario_id));
       if (!dest || !Number(dest.ativo)) return res.status(400).json({ error: 'Destinatário não encontrado entre os usuários ativos do portal.' });
+      if (!F.pode(dest, 'recebimento', 'incluir')) return res.status(400).json({ error: `${dest.nome} não é do almoxarifado: o destinatário que confirma a chegada tem o perfil Almoxarife.` });
     }
     const destNome = dest ? dest.nome : txt(b.destinatario, 160);
     if (!destNome) return res.status(400).json({ error: 'Informe o destinatário: quem vai receber no destino.' });
     const p0 = pedidos[0];
-    const id = await repo.envios.criar({ solicitacao_id: p0.solicitacao_id, destino: p0.destino, ponto_estoque_id: p0.tipo === 'estoque' ? p0.ponto_estoque_id : null,
+    const id = await repo.envios.criar({ solicitacao_id: p0.solicitacao_id || null, destino: p0.destino, ponto_estoque_id: p0.tipo === 'estoque' ? p0.ponto_estoque_id : null,
       imobilizado_id: p0.imobilizado_id || null, motorista: txt(b.motorista, 120), veiculo: txt(b.veiculo, 120), destinatario_id: dest ? dest.id : null, destinatario: destNome,
       observacao: txt(b.observacao, 2000), enviado_por: req.sup.id }, linhas);
     const e = await repo.envios.obter(id);
     const codigo = F.numeroFmt('RM', e.numero);
     const alerta = dest ? await alertarDestinatario(req, e, dest, linhas, p0) : null;
-    await repo.historico.add(p0.solicitacao_id, 'envio', `Romaneio ${codigo} enviado para ${p0.destino}: ${linhas.length} item(ns) · destinatário ${destNome}`
+    await repo.historico.add(p0.solicitacao_id, 'envio', `Romaneio ${codigo} (pedido ${p0.codigo}${pedidos.length > 1 ? '…' : ''}) enviado para ${p0.destino}: ${linhas.length} item(ns) · destinatário ${destNome}`
       + `${b.motorista ? ` · motorista ${txt(b.motorista, 120)}` : ''}${alerta ? (alerta.ok ? ` · alerta por e-mail para ${dest.nome}` : ` · alerta por e-mail para ${dest.nome} não saiu`) : ''}`, req.sup, b.observacao);
     return res.json({ ok: true, id, codigo, destinatario: destNome, alerta });
   }, 'recebimento.incluir'));
@@ -2038,9 +2045,8 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     const e = await repo.envios.obter(req.params.id);
     if (!e) return res.status(404).json({ error: 'Romaneio não encontrado.' });
     if (e.status !== 'em_transito') return res.status(409).json({ error: 'Este romaneio não está em trânsito.' });
-    const sol = await repo.solicitacoes.obter(e.solicitacao_id);
-    if (!(F.pode(req.sup, 'recebimento', 'editar') || sol.solicitante_id === req.sup.id || (e.destinatario_id && e.destinatario_id === req.sup.id))) {
-      return res.status(403).json({ error: 'Quem confirma a chegada é o destinatário, quem pediu ou o almoxarife.' });
+    if (!(F.pode(req.sup, 'recebimento', 'incluir') || F.pode(req.sup, 'recebimento', 'editar'))) {
+      return res.status(403).json({ error: 'Quem confirma a chegada é o almoxarifado (perfil Almoxarife).' });
     }
     const b = req.body || {};
     const obs = txt(b.observacao, 1000);
@@ -2082,9 +2088,12 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
   router.get('/sup/envios/:id/romaneio', logado(async (req, res) => {
     const e = await repo.envios.obter(req.params.id);
     if (!e) return res.status(404).send('Romaneio não encontrado.');
-    const [its, sol] = await Promise.all([repo.envios.itensDo(e.id), repo.solicitacoes.obter(e.solicitacao_id)]);
-    const peds = await repo.pedidos.daSolicitacao(e.solicitacao_id);
-    const maq = sol.imobilizado_id ? await repo.maquina(sol.imobilizado_id) : null;
+    const its = await repo.envios.itensDo(e.id);
+    // pedido direto: sem solicitação (os dados vêm do pedido)
+    const sol = e.solicitacao_id ? await repo.solicitacoes.obter(e.solicitacao_id) : null;
+    const peds = sol ? await repo.pedidos.daSolicitacao(e.solicitacao_id) : (await Promise.all([...new Set(its.map((i) => i.pedido_id))].map((pid) => repo.pedidos.obter(pid)))).filter(Boolean);
+    const imobId = sol ? sol.imobilizado_id : e.imobilizado_id;
+    const maq = imobId ? await repo.maquina(imobId) : null;
     const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
     const codPed = (pid) => { const p = peds.find((x) => x.id === pid); return p ? F.numeroFmt('PC', p.numero) : ''; };
     const linhas = its.map((i) => `<tr><td>${i.linha}</td><td>${esc(i.descricao)}${obsItem(i.item_obs)}</td><td>${codPed(i.pedido_id)}</td><td>${esc(i.unidade || '')}</td><td class="n">${fmtBr(i.quantidade, 2)}</td>${i.quantidade_recebida == null ? '<td class="campo"></td>'
@@ -2092,8 +2101,8 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     const bloco = (titulo, nome, detalhe) => `<div class="assin"><div class="assin-t">${titulo}</div><div class="assin-n">${esc(nome || '')}</div><div class="assin-d">${detalhe}</div><div class="assin-l"></div><div class="assin-r">Assinatura</div></div>`;
     res.type('html').send(pagina(`Romaneio ${F.numeroFmt('RM', e.numero)}`, `<h1>Romaneio de envio ${F.numeroFmt('RM', e.numero)}</h1>
 <div class="sub">Grupo Sete · do <b>CD (cidade)</b> para <b>${esc(e.destino || '')}</b> · saída ${quando(e.enviado_em)}</div>
-<div class="sub" style="margin-top:-10px"><b>Pedido(s):</b> ${[...new Set(its.map((i) => i.pedido_id))].map((pid) => { const p = peds.find((x) => x.id === pid); return p ? `${F.numeroFmt('PC', p.numero)} (${esc(p.fornecedor)})` : ''; }).filter(Boolean).join(', ')} · solicitação ${F.numeroFmt('SC', sol.numero)}</div>
-${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}${obsGeral(sol.observacao)}
+<div class="sub" style="margin-top:-10px"><b>Pedido(s):</b> ${[...new Set(its.map((i) => i.pedido_id))].map((pid) => { const p = peds.find((x) => x.id === pid); return p ? `${F.numeroFmt('PC', p.numero)} (${esc(p.fornecedor)})` : ''; }).filter(Boolean).join(', ')} · ${sol ? `solicitação ${F.numeroFmt('SC', sol.numero)}` : 'pedido direto'}</div>
+${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}${sol ? obsGeral(sol.observacao) : ''}
 <div class="grade" style="grid-template-columns:repeat(4,1fr)"><div><b>Destinatário</b>${esc(e.destinatario || '________________')}</div><div><b>Motorista</b>${esc(e.motorista || '________________')}</div><div><b>Veículo / placa</b>${esc(e.veiculo || '________________')}</div><div><b>Situação</b>${e.status === 'entregue' ? `entregue em ${quando(e.entregue_em)}` : e.status === 'cancelado' ? 'CANCELADO' : 'em trânsito'}</div></div>
 <table><thead><tr><th>#</th><th>Item</th><th>Pedido</th><th>Un.</th><th class="n">Quantidade</th><th>Conferido no destino</th></tr></thead><tbody>${linhas}</tbody></table>
 ${e.observacao ? `<div class="sub" style="margin-top:12px">Observação: ${esc(e.observacao)}</div>` : ''}

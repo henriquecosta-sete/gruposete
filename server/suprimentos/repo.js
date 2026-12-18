@@ -333,9 +333,11 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     diretos: ({ todos = false } = {}) => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
         p.direto, p.responsavel_id, p.fazenda_id, p.observacao, p.motivo, p.aprovado_por, r.nome AS responsavel, a.nome AS aprovador,
         p.tipo, p.ponto_estoque_id, p.imobilizado_id, p.imobilizado_codigo, p.imobilizado_descricao,
-        n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor
+        n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor,
+        p.fazenda_confirmador_id, fc.nome AS fazenda_confirmador, p.fazenda_informado_em, fi.nome AS fazenda_informado_por, p.fazenda_obs
       FROM sup_pedidos p LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por
       LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
+      LEFT JOIN sup_usuarios fc ON fc.id = p.fazenda_confirmador_id LEFT JOIN sup_usuarios fi ON fi.id = p.fazenda_informado_por
       WHERE p.direto = 1 ${todos ? '' : "AND p.status IN ('aprovado', 'faturado')"} ORDER BY p.aprovado_em DESC`),
     /** Pedidos entregues na fazenda que aguardam a confirmação deste usuário (sino do portal). */
     aConfirmarNaFazenda: (usuarioId) => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.fazenda_informado_em, fi.nome AS informado_por FROM sup_pedidos p
@@ -425,7 +427,8 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     remover: (id) => q('DELETE FROM sup_anexos WHERE id = ?', [id]),
   };
   const historico = {
-    add: (solicitacaoId, etapa, acao, usuario, comentario = null) => inserir('sup_historico', { id: novoId(), solicitacao_id: solicitacaoId, etapa, acao,
+    // pedido direto não tem solicitação: sem histórico (fica no próprio pedido/romaneio)
+    add: async (solicitacaoId, etapa, acao, usuario, comentario = null) => solicitacaoId && inserir('sup_historico', { id: novoId(), solicitacao_id: solicitacaoId, etapa, acao,
       usuario_id: usuario ? usuario.id : null, usuario_nome: usuario ? usuario.nome : null, em: agora(), comentario: comentario ? String(comentario).slice(0, 1000) : null }),
     listar: (solicitacaoId) => q('SELECT * FROM sup_historico WHERE solicitacao_id = ? ORDER BY em', [solicitacaoId]),
     todos: () => q('SELECT solicitacao_id, etapa, em FROM sup_historico ORDER BY em'),

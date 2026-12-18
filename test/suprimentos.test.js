@@ -699,24 +699,30 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
     assert.equal(lp.saldos[0].no_almox, 60);
     // destinatário usuário do portal: alerta por e-mail, aviso no sino e pode confirmar a chegada
-    const idRec = (await chamar('rec', 'GET', '/sessao')).corpo.usuario.id;
+    // o destinatário (e quem confirma a chegada) é do almoxarifado: consulta ou solicitante não
+    assert.equal((await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, destinatario_id: (await chamar('rec', 'GET', '/sessao')).corpo.usuario.id, itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 60 }] })).status, 400);
+    assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Faz', email: 'faz@x.com', senha: '123456', papeis: ['almoxarife'] })).status, 200);
+    assert.equal((await chamar('faz', 'POST', '/entrar', { email: 'faz@x.com', senha: '123456' })).status, 200);
+    const idRec = (await chamar('faz', 'GET', '/sessao')).corpo.usuario.id;
     const env2 = await chamar('alm', 'POST', '/envios', { solicitacao_id: sid, destinatario_id: idRec, destinatario: 'ignorado', itens: [{ pedido_id: p1.id, ordem: it1.ordem, quantidade: 60 }] });
     assert.equal(env2.status, 200);
-    assert.deepEqual([env2.corpo.destinatario, env2.corpo.alerta.ok], ['Rec', true]);
-    const alerta = emails.filter((m) => m.para === 'rec@x.com' && m.assunto.includes('RM-00002')).pop();
+    assert.deepEqual([env2.corpo.destinatario, env2.corpo.alerta.ok], ['Faz', true]);
+    const alerta = emails.filter((m) => m.para === 'faz@x.com' && m.assunto.includes('RM-00002')).pop();
     assert.ok(alerta && alerta.html.includes('a caminho') && alerta.html.includes(`sol=${sid}`));
-    const sino = (await chamar('rec', 'GET', '/pendencias')).corpo.itens.find((x) => x.id === `rm-${env2.corpo.id}`);
+    const sino = (await chamar('faz', 'GET', '/pendencias')).corpo.itens.find((x) => x.id === `rm-${env2.corpo.id}`);
     assert.deepEqual([sino.numero, sino.sol], ['RM-00002', sid]);
-    assert.ok((await chamar('alm', 'GET', `/envios/${env2.corpo.id}/romaneio`)).corpo.toString().includes('Rec'));
-    assert.ok(!JSON.stringify((await chamar('alm', 'GET', '/logistica')).corpo.envios).includes('rec@x.com')); // e-mail não vai para a tela
+    assert.ok((await chamar('alm', 'GET', `/envios/${env2.corpo.id}/romaneio`)).corpo.toString().includes('Faz'));
+    assert.ok(!JSON.stringify((await chamar('alm', 'GET', '/logistica')).corpo.envios).includes('faz@x.com')); // e-mail não vai para a tela
     assert.equal((await chamar('apr', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 403); // nem pediu, nem destinatário, nem almoxarife
-    assert.equal((await chamar('rec', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 61 }] })).status, 400); // destinatário passa da permissão (cai na conferência)
+    assert.equal((await chamar('rec', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 403); // consulta não confirma
+    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 403); // quem pediu também não: é o almoxarifado
+    assert.equal((await chamar('faz', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 61 }] })).status, 400); // almoxarifado passa da permissão (cai na conferência)
     // conferência na chegada: chegou menos sem divergência é recusado; com falta descrita, fica registrado
-    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58 }] })).status, 400);
-    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58, divergencia: 'falta' }] })).status, 400);
-    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 61 }] })).status, 400); // mais que o enviado
-    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, { observacao: 'ok', itens: [{ linha: 1, quantidade: '58', divergencia: 'falta', observacao: '2 galões vazando' }] })).status, 200);
-    assert.equal((await chamar('sol', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 409);
+    assert.equal((await chamar('faz', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58 }] })).status, 400);
+    assert.equal((await chamar('faz', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 58, divergencia: 'falta' }] })).status, 400);
+    assert.equal((await chamar('faz', 'POST', `/envios/${env2.corpo.id}/chegada`, { itens: [{ linha: 1, quantidade: 61 }] })).status, 400); // mais que o enviado
+    assert.equal((await chamar('faz', 'POST', `/envios/${env2.corpo.id}/chegada`, { observacao: 'ok', itens: [{ linha: 1, quantidade: '58', divergencia: 'falta', observacao: '2 galões vazando' }] })).status, 200);
+    assert.equal((await chamar('faz', 'POST', `/envios/${env2.corpo.id}/chegada`, {})).status, 409);
     const dl = (await chamar('sol', 'GET', `/solicitacoes/${sid}`)).corpo.logistica;
     const dp1 = dl.pedidos.find((p) => p.id === p1.id);
     assert.deepEqual([dp1.saldos[0].entregue, dp1.saldos[0].dif_chegada, dp1.saldos[0].em_transito, dp1.saldos[0].a_receber, dp1.situacao], [58, 2, 0, 40, 'parcial']);
@@ -727,28 +733,29 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
 
     // o restante (40) o fornecedor entregou direto na fazenda: o almoxarife informa, quem pediu confirma lá (sem CD nem romaneio)
     const idSol = (await chamar('sol', 'GET', '/sessao')).corpo.usuario.id;
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol })).status, 400); // quem pediu não é do almoxarifado
     assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol })).status, 403); // só o almoxarife informa
     assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, {})).status, 400); // sem quem confirma
     assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 403); // ainda não foi informado
-    const ef = await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol, observacao: 'descarregado na sede' });
-    assert.deepEqual([ef.status, ef.corpo.confirmador, ef.corpo.alerta.ok], [200, 'sol@x.com', true]);
-    assert.ok(emails.some((m) => m.para === 'sol@x.com' && m.assunto.includes('Confirmar recebimento na fazenda') && m.html.includes(`sol=${sid}`)));
+    const ef = await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idRec, observacao: 'descarregado na sede' });
+    assert.deepEqual([ef.status, ef.corpo.confirmador, ef.corpo.alerta.ok], [200, 'Faz', true]);
+    assert.ok(emails.some((m) => m.para === 'faz@x.com' && m.assunto.includes('Confirmar recebimento na fazenda') && m.html.includes(`sol=${sid}`)));
     lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
-    assert.deepEqual([lp.fazenda_confirmador, lp.fazenda_obs], ['sol@x.com', 'descarregado na sede']);
-    assert.ok((await chamar('sol', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}` && x.sol === sid));
+    assert.deepEqual([lp.fazenda_confirmador, lp.fazenda_obs], ['Faz', 'descarregado na sede']);
+    assert.ok((await chamar('faz', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}` && x.sol === sid));
     // desfazer volta a aguardar; informar de novo
     assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda/desfazer`, {})).status, 200);
-    assert.ok(!(await chamar('sol', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}`));
-    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol })).status, 200);
+    assert.ok(!(await chamar('faz', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}`));
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idRec })).status, 200);
     assert.equal((await chamar('apr', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 403); // não é quem confirma
-    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'cd', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 403); // na fazenda, não no CD
-    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 200);
+    assert.equal((await chamar('sol', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 403); // quem pediu não confirma
+    assert.equal((await chamar('faz', 'POST', `/pedidos/${p1.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: it1.ordem, quantidade: 40 }] })).status, 200);
     lp = (await chamar('alm', 'GET', '/logistica')).corpo.pedidos.find((p) => p.id === p1.id);
     assert.deepEqual([lp.saldos[0].a_receber, lp.saldos[0].no_almox, lp.saldos[0].recebida_fazenda, lp.saldos[0].entregue, lp.situacao, lp.fazenda_confirmador_id],
       [0, 0, 40, 98, 'entregue', null]);
-    assert.ok(!(await chamar('sol', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}`));
+    assert.ok(!(await chamar('faz', 'GET', '/pendencias')).corpo.itens.some((x) => x.id === `faz-${p1.id}`));
     assert.ok((await chamar('sol', 'GET', `/solicitacoes/${sid}`)).corpo.historico.some((h) => /Recebido direto na fazenda/.test(h.acao)));
-    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idSol })).status, 409); // nada mais a receber
+    assert.equal((await chamar('alm', 'POST', `/pedidos/${p1.id}/entrega-fazenda`, { confirmador_id: idRec })).status, 409); // nada mais a receber
 
     // item sem fornecedor: "não tem" na planilha; ao gerar os pedidos, cada um é recotado ou retirado (nunca some)
     const s3 = (await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true,
@@ -949,25 +956,32 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('adm', 'POST', `/responsaveis-compra/${rc.id}`, { ativo: false })).status, 200);
     assert.equal((await chamar('adm', 'POST', '/pedidos-diretos', { responsavel_id: rc.id, fornecedor: 'X', itens: [{ descricao: 'y', quantidade: 1, preco_unitario: 1 }], ...D })).status, 400);
     assert.equal((await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos.find((x) => x.id === pm.corpo.id).responsavel, 'José da Oficina');
-    // recebimento e envio: o pedido direto é entregue na fazenda; quem recebeu dá ciência (sem CD nem romaneio)
+    // recebimento e envio: o pedido direto chega no CD (ou direto na fazenda) e vai por romaneio, como o da solicitação
     let lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pm.corpo.id);
-    assert.deepEqual([lg.direto, lg.no_destino, lg.solicitacao, lg.situacao, lg.destino], [true, true, null, 'a_receber', 'Pedido direto · Estoque · entregue na fazenda']);
+    assert.deepEqual([lg.direto, lg.no_destino, lg.solicitacao, lg.situacao, lg.destino], [true, false, null, 'a_receber', 'Pedido direto · Estoque']);
     // acertar o destino do pedido direto (ex.: lançado antes do campo existir)
     assert.equal((await chamar('sol', 'POST', `/pedidos/${pm.corpo.id}/destino`, { tipo: 'aplicacao', imobilizado_id: 197708 })).status, 403);
     assert.equal((await chamar('adm', 'POST', `/pedidos/${pm.corpo.id}/destino`, { tipo: 'aplicacao', imobilizado_id: 197708 })).status, 200);
     assert.match((await chamar('adm', 'GET', `/pedidos/${pm.corpo.id}/detalhe`)).corpo.pedido.destino, /Aplicação direta · IMOB0036/);
     const pc1 = await chamar('cp1', 'POST', '/responsaveis-compra', { nome: 'Maria' });
     const pdc = await chamar('cp1', 'POST', '/pedidos-diretos', { responsavel_id: pc1.corpo.id, fornecedor: 'Casa do Parafuso', fazenda_id: 1, itens: [{ descricao: 'Parafuso', quantidade: 10, preco_unitario: 1 }], ...D });
+    // só o almoxarifado recebe: nem quem pediu nem quem lançou o pedido direto
     assert.equal((await chamar('sol', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403);
-    assert.equal((await chamar('cp2', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403); // não lançou
-    assert.equal((await chamar('cp1', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 6 }] })).status, 200); // quem lançou
+    assert.equal((await chamar('cp1', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403); // quem lançou
+    // 6 chegam no CD e vão por romaneio (sem solicitação: pelo pedido); 4 o fornecedor entregou direto na fazenda
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { local: 'cd', itens: [{ ordem: 1, quantidade: 6 }] })).status, 200);
     lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pdc.corpo.id);
-    assert.deepEqual([lg.situacao, lg.saldos[0].entregue, lg.saldos[0].a_receber, lg.saldos[0].no_almox, lg.recebimentos[0].recebedor], ['parcial', 6, 4, 0, 'cp1']);
-    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 3, divergencia: 'falta' }] })).status, 400); // divergência sem descrição
-    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 4 }] })).status, 200);
+    assert.deepEqual([lg.situacao, lg.saldos[0].no_almox, lg.saldos[0].a_receber, lg.recebimentos[0].recebedor], ['no_almox', 6, 4, 'Adm']);
+    assert.equal((await chamar('adm', 'POST', '/envios', { itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 1 }] })).status, 400); // sem solicitação nem pedido
+    const rmd = await chamar('adm', 'POST', '/envios', { pedido_id: pdc.corpo.id, destinatario: 'Zé do almoxarifado', itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 6 }] });
+    assert.equal(rmd.status, 200);
+    assert.ok((await chamar('adm', 'GET', `/envios/${rmd.corpo.id}/romaneio`)).corpo.toString().includes('pedido direto'));
+    assert.equal((await chamar('cp1', 'POST', `/envios/${rmd.corpo.id}/chegada`, {})).status, 403);
+    assert.equal((await chamar('adm', 'POST', `/envios/${rmd.corpo.id}/chegada`, {})).status, 200);
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: 1, quantidade: 3, divergencia: 'falta' }] })).status, 400); // divergência sem descrição
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: 1, quantidade: 4 }] })).status, 200);
     lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pdc.corpo.id);
     assert.deepEqual([lg.situacao, lg.saldos[0].entregue], ['entregue', 10]);
-    assert.equal((await chamar('adm', 'POST', '/envios', { itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 1 }] })).status, 400); // romaneio só de solicitação
     // consulta dos pedidos diretos: todos, inclusive entregues e cancelados; a janela traz a ciência do recebimento
     const dirs = (await chamar('adm', 'GET', '/pedidos-diretos')).corpo.pedidos;
     const sit = (id) => dirs.find((x) => x.id === id)?.situacao;
@@ -975,7 +989,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(dirs.find((x) => x.id === pd.corpo.id).motivo, 'lançado em duplicidade');
     assert.equal(dirs.find((x) => x.id === pdc.corpo.id).recebimentos.length, 2);
     const jd = (await chamar('cp1', 'GET', `/pedidos/${pdc.corpo.id}/detalhe`)).corpo;
-    assert.deepEqual([jd.pedido.situacao, jd.pedido.saldos[0].entregue, jd.pedido.recebimentos[0].recebedor, jd.pode_receber, jd.itens.length], ['entregue', 10, 'cp1', false, 1]);
+    assert.deepEqual([jd.pedido.situacao, jd.pedido.saldos[0].entregue, jd.pedido.recebimentos[0].recebedor, jd.pode_receber, jd.itens.length], ['entregue', 10, 'Adm', false, 1]);
     assert.equal((await chamar('adm', 'GET', `/pedidos/${pd.corpo.id}/detalhe`)).corpo.pedido.situacao, 'cancelado'); // cancelado também abre
     assert.equal((await chamar('adm', 'GET', `/pedidos/${pm.corpo.id}/detalhe`)).corpo.pode_receber, true);
     assert.equal((await chamar('sol', 'GET', '/pedidos-diretos')).status, 200); // quem vê os pedidos aprovados vê os diretos

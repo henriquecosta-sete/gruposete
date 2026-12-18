@@ -322,16 +322,16 @@ export function JanelaDetalheDireto({ id, cadastros, eu, aoFechar, aoMudar }) {
           {p.situacao !== 'cancelado' && (
             <div style={{ marginTop: 18 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-                <b style={{ fontSize: 15 }}>Recebimento na fazenda</b><EtiquetaSituacao st={p.situacao} />
-                {d.pode_receber && <button type="button" style={{ ...botaoPeq, marginLeft: 'auto', background: COR.verde, color: '#fff', borderColor: COR.verde }} onClick={() => setReceber(true)}>Dar ciência do recebimento</button>}
+                <b style={{ fontSize: 15 }}>Recebimento</b><EtiquetaSituacao st={p.situacao} />
+                {d.pode_receber && <button type="button" style={{ ...botaoPeq, marginLeft: 'auto', background: COR.verde, color: '#fff', borderColor: COR.verde }} onClick={() => setReceber(true)}>{p.fazenda_confirmador_id ? 'Confirmar recebimento na fazenda' : 'Receber pedido'}</button>}
               </div>
               <TabelaSaldos p={p} />
-              {p.recebimentos.length ? <Recebimentos p={p} divergencias={d.divergencias} /> : <div style={{ fontSize: 13, color: COR.suave, marginTop: 6 }}>Ninguém deu ciência do recebimento ainda.</div>}
+              {p.recebimentos.length ? <Recebimentos p={p} divergencias={d.divergencias} /> : <div style={{ fontSize: 13, color: COR.suave, marginTop: 6 }}>Ainda não recebido pelo almoxarifado.</div>}
             </div>
           )}
         </>
       )}
-      {receber && <JanelaRecebimento p={{ ...p, no_destino: true }} divergencias={d.divergencias} eu={eu} aoFechar={() => setReceber(false)}
+      {receber && <JanelaRecebimento p={p} divergencias={d.divergencias} usuarios={d.usuarios || []} eu={eu} aoFechar={() => setReceber(false)}
         aoSalvar={() => { setReceber(false); carregar(); aoMudar?.(); }} />}
     </Janela>
   );

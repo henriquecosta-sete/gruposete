@@ -23,10 +23,9 @@ const soma = (lista, k) => lista.reduce((t, x) => t + (Number(x[k]) || 0), 0);
 const temSaldo = (p, k) => p.saldos.some((x) => x[k] > 0.00001);
 export const EtiquetaSituacao = ({ st, mapa = SITUACAO_LOG }) => { const [t, c, f] = mapa[st] || [st, COR.suave, COR.trilha]; return <Etiqueta texto={t} cor={c} fundo={f} />; };
 
-/** Quem pode dar entrada / confirmar o recebimento deste pedido (a regra do servidor). */
-export const podeReceberPedido = (eu, p) => temPerm(eu, 'recebimento.incluir') || (p.direto && p.aprovado_por === eu.id)
-  || (Boolean(p.fazenda_confirmador_id) && [p.fazenda_confirmador_id, p.solicitante_id].includes(eu.id));
-export const rotuloReceber = (p) => (p.direto ? 'Dar ciência do recebimento' : p.fazenda_confirmador_id ? 'Confirmar recebimento na fazenda' : 'Receber pedido');
+/** Quem pode dar entrada / confirmar o recebimento deste pedido (a regra do servidor): o almoxarifado. */
+export const podeReceberPedido = (eu, p) => temPerm(eu, 'recebimento.incluir') || (Boolean(p.fazenda_confirmador_id) && p.fazenda_confirmador_id === eu.id);
+export const rotuloReceber = (p) => (p.fazenda_confirmador_id ? 'Confirmar recebimento na fazenda' : 'Receber pedido');
 
 /**
  * Recebimento: onde chegou (no CD, segue para o romaneio; direto na fazenda, vai para a confirmação de quem está lá) e a
@@ -35,11 +34,11 @@ export const rotuloReceber = (p) => (p.direto ? 'Dar ciência do recebimento' : 
 export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar, aoSalvar }) {
   const almox = eu ? temPerm(eu, 'recebimento.incluir') : true;
   const aguardaFazenda = Boolean(p.fazenda_confirmador_id);
-  const [local, setLocal] = useState(p.direto || aguardaFazenda ? 'fazenda' : 'cd');
-  const escolheLocal = !p.direto && !aguardaFazenda && almox;
+  const [local, setLocal] = useState(aguardaFazenda ? 'fazenda' : 'cd');
+  const escolheLocal = !aguardaFazenda && almox;
   // almoxarife informando que o fornecedor entregou na fazenda: não confere, manda para quem está lá confirmar
-  const pedirConfirmacao = local === 'fazenda' && !p.direto && !aguardaFazenda;
-  const [confirmador, setConfirmador] = useState(() => (usuarios.some((u) => u.id === p.solicitante_id) ? p.solicitante_id : ''));
+  const pedirConfirmacao = local === 'fazenda' && !aguardaFazenda;
+  const [confirmador, setConfirmador] = useState(() => (usuarios.length === 1 ? usuarios[0].id : ''));
   const [linhas, setLinhas] = useState(() => p.saldos.map((x) => ({ ordem: x.ordem, quantidade: x.a_receber > 0 ? paraCampo(x.a_receber) : '', divergencia: 'ok', observacao: '' })));
   // pedido que já tem a nota fiscal (pedido direto lançado pela nota, ou NF já vinculada): o número vem preenchido
   const nfDoPedido = p.nota_numero ? `${p.nota_numero}${p.nota_serie ? `-${p.nota_serie}` : ''}` : '';
@@ -60,11 +59,11 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
       }
       const arq = arquivo ? await lerArquivo(arquivo) : null;
       await postar(`/pedidos/${p.id}/recebimentos`, { itens: linhas, nota_numero: nota, observacao: obs, arquivo: arq, local });
-      aoSalvar(local === 'fazenda' && !p.direto ? `Recebimento do pedido ${p.codigo} confirmado na fazenda.` : '');
+      aoSalvar(local === 'fazenda' ? `Recebimento do pedido ${p.codigo} confirmado na fazenda.` : '');
     } catch (x) { setErro(x.message); setSalvando(false); }
   };
   return (
-    <Janela titulo={p.direto ? `Ciência do recebimento · ${p.codigo}` : aguardaFazenda ? `Confirmar recebimento na fazenda · ${p.codigo}` : `Receber pedido · ${p.codigo}`}
+    <Janela titulo={aguardaFazenda ? `Confirmar recebimento na fazenda · ${p.codigo}` : `Receber pedido · ${p.codigo}`}
       subtitulo={`${p.direto ? `${p.fornecedor} · ${p.destino}${p.responsavel ? ` · comprou: ${p.responsavel}` : ''}` : `${p.fornecedor} · ${p.solicitacao} · destino: ${p.destino}`}${nfDoPedido ? ` · NF ${nfDoPedido}` : ''}`} largura={980} aoFechar={aoFechar}>
       <ObsSolicitacao t={p.sol_observacao} apr={p.sol_aprovacao_obs} aprNome={p.sol_aprovador} />
       {escolheLocal && (
@@ -72,7 +71,7 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Onde o fornecedor entregou?</div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             {[['cd', 'No CD (cidade)', 'Confira agora, item a item. Depois segue para o destino num romaneio.'],
-              ['fazenda', 'Direto na fazenda', 'Não passa pelo CD nem por romaneio: quem está na fazenda confere e confirma o que chegou.']].map(([k, t, d]) => (
+              ['fazenda', 'Direto na fazenda', 'Não passa pelo CD nem por romaneio: o almoxarifado da fazenda confere e confirma o que chegou.']].map(([k, t, d]) => (
               <button key={k} type="button" onClick={() => setLocal(k)} style={{ textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', borderRadius: 12, padding: '12px 14px',
                 border: `2px solid ${local === k ? COR.verde : COR.borda}`, background: local === k ? COR.verdeClaro : '#fff' }}>
                 <div style={{ fontWeight: 800, fontSize: 14, color: local === k ? COR.verdeForte : COR.texto }}>{local === k ? '● ' : '○ '}{t}</div>
@@ -93,8 +92,8 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 14 }}>
             <label style={rotulo}>Quem confirma na fazenda
               <select style={entrada} value={confirmador} onChange={(e) => setConfirmador(e.target.value)}>
-                <option value="">Escolha um usuário do portal…</option>
-                {usuarios.map((u) => <option key={u.id} value={u.id}>{u.nome}{u.id === p.solicitante_id ? ' (quem pediu)' : ''}</option>)}
+                <option value="">Escolha alguém do almoxarifado…</option>
+                {usuarios.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
               </select>
             </label>
             <label style={rotulo}>Observação<input style={entrada} value={obs} placeholder="opcional (ex.: entregue na sede, NF 1234)" onChange={(e) => setObs(e.target.value)} /></label>
@@ -106,7 +105,7 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
           </div>
         </>
       ) : (<>
-      <div style={{ ...s.aviso, marginBottom: 10 }}>{p.direto || aguardaFazenda
+      <div style={{ ...s.aviso, marginBottom: 10 }}>{aguardaFazenda
         ? 'Entregue na fazenda: quem recebeu confirma aqui o que chegou de cada item. Veio só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.'
         : 'Informe o que chegou de cada item. Recebeu só uma parte? Lance o que veio: o restante fica “a receber”. Se algo veio diferente, escolha a divergência e descreva.'}</div>
       {erro && <div style={s.erro}>{erro}</div>}
@@ -156,9 +155,8 @@ export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar
 function JanelaRomaneio({ grupo, usuarios = [], aoFechar, aoSalvar }) {
   const itens = grupo.pedidos.flatMap((p) => p.saldos.filter((x) => x.no_almox > 0).map((x) => ({ p, x })));
   const [qtd, setQtd] = useState(() => itens.map(({ x }) => paraCampo(x.no_almox)));
-  // destinatário: começa em quem pediu (se usa o portal); "outro" = alguém sem usuário, só o nome
-  const quemPediu = grupo.pedidos[0]?.solicitante_id;
-  const [f, setF] = useState(() => ({ motorista: '', veiculo: '', observacao: '', destinatario_id: usuarios.some((u) => u.id === quemPediu) ? quemPediu : '', destinatario: '' }));
+  // destinatário: alguém do almoxarifado (é quem confirma a chegada); "outro" = alguém sem usuário, só o nome
+  const [f, setF] = useState(() => ({ motorista: '', veiculo: '', observacao: '', destinatario_id: usuarios.length === 1 ? usuarios[0].id : '', destinatario: '' }));
   const [outro, setOutro] = useState(false);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
@@ -166,12 +164,12 @@ function JanelaRomaneio({ grupo, usuarios = [], aoFechar, aoSalvar }) {
     setErro(''); setSalvando(true);
     try {
       const dest = outro ? { destinatario_id: null, destinatario: f.destinatario } : { destinatario_id: f.destinatario_id || null, destinatario: null };
-      const r = await postar('/envios', { solicitacao_id: grupo.solicitacao_id, ...f, ...dest, itens: itens.map(({ p, x }, i) => ({ pedido_id: p.id, ordem: x.ordem, quantidade: qtd[i] })) });
+      const r = await postar('/envios', { ...(grupo.direto ? { pedido_id: grupo.pedidos[0].id } : { solicitacao_id: grupo.solicitacao_id }), ...f, ...dest, itens: itens.map(({ p, x }, i) => ({ pedido_id: p.id, ordem: x.ordem, quantidade: qtd[i] })) });
       aoSalvar(r);
     } catch (x) { setErro(x.message); setSalvando(false); }
   };
   return (
-    <Janela titulo={`Romaneio de envio · ${grupo.solicitacao}`} subtitulo={`Do CD para: ${grupo.destino}`} largura={860} aoFechar={aoFechar}>
+    <Janela titulo={`Romaneio de envio · ${grupo.direto ? `${grupo.pedidos[0].codigo} (pedido direto)` : grupo.solicitacao}`} subtitulo={`Do CD para: ${grupo.destino}`} largura={860} aoFechar={aoFechar}>
       <ObsSolicitacao t={grupo.pedidos[0]?.sol_observacao} apr={grupo.pedidos[0]?.sol_aprovacao_obs} aprNome={grupo.pedidos[0]?.sol_aprovador} />
       {erro && <div style={s.erro}>{erro}</div>}
       <table style={s.tabela}>
@@ -194,12 +192,12 @@ function JanelaRomaneio({ grupo, usuarios = [], aoFechar, aoSalvar }) {
             {outro
               ? <input style={{ ...entrada, flex: 1 }} autoFocus placeholder="nome de quem vai receber" value={f.destinatario} onChange={(e) => setF({ ...f, destinatario: e.target.value })} />
               : <select style={{ ...entrada, flex: 1 }} value={f.destinatario_id} onChange={(e) => setF({ ...f, destinatario_id: e.target.value })}>
-                  <option value="">Escolha um usuário do portal…</option>
-                  {usuarios.map((u) => <option key={u.id} value={u.id}>{u.nome}{u.id === quemPediu ? ' (quem pediu)' : ''}</option>)}
+                  <option value="">Escolha alguém do almoxarifado…</option>
+                  {usuarios.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
                 </select>}
             <button type="button" style={{ ...botaoPeq, whiteSpace: 'nowrap' }} onClick={() => setOutro((o) => !o)}>{outro ? 'Escolher usuário do portal' : 'Não usa o portal'}</button>
           </div>
-          <span style={{ fontSize: 12, color: COR.suave, fontWeight: 400 }}>{outro ? 'Sai no romaneio impresso; sem alerta, porque não é usuário do portal.' : 'Recebe um alerta (e-mail e sino do portal) e pode confirmar a chegada.'}</span>
+          <span style={{ fontSize: 12, color: COR.suave, fontWeight: 400 }}>{outro ? 'Sai no romaneio impresso; sem alerta, porque não é usuário do portal.' : 'Do almoxarifado: recebe um alerta (e-mail e sino do portal) e confirma a chegada.'}</span>
         </label>
         <label style={rotulo}>Motorista<input style={entrada} value={f.motorista} onChange={(e) => setF({ ...f, motorista: e.target.value })} /></label>
         <label style={rotulo}>Veículo / placa<input style={entrada} value={f.veiculo} onChange={(e) => setF({ ...f, veiculo: e.target.value })} /></label>
@@ -284,7 +282,7 @@ export function ItensEnvio({ e }) {
 /** Ações de um romaneio: imprimir, conferir chegada, cancelar. */
 export function AcoesEnvio({ e, eu, solicitanteId, aoMudar, setErro }) {
   // perfil: confirmar chegada (editar) e cancelar romaneio (excluir) em Recebimento e envio
-  const almox = temPerm(eu, 'recebimento.editar');
+  const almox = temPerm(eu, 'recebimento.editar') || temPerm(eu, 'recebimento.incluir');
   const podeCancelar = temPerm(eu, 'recebimento.excluir');
   const [conferir, setConferir] = useState(false);
   const chegada = () => setConferir(true);
@@ -296,7 +294,7 @@ export function AcoesEnvio({ e, eu, solicitanteId, aoMudar, setErro }) {
   return (
     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', whiteSpace: 'nowrap' }}>
       <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/envios/${e.id}/romaneio`)}>Imprimir</a>
-      {e.status === 'em_transito' && (almox || solicitanteId === eu.id || (e.destinatario_id && e.destinatario_id === eu.id)) && <button type="button" style={botaoPeqVerde} onClick={chegada}>Conferir chegada</button>}
+      {e.status === 'em_transito' && almox && <button type="button" style={botaoPeqVerde} onClick={chegada}>Conferir chegada</button>}
       {e.status === 'em_transito' && podeCancelar && <button type="button" style={{ ...botaoPeq, ...botaoPerigo, padding: '6px 12px', fontSize: 13 }} onClick={cancelar}>Cancelar</button>}
       {conferir && <div style={{ textAlign: 'left', whiteSpace: 'normal' }}><JanelaChegada e={e} aoFechar={() => setConferir(false)} aoSalvar={() => { setConferir(false); aoMudar(); }} /></div>}
     </div>
@@ -359,7 +357,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
   const [aviso, setAviso] = useState(null);
   // perfil: dar entrada no recebimento e gerar romaneio (Recebimento e envio · incluir)
   const almox = temPerm(eu, 'recebimento.incluir');
-  // pedido direto (entregue na fazenda): a ciência é do almoxarife ou de quem lançou o pedido
+  // recebimento (no CD) e chegada (no destino): o almoxarifado, também no pedido direto
   const podeReceber = (p) => podeReceberPedido(eu, p);
   const [msg, setMsg] = useState('');
   const desfazerFazenda = async (p) => {
@@ -378,19 +376,22 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
   const solDe = useMemo(() => Object.fromEntries(pedidos.map((p) => [p.solicitacao_id, p])), [dados]);
 
   const aReceber = pedidos.filter((p) => temSaldo(p, 'a_receber'));
-  // no CD aguardando envio, agrupado por solicitação (um romaneio leva o que for da mesma solicitação)
+  // no CD aguardando envio, agrupado por solicitação (um romaneio leva o que for da mesma solicitação); pedido direto: um romaneio por pedido
   const grupos = useMemo(() => {
     const g = {};
     pedidos.filter((p) => !p.no_destino && temSaldo(p, 'no_almox')).forEach((p) => {
-      g[p.solicitacao_id] = g[p.solicitacao_id] || { solicitacao_id: p.solicitacao_id, solicitacao: p.solicitacao, destino: p.destino, solicitante: p.solicitante, prioridade: p.prioridade, pedidos: [] };
-      g[p.solicitacao_id].pedidos.push(p);
+      const k = p.direto ? `pd-${p.id}` : p.solicitacao_id;
+      g[k] = g[k] || { chave: k, direto: p.direto, solicitacao_id: p.direto ? null : p.solicitacao_id, solicitacao: p.solicitacao, destino: p.destino,
+        solicitante: p.direto ? p.responsavel : p.solicitante, prioridade: p.prioridade, pedidos: [] };
+      g[k].pedidos.push(p);
     });
     return Object.values(g);
   }, [dados]);
   const envios = dados?.envios || [];
   const transito = envios.filter((e) => e.status === 'em_transito');
   const entregues = envios.filter((e) => e.status === 'entregue');
-  const diretosRecebidos = pedidos.filter((p) => p.direto && p.recebimentos.length);
+  // pedidos diretos que já foram recebidos na fazenda (antes de o direto passar pelo CD e romaneio)
+  const diretosRecebidos = pedidos.filter((p) => p.direto && p.recebimentos.some((r) => Number(r.no_destino)));
   const nDiverg = pedidos.reduce((n, p) => n + p.recebimentos.reduce((m, r) => m + r.itens.filter((i) => i.divergencia !== 'ok').length, 0), 0)
     + (dados?.envios || []).reduce((n, e) => n + (e.itens || []).filter((i) => i.divergencia && i.divergencia !== 'ok').length, 0);
 
@@ -409,7 +410,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
           {[...new Set((e.itens || []).map((i) => i.pedido_id))].map((id) => pedDe[id]).filter(Boolean).map((pp) => (
             <div key={pp.id} style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>{pp.codigo} <span style={{ fontWeight: 400, color: COR.suave, fontSize: 12 }}>{pp.fornecedor}</span></div>
           ))}
-          <div style={{ fontSize: 12, color: COR.suave }}>{p ? <>sol. {linkSol(e.solicitacao_id, p.solicitacao)}</> : ''}</div>
+          <div style={{ fontSize: 12, color: COR.suave }}>{p && e.solicitacao_id ? <>sol. {linkSol(e.solicitacao_id, p.solicitacao)}</> : !e.solicitacao_id ? 'pedido direto' : ''}</div>
         </td>
         <td style={tdM}>{e.destino}{e.destinatario && <div style={{ fontSize: 12, color: COR.suave }}>para <b style={{ color: COR.texto }}>{e.destinatario}</b></div>}</td>
         <td style={tdM}><ItensEnvio e={e} /></td>
@@ -426,11 +427,11 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
     <>
       <div style={s.cartoes}>
         <Kpi rotulo="Pedidos a receber" valor={aReceber.length} icone="caminhao" nota={`${aReceber.filter((p) => soma(p.saldos, 'recebida') > 0).length} recebido(s) em parte`} />
-        <Kpi rotulo="No CD, a enviar" valor={grupos.length} icone="balanca" nota={grupos.length ? 'solicitação(ões) prontas para romaneio' : 'nada parado'} />
+        <Kpi rotulo="No CD, a enviar" valor={grupos.length} icone="balanca" nota={grupos.length ? 'prontos para romaneio' : 'nada parado'} />
         <Kpi rotulo="Romaneios em trânsito" valor={transito.length} icone="relogio" nota={`${transito.filter((e) => diasDesde(e.enviado_em) > 2).length} há mais de 2 dias`} corNota="#9a5800" />
         <Kpi rotulo="Divergências (CD e chegada)" valor={nDiverg} icone="sino" nota="falta, avaria, item errado ou sobra" corNota={nDiverg ? COR.vermelho : undefined} />
       </div>
-      <Painel titulo="Recebimento e envio" subtitulo="O pedido aprovado chega no CD (conferência por item), e de lá segue ao destino num romaneio, com confirmação de chegada. O pedido direto é entregue na fazenda: quem recebeu dá ciência."
+      <Painel titulo="Recebimento e envio" subtitulo="O pedido aprovado (também o pedido direto) chega no CD, onde o almoxarifado confere item a item; de lá segue ao destino num romaneio de saída, e o almoxarifado confirma a chegada."
         acoes={(
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
@@ -448,7 +449,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
             <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => setAviso(null)}>×</button>
           </div>
         )}
-        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>Quem confere o recebimento no CD e gera os romaneios é o almoxarife. Você pode acompanhar, confirmar a chegada do que pediu e dar ciência do recebimento dos pedidos diretos que lançou.</div>}
+        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>Quem confere o recebimento no CD, gera os romaneios e confirma a chegada é o almoxarifado (perfil Almoxarife). Você pode acompanhar.</div>}
 
         {aba === 'receber' && (aReceber.filter((p) => casa(p.codigo, p.solicitacao, p.fornecedor, p.destino)).length === 0
           ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhum pedido aguardando recebimento.</div>
@@ -487,11 +488,11 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
           : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {grupos.filter((g) => casa(g.solicitacao, g.destino, ...g.pedidos.map((p) => `${p.codigo} ${p.fornecedor}`))).map((g) => (
-                <div key={g.solicitacao_id} style={{ border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 16px' }}>
+                <div key={g.chave} style={{ border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 16px' }}>
                   <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-                    <b>{linkSol(g.solicitacao_id, g.solicitacao)}</b>
+                    <b>{g.direto ? <>{linkDireto(g.pedidos[0])} <Etiqueta texto="Pedido direto" cor="#6b3fa0" fundo="#f1e8fb" /></> : linkSol(g.solicitacao_id, g.solicitacao)}</b>
                     <span>→ <b>{g.destino}</b></span>
-                    <span style={{ color: COR.suave, fontSize: 13 }}>pediu: {g.solicitante}</span>
+                    {g.solicitante && <span style={{ color: COR.suave, fontSize: 13 }}>{g.direto ? 'comprou' : 'pediu'}: {g.solicitante}</span>}
                     {almox && <button type="button" style={{ ...botaoPeqVerde, marginLeft: 'auto' }} onClick={() => setRomaneio(g)}>Gerar romaneio</button>}
                   </div>
                   {g.pedidos.flatMap((p) => p.saldos.filter((x) => x.no_almox > 0).map((x) => (

@@ -869,7 +869,7 @@ CREATE TABLE IF NOT EXISTS sup_recebimento_itens (
 CREATE TABLE IF NOT EXISTS sup_envios (
   id                 VARCHAR(40)   PRIMARY KEY,
   numero             INTEGER       NOT NULL,
-  solicitacao_id     VARCHAR(40)   NOT NULL,
+  solicitacao_id     VARCHAR(40)  ,
   destino            VARCHAR(255),
   ponto_estoque_id   BIGINT,
   imobilizado_id     BIGINT,

@@ -187,9 +187,9 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    nota, quando não acha nada, puxa na hora da SSCrop as notas dos últimos 3 dias (a nota que chegou no receptor depois
    da sincronização das 06h), no máximo a cada 2 min. Na ciência do recebimento o nº da NF já vem preenchido.
    Não passa por aprovação (fica registrado quem lançou), e uma nota só fica em um pedido. Em **Recebimento e
-   envio** ele aparece como entregue na fazenda escolhida (sem CD nem romaneio): o almoxarife ou quem lançou o
-   pedido dá **ciência do recebimento** por item (parcial vale, com divergência descrita); os recebidos ficam na aba
-   Entregues, em "Pedidos diretos recebidos na fazenda".
+   envio** ele segue o mesmo caminho do pedido da solicitação: o almoxarifado recebe no CD (e manda por romaneio, um
+   por pedido direto) ou informa que o fornecedor entregou direto na fazenda. Os diretos recebidos na fazenda antes
+   dessa regra continuam na aba Entregues, em "Pedidos diretos recebidos na fazenda".
    **Consulta**: aba *Pedidos diretos* (quem lança pedido direto, vê os pedidos aprovados ou o recebimento): todos os
    diretos, com filtro A receber / Entregues / Cancelados e busca; clicar abre o pedido lançado (destino, NF, itens e
    o **recebimento na fazenda**: saldos por item e quem deu ciência, quando; dá para dar ciência dali). O cancelado
@@ -201,18 +201,21 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
 CNPJ; sem CNPJ, pelo nome sem palavras genéricas como LTDA/MAQUINAS), a partir de 15 dias antes do pedido, pontuando
 valor e itens.
 
-**Recebimento e envio** (aba *Recebimento e envio*; papel **almoxarife**). Tudo chega no **CD da cidade** e de lá vai ao destino (inclusive o ponto *Almoxarifado* da fazenda):
+**Recebimento e envio** (aba *Recebimento e envio*; papel **almoxarife**). Pedido da solicitação e pedido direto seguem
+o mesmo caminho, e **quem confirma é sempre o almoxarifado** (perfil Almoxarife: Recebimento e envio · Incluir): nem
+quem pediu nem quem lançou o pedido direto. O destinatário do romaneio e quem confirma na fazenda são escolhidos entre
+os usuários do almoxarifado (ou só o nome de quem recebe, sem usuário). A mercadoria chega no **CD da cidade** e de lá vai ao destino (inclusive o ponto *Almoxarifado* da fazenda), ou vai direto à fazenda:
 - **Onde o fornecedor entregou**: ao receber, o almoxarife escolhe **No CD** (conferência agora e depois o romaneio)
   ou **Direto na fazenda**. Na fazenda não há conferência no CD nem romaneio: o almoxarife escolhe quem confirma lá
-  (começa em quem pediu), que recebe um e-mail e o aviso no sino; essa pessoa (ou quem pediu) confere item a item na
+  (alguém do almoxarifado da fazenda), que recebe um e-mail e o aviso no sino e confere item a item na
   ficha da solicitação ou na aba, e o que confirmar já conta como **entregue no destino** (recebimento com `no_destino`).
   "Desfazer entrega na fazenda" volta o pedido a aguardar. O que faltar continua a receber.
 - **Conferência por item** (`RC-…`): quantidade recebida (parcial vale; o resto fica "a receber"), divergência
   (falta, avaria, item errado, sobra; exige descrição), nº da NF e foto/canhoto.
-- **Romaneio** (`RM-…`): do CD ao destino da solicitação (máquina/fazenda ou ponto de estoque), com
+- **Romaneio** (`RM-…`): do CD ao destino da solicitação ou do pedido direto (máquina/fazenda ou ponto de estoque; o do pedido direto não tem solicitação: `sup_envios.solicitacao_id` vazio), com
   motorista, veículo e quantidades (envio parcial vale). Impresso com assinaturas de expedição, motorista e recebimento.
 - **Destinatário** do romaneio (obrigatório): um usuário do portal (começa em quem pediu) ou só o nome de quem recebe (botão "Não usa o portal"). Sai na tela, na ficha da solicitação e no romaneio impresso (também no bloco "Recebimento no destino"). Sendo usuário, recebe um e-mail ("Romaneio RM-… a caminho", com os itens e o link da solicitação) e o aviso no sino do portal até confirmar a chegada. Falha no e-mail não trava o envio: o histórico registra se o alerta saiu.
-- **Chegada**: o destinatário, quem pediu ou o almoxarife confere item a item (quantidade que chegou, divergência e observação; chegou menos exige divergência descrita). Vale como entregue o conferido; a diferença fica registrada (`dif_chegada`, no romaneio impresso e no histórico), não volta ao CD. Cancelar o romaneio (em trânsito) devolve os itens ao CD.
+- **Chegada**: o almoxarifado (o destinatário ou outro almoxarife) confere item a item (quantidade que chegou, divergência e observação; chegou menos exige divergência descrita). Vale como entregue o conferido; a diferença fica registrada (`dif_chegada`, no romaneio impresso e no histórico), não volta ao CD. Cancelar o romaneio (em trânsito) devolve os itens ao CD.
 - Nas listas, o documento principal de cada romaneio é o pedido (PC, com o fornecedor); a solicitação aparece como referência.
 - Saldos por item (`fluxo.saldosPedido`): pedido, recebido, a receber, no CD, em trânsito, entregue; no
   detalhe da solicitação, seção *Recebimento e entrega*.
