@@ -111,8 +111,28 @@ function tipoColuna(titulo) {
 const pedacos = (l) => { const vistos = new Set(); const out = []; for (const w of l) if (!vistos.has(w.c)) { vistos.add(w.c); out.push(w.c); } return out; };
 
 /** Linha de títulos da tabela de itens? → [{ tipo, titulo, x0, x1 }] ou null. Precisa de quantidade e de preço ou total. */
+/**
+ * Títulos grudados num pedaço só ("Vl.Unitário Vl.Desconto", "Quantidade Unitario"): separa onde a parte da direita é
+ * uma coluna de número de outro tipo e a da esquerda já é um título inteiro (não "Valor"/"Preço" sozinho, nem a direita
+ * só um complemento como "Liquido" ou "Total"); x proporcional ao texto.
+ */
+const NUMERICAS = new Set(['qtd', 'unit', 'unit_liq', 'total', 'desconto', 'tabela', 'bruto']);
+function separarTitulo(p) {
+  const ws = p.s.split(/\s+/);
+  for (let k = 1; k < ws.length; k += 1) {
+    const esq = ws.slice(0, k).join(' '); const dir = ws.slice(k).join(' ');
+    const te = tipoColuna(esq); const td = tipoColuna(dir);
+    if (te === 'outra' || !NUMERICAS.has(td) || te === td) continue;
+    if (/^(vl|vlr|valor|pre[cç]o|v)\.?$/i.test(esq) || /^(liquido|l[ií]quido|bruto|final|total|tabela|lista|cad\.?)$/i.test(dir)) continue;
+    const larg = (p.x1 - p.x0) / Math.max(1, p.s.length);
+    const i = p.s.indexOf(ws[k], esq.length);
+    return [{ s: esq, x0: p.x0, x1: p.x0 + esq.length * larg }, ...separarTitulo({ s: p.s.slice(i), x0: p.x0 + i * larg, x1: p.x1 })];
+  }
+  return [p];
+}
+const separarTitulos = (ps) => ps.flatMap(separarTitulo);
 function cabecalho(l) {
-  const ps = pedacos(l);
+  const ps = separarTitulos(pedacos(l));
   if (ps.length < 3 || ps.some((p) => /\d,\d{2}/.test(p.s))) return null;
   const cols = ps.map((p) => ({ tipo: tipoColuna(p.s), titulo: p.s, x0: p.x0, x1: p.x1 }));
   const tem = (t) => cols.some((c) => c.tipo === t);
@@ -170,16 +190,22 @@ function itensPorCabecalho(linhas) {
     const qtd = num('qtd'); const unit = num('unit_liq') || num('unit'); const total = num('total');
     if (!(qtd > 0) || !(unit > 0 || total > 0)) return;
     let preco = unit > 0 ? unit : total / qtd;
-    let ajuste = null;
-    if (unit > 0 && total > 0 && !quase(unit * qtd, total)) { preco = total / qtd; ajuste = 'total ÷ quantidade (desconto ou imposto no item)'; }
+    let ajuste = null; let desconto = null;
+    // coluna de desconto do item: o preço fica o unitário (sem o desconto) e o desconto vai para o campo Desconto
+    const desc = num('desconto');
+    const semLiq = !num('unit_liq');
+    if (semLiq && desc > 0 && unit > 0 && total > 0 && quase(unit * qtd - desc, total)) desconto = desc; // desconto da linha
+    else if (semLiq && desc > 0 && unit > 0 && total > 0 && quase((unit - desc) * qtd, total)) desconto = Math.round(desc * qtd * 100) / 100; // por unidade
+    else if (unit > 0 && total > 0 && !quase(unit * qtd, total)) { preco = total / qtd; ajuste = 'total ÷ quantidade (desconto ou imposto no item)'; }
     const texto = (tipo) => (por[tipo] || []).map((p) => p.s).join(' ').trim();
     const codigo = (por.codigo || [])[0]?.s.split(/\s+/)[0] || null;
     // unidade: a coluna dela; sem coluna, uma palavra de unidade solta na linha (fora da descrição)
     const un = texto('un').toUpperCase().replace(/\.$/, '')
       || ps.filter((p) => !(por.desc || []).some((d) => d.s === p.s)).map((p) => p.s.toUpperCase().replace(/\.$/, '')).find((w) => UNIDADES.has(w)) || null;
-    const desc = (por.desc || []).flatMap((p) => p.s.split(/\s+/).map((w) => ({ x: p.x0, s: w })));
+    const descr = (por.desc || []).flatMap((p) => p.s.split(/\s+/).map((w) => ({ x: p.x0, s: w })));
     brutos.push({ i, codigo, quantidade: qtd, unidade: un && UNIDADES.has(un) ? un : un || null, preco_unitario: Math.round(preco * 1e6) / 1e6,
-      total: total > 0 ? total : Math.round(preco * qtd * 100) / 100, resto: desc, xDesc: (por.desc || [])[0]?.x0 ?? null, ajuste });
+      total: desconto ? Math.round(preco * qtd * 100) / 100 : total > 0 ? total : Math.round(preco * qtd * 100) / 100, desconto,
+      resto: descr, xDesc: (por.desc || [])[0]?.x0 ?? null, ajuste });
   });
   return { brutos, achou };
 }
@@ -214,7 +240,7 @@ function textoDoRotulo(linhas, re) {
       if (k > 0 && /^[^\d]{2,}[.:]+\s*$|^[A-Za-zÀ-ú .()/]+\.*:/.test(p)) break; // outro rótulo
       out.push(p);
     }
-    const v = out.join(' ').replace(/^[\s.:=-]+/, '').replace(/\s+/g, ' ').trim();
+    const v = out.join(' ').replace(/^[\s.:=¦-]+/, '').replace(/\s+/g, ' ').trim();
     if (v && /[A-Za-z]|\d{2}/.test(v) && !/^[0\s/]+$/.test(v)) return v.slice(0, 200);
   }
   return null;
@@ -271,14 +297,18 @@ function condicoesPorRotulo(linhas, itens) {
     if (d && diasEntre(emissao, d) >= 0) prazo = diasEntre(emissao, d);
   }
   const valorFrete = valorDoRotulo(linhas, /(valor|vl\.?|vlr\.?)?\s*(do\s*)?frete(\s*\(tipo\/valor\))?(\s*da\s*nf)?\s*:?/i);
-  const totalGeral = valorDoRotulo(linhas, /(valor\s*total|total\s*do\s*or[cç]amento|total\s*geral|valor\s*l[ií]quido)\s*(-\s*R\$)?\s*:?/i);
+  // total geral: os rótulos mais certos primeiro ("Valor total dos produtos" não é o total do orçamento)
+  const totalGeral = valorDoRotulo(linhas, /(total\s*do\s*or[cç]amento|total\s*geral)\s*(-\s*R\$)?\s*:?/i)
+    || valorDoRotulo(linhas, /(valor\s*total(?!\s*dos?\s*(produtos|itens))|valor\s*l[ií]quido)\s*(-\s*R\$)?\s*:?/i);
   const descRotulo = valorDoRotulo(linhas, /(^|¦ |\s)(vl\.?\s*)?desc(onto|\.)\s*:?/i);
-  // desconto do orçamento: só o que não está já nos itens (o total dos itens menos o total geral, + frete)
-  const somaItens = itens.reduce((t, i) => t + (Number(i.total) || 0), 0);
-  let valorDesconto = null;
+  // desconto: o da coluna de desconto dos itens (o preço do item fica sem ele) + o do orçamento que não está nos itens
+  // (o total dos itens, já com o desconto deles, menos o total geral, + frete)
+  const descItens = Math.round(itens.reduce((t, i) => t + (Number(i.desconto) || 0), 0) * 100) / 100;
+  const somaItens = itens.reduce((t, i) => t + (Number(i.total) || 0), 0) - descItens;
+  let valorDesconto = descItens > 0 ? descItens : null;
   if (descRotulo > 0 && totalGeral > 0) {
     const fora = somaItens + (valorFrete || 0) - totalGeral;
-    if (fora > 0.01 && quase(fora, descRotulo)) valorDesconto = Math.round(fora * 100) / 100;
+    if (fora > 0.01 && quase(fora, descRotulo)) valorDesconto = Math.round((descItens + fora) * 100) / 100;
   }
   return { condicao_pagamento: pag, validade, prazo_entrega_dias: prazo, valor_frete: valorFrete > 0 ? valorFrete : null, valor_desconto: valorDesconto,
     total_geral: totalGeral || null };
@@ -316,8 +346,8 @@ function interpretarLinhasPdf(linhas) {
       palavras = palavras.concat(l.map((t) => t.s));
     }
     return { codigo: b.codigo, descricao: palavras.join(' ').trim(), quantidade: b.quantidade, unidade: b.unidade, preco_unitario: b.preco_unitario, total: b.total,
-      ...(b.ajuste ? { ajuste: b.ajuste } : {}) };
-  }).filter((x) => x.descricao || x.codigo);
+      ...(b.desconto ? { desconto: b.desconto } : {}), ...(b.ajuste ? { ajuste: b.ajuste } : {}) };
+  }).filter((x) => (x.descricao || x.codigo) && !(!x.codigo && /^(valor\s+)?(sub)?total\b|^total\s+(dos|de|geral)/i.test(x.descricao)));
   const texto = linhas.map((l) => l.map((t) => t.s).join(' '));
   const achar = (re) => { for (const t of texto) { const m = re.exec(t); if (m) return m; } return null; };
   const pag = achar(/cond(?:i[çc][õo]es|\.)?\s*(?:de\s*)?(?:pagamento|pgto|pagto)\.?\s*:?\s*(.+)/i);

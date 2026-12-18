@@ -809,8 +809,15 @@ ${bloco('Aprovação', (decidida && s.aprovador) || vinculado, decidida ? (s.sta
       if (!v) return `<td colspan="2" class="n frs${esco.has(f.id) ? ' esc' : ''}">${f.frete ? `${esc(f.frete)}${/cif/i.test(f.frete) ? ' · incluso' : ''}` : 'sem frete'}</td>`;
       return `<td colspan="2" class="n fr${esco.has(f.id) ? ' fr-esc' : ''}">Frete${f.frete ? ` ${esc(f.frete)}` : ''} <span class="frv">${f.moeda || 'R$'} ${fmtBr(v)}</span>${f.moeda === 'US$' ? `<div class="cod">${R(v * fator(f))}</div>` : ''}</td>`;
     }).join('');
+    // desconto também em linha própria (verde), logo abaixo do frete
+    const temDesc = forn.some((f) => Number(f.valor_desconto) > 0);
+    const descontos = forn.map((f) => {
+      const v = Number(f.valor_desconto) || 0;
+      if (!v) return `<td colspan="2" class="n frs">sem desconto</td>`;
+      return `<td colspan="2" class="n ds${esco.has(f.id) ? ' ds-esc' : ''}">Desconto <span class="frv">− ${f.moeda || 'R$'} ${fmtBr(v)}</span>${f.moeda === 'US$' ? `<div class="cod">− ${R(v * fator(f))}</div>` : ''}</td>`;
+    }).join('');
     const cond = forn.map((f) => `<td colspan="2" class="cond">${esc([f.condicao_pagamento && `pgto ${f.condicao_pagamento}`,
-      Number(f.valor_desconto) && `desconto ${f.moeda || 'R$'} ${fmtBr(f.valor_desconto)}`, f.validade && `válida até ${dataBr(f.validade)}`].filter(Boolean).join(' · ') || '–')}</td>`).join('');
+      f.validade && `válida até ${dataBr(f.validade)}`].filter(Boolean).join(' · ') || '–')}</td>`).join('');
     const escolhidos = idsEsc.map((id) => {
       const its = mapa.linhas.filter((l) => escolha[l.item.ordem] === id);
       const f = forn.find((x) => x.id === id);
@@ -848,7 +855,7 @@ table.mapa{margin-top:0;font-size:11.5px}table.mapa thead{display:table-header-g
 .mapa td.it{width:22%}.obsit{font-size:10px;color:#7a4600;font-style:italic;margin-top:1px}.mapa .cod{font-size:10px;color:#6b776f;font-weight:400}.mapa td.esc{background:#e6f2e0;font-weight:700}.mapa td.tot{white-space:nowrap}
 .ck{color:#3c8f25;font-weight:900}.mapa td.vazio{color:#9aa59d;text-align:center}.mapa tr.totais td,.mapa tr.totais th{border-top:2px solid #1d2a22}.vt{font-size:13.5px;font-weight:800}
 .mapa tr.fretes td,.mapa tr.fretes th{border-top:1.5px solid #c98a00}.mapa td.fr{background:#fff1c9;font-weight:800;text-align:center;border:1.5px solid #c98a00}
-.mapa td.fr-esc{background:#ffe08a}.mapa td.frs{color:#6b776f;text-align:center}.frv{font-size:13px}.frd{font-weight:800;background:#fff1c9;border:1px solid #c98a00;border-radius:4px;padding:0 4px;color:#1d2a22}
+.mapa td.fr-esc{background:#ffe08a}.mapa td.ds{background:#e3f4dc;font-weight:800;text-align:center;border:1.5px solid #3c8f25;color:#1f5e12}.mapa td.ds-esc{background:#c5e8b6}.mapa td.frs{color:#6b776f;text-align:center}.frv{font-size:13px}.dsd{font-weight:800;background:#e3f4dc;border:1px solid #3c8f25;border-radius:4px;padding:0 4px;color:#1f5e12}.frd{font-weight:800;background:#fff1c9;border:1px solid #c98a00;border-radius:4px;padding:0 4px;color:#1d2a22}
 .cond{font-size:10px;color:#5f6b63;text-align:center}.legenda{font-size:10px;color:#5f6b63;margin:5px 0 0}
 .fora{font-size:11px;margin:6px 0 0;padding:5px 10px;border:1px dashed #c9d2cb;border-radius:6px}
 .aprov{display:grid;grid-template-columns:1fr 1fr;gap:48px;border:1.5px solid #1d2a22;border-radius:8px;padding:9px 16px 8px;margin-top:10px;page-break-inside:avoid}
@@ -863,10 +870,10 @@ ${s.observacao ? `<div class="obsm"><b>Observação da solicitação:</b> ${esc(
 <div class="card"><div class="r">Menor preço por item</div><div class="v">${R(mapa.sugestao.total_brl)}</div><div class="d">${mapa.sugestao.fornecedores} fornecedor(es)</div></div>
 <div class="card"><div class="r">Melhor fornecedor único</div>${unico ? `<div class="v">${R(unico.total_brl)}</div><div class="d">${esc(nomeF(unico.fornecedor_id))}${mapa.sugestao.economia_brl > 0 ? ` · ${R(mapa.sugestao.economia_brl)} a mais que o menor preço por item` : ''}</div>` : '<div class="v">–</div><div class="d">nenhum fornecedor cotou todos os itens</div>'}</div>
 <div class="card c-esc"><div class="r">${salva ? '✔ Escolhido pelo comprador' : 'Sugestão (nenhuma escolha salva)'}</div><div class="v">${R(totalFinal)}</div>
-<div class="d">${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${freteEsc ? ` · <span class="frd">frete ${R(freteEsc)}</span>` : ''}${descEsc ? ` · desconto ${R(descEsc)}` : ''}${Math.abs(vsSug) > 0.005 ? ` · ${R(Math.abs(vsSug))} ${vsSug > 0 ? 'acima' : 'abaixo'} do menor preço por item` : ' · igual ao menor preço por item'}</div>${escolhidos}</div>
+<div class="d">${Object.keys(escolha).length} de ${mapa.linhas.length} itens · ${idsEsc.length} pedido(s)${freteEsc ? ` · <span class="frd">frete ${R(freteEsc)}</span>` : ''}${descEsc ? ` · <span class="dsd">desconto ${R(descEsc)}</span>` : ''}${Math.abs(vsSug) > 0.005 ? ` · ${R(Math.abs(vsSug))} ${vsSug > 0 ? 'acima' : 'abaixo'} do menor preço por item` : ' · igual ao menor preço por item'}</div>${escolhidos}</div>
 </div>
 <table class="mapa"><thead><tr><th rowspan="2">Item</th><th rowspan="2" class="n">Qtd.</th>${cab}</tr><tr>${sub}</tr></thead><tbody>${linhas}
-${temFrete ? `<tr class="fretes"><th colspan="2">Frete<div class="cod" style="text-transform:none;letter-spacing:0">somado no total da proposta</div></th>${fretes}</tr>` : ''}<tr class="totais"><th colspan="2">Total da proposta<div class="cod" style="text-transform:none;letter-spacing:0">com frete, em R$</div></th>${totais}</tr><tr><td colspan="2" class="cod">Condições</td>${cond}</tr></tbody></table>
+${temFrete ? `<tr class="fretes"><th colspan="2">Frete<div class="cod" style="text-transform:none;letter-spacing:0">somado no total da proposta</div></th>${fretes}</tr>` : ''}${temDesc ? `<tr class="descontos"><th colspan="2">Desconto<div class="cod" style="text-transform:none;letter-spacing:0">abatido do total da proposta</div></th>${descontos}</tr>` : ''}<tr class="totais"><th colspan="2">Total da proposta<div class="cod" style="text-transform:none;letter-spacing:0">com frete, em R$</div></th>${totais}</tr><tr><td colspan="2" class="cod">Condições</td>${cond}</tr></tbody></table>
 <div class="legenda"><b>✔</b> escolhido para a compra (em verde) · <b>★</b> menor preço do item (empate: menor prazo) · US$ convertido pela PTAX ${dolar ? fmtBr(dolar, 4) : '–'} · equalizado: o total somando, nos itens que faltaram, o menor preço dos outros fornecedores.</div>
 ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora.map((x) => `${x.ordem}. ${esc(x.descricao)} (${fmtBr(x.quantidade, 2)} ${esc(x.unidade || '')}) · ${esc(({ nao_autorizado: 'não autorizado', retirado: 'retirado', recotado: 'recotado', recusado: 'recusado na aprovação' })[x.situacao] || x.situacao)}${x.motivo ? `: ${esc(x.motivo)}` : ''}`).join('; ')}</div>` : ''}
 <div class="aprov">${assin('Comprador', comprador?.nome, dataImpressao)}${assin('Aprovador', '')}</div>`));
@@ -958,7 +965,7 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
       if (leitura || aviso) {
         const its = leitura?.itens || [];
         const dp = its.length ? await repo.depara.doFornecedor(F.chaveFornecedor(f)) : [];
-        pdf = { itens: its, condicoes: leitura?.condicoes || {}, vinculos: its.length ? F.vincularItens(itens, its, dp) : {}, pela_ia: Boolean(leitura?.pela_ia), aviso };
+        pdf = { itens: its, condicoes: leitura?.condicoes || {}, vinculos: its.length ? F.vincularItens(itens, its, dp) : {}, fatores: F.fatoresEmbalagem(itens, its), pela_ia: Boolean(leitura?.pela_ia), aviso };
       }
     }
     if (buf && !b.anexo_id) {

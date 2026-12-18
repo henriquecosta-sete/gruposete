@@ -41,7 +41,7 @@ const COTACAO_PDF = [
 ];
 
 test('cotação em PDF: valores pelos títulos das colunas (desconto, líquido, preço final) e condições pelos rótulos', async () => {
-  // concessionária: Quantidade | Unitario | Valor | Desconto | Valor líquido → o preço é o líquido ÷ quantidade
+  // concessionária: Quantidade | Unitario | Valor | Desconto | Valor líquido → o preço é o unitário e o desconto do item vai para o Desconto
   const ag = await lerCotacaoPdf(pdfDeTexto([
     [15, 760, 'DT.EMISSAO: 17/12/2026'], [300, 760, 'VALIDADE DO ORCAMENTO : 27/12/2026'],
     [15, 700, 'Codigo'], [90, 700, 'Item'], [338, 700, 'Quantidade'], [388, 700, 'Unitario'], [438, 700, 'Valor'], [488, 700, 'Desconto'], [538, 700, 'Valor liquido'],
@@ -50,10 +50,21 @@ test('cotação em PDF: valores pelos títulos das colunas (desconto, líquido, 
     [15, 640, 'DESCONTO'], [127, 640, '369,38'], [15, 628, 'FRETE'], [130, 628, '150,00'],
     [15, 616, 'TOTAL DO ORCAMENTO'], [123, 616, '7.168,13'], [250, 616, 'Forma de pagamento: 015 = 28DD'],
   ]));
-  assert.deepEqual(ag.itens.map((i) => [i.codigo, i.descricao, i.quantidade, Math.round(i.preco_unitario * 100) / 100, i.total]), [['A70163', 'Disco', 37, 189.68, 7018.13]]);
-  // o desconto do rodapé já está nos itens (líquido): não entra de novo; o frete do rodapé entra
+  assert.deepEqual(ag.itens.map((i) => [i.codigo, i.descricao, i.quantidade, Math.round(i.preco_unitario * 100) / 100, i.total]), [['A70163', 'Disco', 37, 199.66, 7387.42]]);
+  assert.equal(ag.itens[0].desconto, 369.38);
+  // o desconto do rodapé é o mesmo dos itens: entra uma vez só; o frete do rodapé entra
   assert.deepEqual([ag.condicoes.valor_desconto, ag.condicoes.valor_frete, ag.condicoes.condicao_pagamento, ag.condicoes.validade],
-    [null, 150, '015 = 28DD', '2026-12-27']);
+    [369.38, 150, '015 = 28DD', '2026-12-27']);
+  // títulos grudados num pedaço só ("Vl.Unitário Vl.Desconto"), linha "VALOR TOTAL DOS PRODUTOS" não é item
+  const pme = await lerCotacaoPdf(pdfDeTexto([
+    [20, 720, 'Condicao de Pagamento'], [146, 720, 'BOL 28 DIAS'],
+    [20, 700, 'Referencia'], [169, 700, 'Descricao'], [336, 700, 'Qtde'], [364, 700, 'Vl.Unitario Vl.Desconto'], [475, 700, 'Impostos'], [524, 700, 'Valor Total'],
+    [20, 688, '74641R61BR'], [169, 688, 'AMBRA UNITEK PLUS 10W40 (1X20L)'], [341, 688, '1,00'], [378, 688, '1.221,92'], [438, 688, '195,51'], [500, 688, '0,00'], [540, 688, '1.026,41'],
+    [151, 676, 'VALOR TOTAL DOS PRODUTOS'], [339, 676, '1,00'], [374, 676, '1.221,92'], [435, 676, '195,51'], [498, 676, '0,00'], [536, 676, '1.026,41'],
+    [17, 640, 'Total do Orcamento:'], [141, 640, '1.026,41'],
+  ]));
+  assert.deepEqual(pme.itens.map((i) => [i.codigo, i.quantidade, i.preco_unitario, i.desconto]), [['74641R61BR', 1, 1221.92, 195.51]]);
+  assert.deepEqual([pme.condicoes.valor_desconto, pme.condicoes.condicao_pagamento, pme.total_geral], [195.51, 'BOL 28 DIAS', 1026.41]);
   // Preço Cad. | Preço Bruto | Preço Final | Desc. | Preço Total → o preço final (não o de tabela nem o desconto)
   const gr = await lerCotacaoPdf(pdfDeTexto([
     [20, 700, 'Codigo'], [70, 700, 'Descricao'], [190, 700, 'Qtde'], [230, 700, 'Preco Cad.'], [290, 700, 'Preco Bruto'], [350, 700, 'Preco Final'], [410, 700, 'Desc. T'], [460, 700, 'Preco Total'],
@@ -68,6 +79,22 @@ test('cotação em PDF: valores pelos títulos das colunas (desconto, líquido, 
   ]));
   assert.equal(ds.condicoes.valor_desconto, 15);
   assert.equal(ds.itens[0].preco_unitario, 10);
+});
+
+test('embalagem: pedimos em litro/kg, o fornecedor cota o balde → preço por unidade nossa', () => {
+  assert.deepEqual(F.conteudoEmbalagem('AMBRA UNITEK PLUS 10W40 (1X20L)'), { qtd: 20, base: 'L', txt: '1X20L' });
+  assert.deepEqual(F.conteudoEmbalagem('GRAXA 4 X 5KG'), { qtd: 20, base: 'KG', txt: '4X5KG' });
+  assert.equal(F.conteudoEmbalagem('ADITIVO 500ML').qtd, 0.5);
+  assert.equal(F.conteudoEmbalagem('OLEO 10W40'), null); // 10W40 não é medida
+  assert.equal(F.conteudoEmbalagem('ROLAMENTO 6205 2Z'), null);
+  const oleo = { ordem: 1, codigo: '74641R61BR', descricao: 'OLEO 10W40', unidade: 'l', quantidade: 100 };
+  const balde = { codigo: '74641R61BR', descricao: 'AMBRA UNITEK PLUS 10W40 (1X20L)', quantidade: 1, unidade: null };
+  assert.equal(F.fatorEmbalagem(oleo, balde), 20);
+  assert.equal(F.fatorEmbalagem(oleo, { ...balde, unidade: 'LT' }), 1); // já cotou por litro
+  assert.equal(F.fatorEmbalagem(oleo, { ...balde, quantidade: 100 }), 1); // cotou os 100: preço por litro
+  assert.equal(F.fatorEmbalagem({ ...oleo, unidade: 'UN' }, balde), 1); // pedimos o balde (UN): sem conversão
+  assert.deepEqual(F.fatoresEmbalagem([oleo], [balde]), { 1: { 0: { fator: 20, txt: '1X20L' } } });
+  assert.match(F.vincularItens([oleo], [balde], [])[1].nota, /embalagem 1X20L: preço dividido por 20 \(por l\); 5 embalagem/);
 });
 
 test('senha: scrypt confere e recusa', () => {

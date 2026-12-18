@@ -204,6 +204,33 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   const [pdf, setPdf] = useState(null);
   const [vinc, setVinc] = useState({});
   const precoTxt = (v) => String(Number(v)).replace('.', ',');
+  // embalagem (pedimos em litro/kg, o fornecedor cota o balde de 20 L): o preço vira por unidade nossa (÷ o conteúdo)
+  const comEmbalagem = (l, emb) => (emb ? { preco: precoTxt(Math.round((l.preco_unitario / emb.fator) * 1e4) / 1e4), emb: { ...emb, preco: l.preco_unitario } } : { preco: precoTxt(l.preco_unitario), emb: null });
+  // desconto dos itens do PDF (coluna de desconto): acompanha a quantidade pedida (o fornecedor cotou 1 balde, pedimos 5)
+  // + o desconto geral do orçamento; só preenche sozinho enquanto ninguém digitou outro valor
+  const [descAuto, setDescAuto] = useState(null); // { nota } quando o campo foi preenchido pelo PDF
+  const descontoDoPdf = (p, v) => {
+    const c = p.condicoes || {};
+    const geral = Math.max(0, (Number(c.valor_desconto) || 0) - p.itens.reduce((t, l) => t + (Number(l.desconto) || 0), 0));
+    let itens = 0; let doPdf = 0; let escalado = false;
+    for (const i of d.itens) {
+      const k = v[i.ordem]; const l = k != null ? p.itens[k] : null;
+      if (!l || !(Number(l.desconto) > 0)) continue;
+      const cot = Number(l.quantidade) * (p.fatores?.[i.ordem]?.[k]?.fator || 1);
+      const e = cot > 0 ? Number(i.quantidade) / cot : 1;
+      if (Math.abs(e - 1) > 1e-6) escalado = true;
+      doPdf += Number(l.desconto); itens += Number(l.desconto) * e;
+    }
+    const total = Math.round((itens + geral) * 100) / 100;
+    return { total, nota: escalado ? `desconto do PDF ${fmtMoeda(doPdf, c.moeda || cond.moeda)} ajustado à quantidade da solicitação` : null };
+  };
+  const aplicarDesconto = (p, v) => {
+    if (cond.valor_desconto && !descAuto) return; // digitado: vale o digitado
+    const r = descontoDoPdf(p, v);
+    setDescAuto({ nota: r.nota });
+    setCond((a) => ({ ...a, valor_desconto: r.total > 0 ? precoTxt(r.total) : '' }));
+  };
+  const marcaDe = (l, emb) => [l.codigo, emb && `emb. ${emb.txt}`].filter(Boolean).join(' · ');
   // sugestão de frete pelo histórico (notas de compra e pedidos com frete): % do valor dos itens
   const [sugFrete, setSugFrete] = useState(null);
   const numTxt = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.')) || 0;
@@ -219,22 +246,27 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
     setVinc(v);
     setPrecos((atual) => Object.fromEntries(d.itens.map((i) => {
       const l = v[i.ordem] != null ? p.itens[v[i.ordem]] : null;
-      return [i.ordem, l ? { ...atual[i.ordem], preco: precoTxt(l.preco_unitario), marca: atual[i.ordem].marca || l.codigo || '', situacao: atual[i.ordem].situacao === 'nao_tem' ? '' : atual[i.ordem].situacao } : atual[i.ordem]];
+      const emb = l ? p.fatores?.[i.ordem]?.[v[i.ordem]] : null;
+      return [i.ordem, l ? { ...atual[i.ordem], ...comEmbalagem(l, emb), marca: atual[i.ordem].marca || marcaDe(l, emb), situacao: atual[i.ordem].situacao === 'nao_tem' ? '' : atual[i.ordem].situacao } : atual[i.ordem]];
     })));
     const c = p.condicoes || {};
     setCond((a) => ({ ...a, moeda: c.moeda || a.moeda, condicao_pagamento: a.condicao_pagamento || c.condicao_pagamento || '', validade: a.validade || c.validade || '',
       frete: c.frete || a.frete, prazo_entrega_dias: a.prazo_entrega_dias !== '' ? a.prazo_entrega_dias : (c.prazo_entrega_dias ?? ''),
       // valor do frete e desconto do orçamento lidos pelos rótulos do PDF (o que já foi digitado vale mais)
-      valor_frete: a.valor_frete || (c.valor_frete != null ? precoTxt(c.valor_frete) : ''), valor_desconto: a.valor_desconto || (c.valor_desconto != null ? precoTxt(c.valor_desconto) : '') }));
+      valor_frete: a.valor_frete || (c.valor_frete != null ? precoTxt(c.valor_frete) : ''), valor_desconto: a.valor_desconto }));
+    aplicarDesconto(p, v);
     if (p.aviso) { setOk(''); setErro(p.aviso); return; }
     const n = Object.keys(v).length; const conferir = Object.values(p.vinculos || {}).filter((x) => x.como === 'sugestao').length;
     setOk(`${p.pela_ia ? 'Lido pela IA (confira preços e quantidades com o arquivo)' : 'PDF lido'}: ${p.itens.length} linha(s) com preço · ${n} de ${d.itens.length} itens ligados${conferir ? ` (${conferir} para conferir, em amarelo)` : ''}. Confira o vínculo de cada item e salve.`);
   };
   const vincular = (ordem, k) => {
-    setVinc((v) => { const n = { ...v }; if (k === '') delete n[ordem]; else n[ordem] = Number(k); return n; });
+    const nv = { ...vinc }; if (k === '') delete nv[ordem]; else nv[ordem] = Number(k);
+    setVinc(nv);
+    aplicarDesconto(pdf, nv);
     setPdf((p) => ({ ...p, vinculos: { ...p.vinculos, [ordem]: k === '' ? undefined : { linha: Number(k), como: 'manual' } } }));
     const l = k === '' ? null : pdf.itens[Number(k)];
-    setPrecos((a) => ({ ...a, [ordem]: l ? { ...a[ordem], preco: precoTxt(l.preco_unitario), marca: l.codigo || a[ordem].marca, situacao: a[ordem].situacao === 'nao_tem' ? '' : a[ordem].situacao } : { ...a[ordem], preco: '', marca: '' } }));
+    const emb = l ? pdf.fatores?.[ordem]?.[Number(k)] : null;
+    setPrecos((a) => ({ ...a, [ordem]: l ? { ...a[ordem], ...comEmbalagem(l, emb), marca: marcaDe(l, emb) || a[ordem].marca, situacao: a[ordem].situacao === 'nao_tem' ? '' : a[ordem].situacao } : { ...a[ordem], preco: '', marca: '', emb: null } }));
   };
 
   const enviarPlanilha = async (e) => {
@@ -350,7 +382,13 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
                     <option value="">Cotado</option><option value="nao_tem">Não tem</option><option value="similar">Similar</option>
                   </select>
                 </td>
-                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => mudar('preco', e.target.value)} /></td>
+                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} />
+                  {!naoTem && precos[i.ordem].emb && (
+                    <div style={{ fontSize: 11.5, color: '#2853a8', marginTop: 3, textAlign: 'right', lineHeight: 1.35 }} title="O fornecedor cotou a embalagem; o preço foi convertido para a unidade da solicitação. Digite outro preço para desfazer.">
+                      {fmtMoeda(precos[i.ordem].emb.preco, cond.moeda)} a emb. {precos[i.ordem].emb.txt} ÷ {fmtNum(precos[i.ordem].emb.fator, Number.isInteger(precos[i.ordem].emb.fator) ? 0 : 3)}<br />
+                      = por {i.unidade} · {fmtNum(Number(i.quantidade) / precos[i.ordem].emb.fator, 2)} emb.
+                    </div>
+                  )}</td>
                 <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
                 <td style={{ ...tdM, ...s.num }}>{naoTem ? 'não tem' : pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
               </tr>
@@ -374,7 +412,8 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
         <label style={rotulo}>Condição de pagamento<input style={entrada} value={cond.condicao_pagamento} onChange={(e) => mudarCond('condicao_pagamento', e.target.value)} /></label>
         <label style={rotulo}>Frete<select style={entrada} value={cond.frete} onChange={(e) => mudarCond('frete', e.target.value)}><option>CIF</option><option>FOB</option></select></label>
         <label style={rotulo}>Valor do frete<input style={entrada} inputMode="decimal" value={cond.valor_frete} onChange={(e) => mudarCond('valor_frete', e.target.value)} /></label>
-        <label style={rotulo}>Desconto (valor)<input style={entrada} inputMode="decimal" placeholder="0,00" value={cond.valor_desconto} onChange={(e) => mudarCond('valor_desconto', e.target.value)} /></label>
+        <label style={rotulo}>Desconto (valor)<input style={entrada} inputMode="decimal" placeholder="0,00" value={cond.valor_desconto} onChange={(e) => { setDescAuto(null); mudarCond('valor_desconto', e.target.value); }} />
+          {descAuto?.nota && <span style={{ fontSize: 11.5, fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: '#2853a8' }}>{descAuto.nota}</span>}</label>
         <label style={rotulo}>Validade<input type="date" style={entrada} value={cond.validade} onChange={(e) => mudarCond('validade', e.target.value)} /></label>
       </div>
       {!somenteLer && cond.moeda === 'R$' && <SugestaoFrete sug={sugFrete} aoPedir={sugerirFrete} aoUsar={(v) => mudarCond('valor_frete', precoTxt(v))} />}
@@ -477,6 +516,7 @@ function ItensSemFornecedor({ itens, ocupado, aoFechar, aoConfirmar }) {
   );
 }
 
+const DESC_CHIP = { fontWeight: 800, background: '#e3f4dc', border: '1px solid #3c8f25', borderRadius: 4, padding: '0 5px', color: '#1f5e12' };
 const FRETE_CHIP = { fontWeight: 800, background: '#fff1c9', border: '1px solid #c98a00', borderRadius: 4, padding: '0 5px', color: '#1d2a22' };
 
 /** Mapa de cotações: itens × fornecedores, menor preço destacado, escolha por item e a sugestão. */
@@ -592,7 +632,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
           <div style={s.cartaoRotulo}>Escolhido</div>
           <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6 }}>{R(totalEsc + fretesEsc)}</div>
           <div style={s.aviso}>{Object.keys(esc).length} de {mapa.linhas.length} itens · {new Set(Object.values(esc)).size} pedido(s)
-            {freteEsc > 0 && <> · <span style={FRETE_CHIP}>frete {R(freteEsc)}</span></>}{descEsc > 0 && ` · desconto ${R(descEsc)}`}</div>
+            {freteEsc > 0 && <> · <span style={FRETE_CHIP}>frete {R(freteEsc)}</span></>}{descEsc > 0 && <> · <span style={DESC_CHIP}>desconto {R(descEsc)}</span></>}</div>
         </div>
       </div>
       <div style={{ overflowX: 'auto' }}>
@@ -683,6 +723,22 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
                 })}
               </tr>
             )}
+            {fs.some((f) => Number(f.valor_desconto) > 0) && (
+              <tr>
+                <td style={{ ...s.td, fontWeight: 800, borderTop: '1.5px solid #3c8f25' }} colSpan={2}>Desconto <span style={{ fontWeight: 400, fontSize: 12, color: COR.suave }}>(abatido do total da proposta)</span></td>
+                {fs.map((f) => {
+                  const v = Number(f.valor_desconto) || 0;
+                  const escF = Object.values(esc).includes(f.id);
+                  if (!v) return <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, borderTop: '1.5px solid #3c8f25', textAlign: 'center', fontSize: 12.5, color: COR.suave }}>sem desconto</td>;
+                  return (
+                    <td key={f.id} colSpan={2} style={{ ...s.td, textAlign: 'center', fontWeight: 800, color: '#1f5e12', background: escF ? '#c5e8b6' : '#e3f4dc', border: '1.5px solid #3c8f25' }}>
+                      Desconto <span style={{ fontSize: 15 }}>− {fmtMoeda(v, f.moeda)}</span>
+                      {f.moeda === 'US$' && <div style={{ fontSize: 12, fontWeight: 600, color: COR.suave }}>− {R(v * fatorF(f))}</div>}
+                    </td>
+                  );
+                })}
+              </tr>
+            )}
             <tr>
               <td style={{ ...s.td, fontWeight: 800 }} colSpan={2}>Total da proposta (com frete, em R$)</td>
               {fs.map((f) => (
@@ -700,7 +756,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
             </tr>
             <tr>
               <td style={{ ...s.td, color: COR.suave }} colSpan={2}>Condições</td>
-              {fs.map((f) => <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, color: COR.suave, textAlign: 'right' }}>{[f.condicao_pagamento, Number(f.valor_desconto) && `desconto ${fmtMoeda(f.valor_desconto, f.moeda)}`, f.validade && `válida até ${fmtData(f.validade)}`].filter(Boolean).join(' · ') || '–'}</td>)}
+              {fs.map((f) => <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, color: COR.suave, textAlign: 'right' }}>{[f.condicao_pagamento, f.validade && `válida até ${fmtData(f.validade)}`].filter(Boolean).join(' · ') || '–'}</td>)}
             </tr>
           </tbody>
         </table>

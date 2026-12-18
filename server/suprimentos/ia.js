@@ -49,12 +49,12 @@ const ESQUEMA = {
 const INSTRUCAO = `Este arquivo é o orçamento (cotação) de um fornecedor para uma fazenda. Extraia as linhas de produto com preço e as condições comerciais.
 
 Itens: uma entrada por produto cotado, na ordem do documento. Ignore linhas de subtotal, total, impostos e frete.
-- preco_unitario: o preço final de uma unidade, já com o desconto do item quando houver coluna de desconto ou de preço líquido/final. Não use preço de tabela/lista nem colunas de imposto (ICMS, IPI, ST).
+- preco_unitario: o preço de uma unidade antes do desconto do item quando houver coluna de desconto em valor (o desconto vai para valor_desconto); quando só houver preço líquido/final (sem o valor do desconto), use o preço final. Não use preço de tabela/lista nem colunas de imposto (ICMS, IPI, ST).
 - valor_total: o total da linha como está no documento.
 - quantidade e unidade como estão no documento (UN, PC, CX, L, KG...). codigo: o código do produto no fornecedor, se houver.
 - Números como números (1.234,56 vira 1234.56). Campo que não aparece: null. Não invente valores.
 
-Condições: condicao_pagamento como escrita (ex.: "28/56 dias", "à vista"); validade da proposta em AAAA-MM-DD (se vier em dias, conte a partir da data do orçamento); prazo_entrega_dias em dias; frete CIF (por conta do fornecedor) ou FOB (por conta do comprador); valor_frete; valor_desconto só se houver um desconto geral sobre o total (não o desconto que já está nos itens); moeda R$ ou US$.`;
+Condições: condicao_pagamento como escrita (ex.: "28/56 dias", "à vista"); validade da proposta em AAAA-MM-DD (se vier em dias, conte a partir da data do orçamento); prazo_entrega_dias em dias; frete CIF (por conta do fornecedor) ou FOB (por conta do comprador); valor_frete; valor_desconto: a soma dos descontos em valor dos itens (a coluna de desconto) mais o desconto geral sobre o total, quando houver; moeda R$ ou US$.`;
 
 let clientePadrao = null;
 const cliente = () => (clientePadrao ||= new Anthropic({ timeout: 55000, maxRetries: 1 }));

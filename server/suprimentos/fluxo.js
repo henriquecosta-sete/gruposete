@@ -306,7 +306,58 @@ function vincularItens(nossos, linhas, depara = []) {
   // quantidade diferente: avisa (o preço é unitário, mas vale conferir)
   for (const it of nossos) {
     const v = r[it.ordem]; const l = v && linhas[v.linha];
-    if (l && l.quantidade != null && Math.abs(Number(l.quantidade) - Number(it.quantidade)) >= 0.0001) v.nota = `o fornecedor cotou ${l.quantidade} ${l.unidade || ''}`.trim();
+    if (!l) continue;
+    const f = fatorEmbalagem(it, l);
+    if (f !== 1) v.nota = `embalagem ${conteudoEmbalagem(l.descricao).txt}: preço dividido por ${String(f).replace('.', ',')} (por ${it.unidade}); ${String(arred(Number(it.quantidade) / f, 2)).replace('.', ',')} embalagem(ns)`;
+    else if (l.quantidade != null && Math.abs(Number(l.quantidade) - Number(it.quantidade)) >= 0.0001) v.nota = `o fornecedor cotou ${l.quantidade} ${l.unidade || ''}`.trim();
+  }
+  return r;
+}
+
+// --- embalagem: pedimos em litro/kg e o fornecedor cota o balde, galão, caixa ("AMBRA 10W40 (1X20L)")
+const MEDIDAS = { L: ['L', 1], LT: ['L', 1], LTS: ['L', 1], LITRO: ['L', 1], LITROS: ['L', 1], ML: ['L', 0.001],
+  KG: ['KG', 1], KGS: ['KG', 1], QUILO: ['KG', 1], G: ['KG', 0.001], GR: ['KG', 0.001], GRAMA: ['KG', 0.001], GRAMAS: ['KG', 0.001] };
+/** Unidade de medida → [base, quanto vale na base] (L, ML → L; KG, G → KG) ou null. */
+const medida = (u) => MEDIDAS[normTxt(u).replace(/[^A-Z]/g, '')] || null;
+/** Conteúdo da embalagem pela descrição: "(1X20L)", "4 X 5 LT", "BALDE 20L", "500ML" → { qtd (na base), base, txt } ou null. */
+function conteudoEmbalagem(descricao) {
+  const t = String(descricao || '').toUpperCase().replace(/(\d),(\d)/g, '$1.$2');
+  const U = '(LITROS?|LTS?|L|ML|KGS?|GRAMAS?|GR|G)(?![A-Z])';
+  let n = 1; let v; let u; let txt;
+  let m = t.match(new RegExp(`(\\d+)\\s*X\\s*(\\d+(?:\\.\\d+)?)\\s*${U}`));
+  if (m) { n = Number(m[1]); v = Number(m[2]); u = m[3]; txt = m[0]; } else {
+    m = t.match(new RegExp(`(?:^|[^\\dA-Z.])(\\d+(?:\\.\\d+)?)\\s*${U}`));
+    if (!m) return null;
+    v = Number(m[1]); u = m[2]; txt = m[0].replace(/^[^\d]/, '');
+  }
+  const md = medida(u);
+  if (!md || !(v > 0) || !(n > 0)) return null;
+  return { qtd: n * v * md[1], base: md[0], txt: txt.replace(/\s+/g, '').replace('.', ',') };
+}
+/**
+ * Quantas unidades nossas vêm em uma unidade cotada pelo fornecedor (pedimos 100 L, ele cota o balde de 20 L → 20);
+ * 1 quando não há conversão: nossa unidade não é medida, a descrição não diz o conteúdo, ele já cotou na mesma medida
+ * ou cotou a mesma quantidade que pedimos (aí o preço é por litro/kg).
+ */
+function fatorEmbalagem(nosso, linha) {
+  const mn = medida(nosso?.unidade);
+  if (!mn || !linha) return 1;
+  const ml = medida(linha.unidade);
+  if (ml && ml[0] === mn[0]) return 1;
+  const c = conteudoEmbalagem(linha.descricao);
+  if (!c || c.base !== mn[0]) return 1;
+  if (linha.quantidade != null && Number(nosso.quantidade) > 1 && Math.abs(Number(linha.quantidade) - Number(nosso.quantidade)) < 1e-4) return 1;
+  const f = arred(c.qtd / mn[1], 6);
+  return f > 0 ? f : 1;
+}
+/** Para a tela: { ordem: { índice da linha: { fator, txt } } } só onde há conversão. */
+function fatoresEmbalagem(nossos, linhas) {
+  const r = {};
+  for (const it of nossos) {
+    linhas.forEach((l, k) => {
+      const f = fatorEmbalagem(it, l);
+      if (f !== 1) (r[it.ordem] = r[it.ordem] || {})[k] = { fator: f, txt: conteudoEmbalagem(l.descricao).txt };
+    });
   }
   return r;
 }
@@ -521,4 +572,4 @@ function ordensRecusadas(v) {
   return [...new Set(lista.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
 }
 
-module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, PRIORIDADES_ESCOLHA, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, extrasProposta, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, conteudoEmbalagem, fatorEmbalagem, fatoresEmbalagem, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, PRIORIDADES_ESCOLHA, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, extrasProposta, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
