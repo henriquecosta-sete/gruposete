@@ -187,8 +187,8 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    nota, quando não acha nada, puxa na hora da SSCrop as notas dos últimos 3 dias (a nota que chegou no receptor depois
    da sincronização das 06h), no máximo a cada 2 min. Na ciência do recebimento o nº da NF já vem preenchido.
    Não passa por aprovação (fica registrado quem lançou), e uma nota só fica em um pedido. Em **Recebimento e
-   envio** ele segue o mesmo caminho do pedido da solicitação: o almoxarifado recebe no CD (e manda por romaneio, um
-   por pedido direto) ou informa que o fornecedor entregou direto na fazenda. Os diretos recebidos na fazenda antes
+   envio** ele segue o mesmo caminho do pedido da solicitação: o comprador (ou o almoxarifado) recebe no CD e manda por
+   romaneio (um por pedido direto), ou informa que o fornecedor entregou direto na fazenda, onde o almoxarifado confirma. Os diretos recebidos na fazenda antes
    dessa regra continuam na aba Entregues, em "Pedidos diretos recebidos na fazenda".
    **Consulta**: aba *Pedidos diretos* (quem lança pedido direto, vê os pedidos aprovados ou o recebimento): todos os
    diretos, com filtro A receber / Entregues / Cancelados e busca; clicar abre o pedido lançado (destino, NF, itens e
@@ -201,12 +201,15 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
 CNPJ; sem CNPJ, pelo nome sem palavras genéricas como LTDA/MAQUINAS), a partir de 15 dias antes do pedido, pontuando
 valor e itens.
 
-**Recebimento e envio** (aba *Recebimento e envio*; papel **almoxarife**). Pedido da solicitação e pedido direto seguem
-o mesmo caminho, e **quem confirma é sempre o almoxarifado** (perfil Almoxarife: Recebimento e envio · Incluir): nem
-quem pediu nem quem lançou o pedido direto. O destinatário do romaneio e quem confirma na fazenda são escolhidos entre
-os usuários do almoxarifado (ou só o nome de quem recebe, sem usuário). A mercadoria chega no **CD da cidade** e de lá vai ao destino (inclusive o ponto *Almoxarifado* da fazenda), ou vai direto à fazenda:
-- **Onde o fornecedor entregou**: ao receber, o almoxarife escolhe **No CD** (conferência agora e depois o romaneio)
-  ou **Direto na fazenda**. Na fazenda não há conferência no CD nem romaneio: o almoxarife escolhe quem confirma lá
+**Recebimento e envio** (aba *Recebimento e envio*). Pedido da solicitação e pedido direto seguem o mesmo caminho:
+- **No CD**: quem recebe, monta o romaneio e informa a entrega direto na fazenda são os **compradores** (e o
+  almoxarifado): permissão *Recebimento e envio · Incluir*.
+- **No destino final (fazenda)**: **só o almoxarifado** confirma (a chegada do romaneio e o recebimento direto na
+  fazenda): permissão *Recebimento e envio · Editar*, que é o que faz o papel **almoxarife**. Quem pediu não confirma.
+O destinatário do romaneio e quem confirma na fazenda são escolhidos entre os usuários do almoxarifado (ou só o nome
+de quem recebe, sem usuário). A mercadoria chega no **CD da cidade** e de lá vai ao destino (inclusive o ponto *Almoxarifado* da fazenda), ou vai direto à fazenda:
+- **Onde o fornecedor entregou**: ao receber, o comprador escolhe **No CD** (conferência agora e depois o romaneio)
+  ou **Direto na fazenda**. Na fazenda não há conferência no CD nem romaneio: ele escolhe quem confirma lá
   (alguém do almoxarifado da fazenda), que recebe um e-mail e o aviso no sino e confere item a item na
   ficha da solicitação ou na aba, e o que confirmar já conta como **entregue no destino** (recebimento com `no_destino`).
   "Desfazer entrega na fazenda" volta o pedido a aguardar. O que faltar continua a receber.

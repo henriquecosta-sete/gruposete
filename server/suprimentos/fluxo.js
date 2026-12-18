@@ -54,7 +54,7 @@ const RECURSOS = {
   pedido_direto: { nome: 'Pedido direto', acoes: ['incluir', 'editar', 'excluir'], ajuda: 'Incluir: lançar pedido direto. Editar: acertar o destino (estoque ou máquina). Excluir: cancelar pedido direto.' },
   pedidos_aprovados: { nome: 'Pedidos aprovados · NF', acoes: ['ver', 'editar', 'excluir'], ajuda: 'Editar: vincular a nota fiscal. Excluir: cancelar o pedido.' },
   recebimento: { nome: 'Recebimento e envio', acoes: ['ver', 'incluir', 'editar', 'excluir'],
-    ajuda: 'Incluir: dar entrada no recebimento e montar o envio (romaneio). Editar: confirmar a chegada no destino. Excluir: cancelar envio.' },
+    ajuda: 'Incluir: receber no CD, montar o envio (romaneio) e informar entrega direto na fazenda (compradores e almoxarife). Editar: confirmar o recebimento no destino final, na fazenda (só o almoxarife). Excluir: cancelar envio.' },
   lavouras: { nome: 'Lavouras', acoes: ['ver', 'editar'], ajuda: 'Editar: apontar a colheita e fechar talhão.' },
   contratos: { nome: 'Contratos', acoes: ['ver'] },
   compras: { nome: 'Compras', acoes: ['ver'] },
@@ -76,7 +76,7 @@ const PERFIS_PADRAO = {
   aprovador: { nome: 'Aprovador de solicitações', permissoes: SUP_VER },
   aprovador_pedido: { nome: 'Aprovador de pedidos', permissoes: SUP_VER },
   comprador: { nome: 'Comprador', permissoes: [...SOL_TUDO, 'cotacao.editar', 'pedido_direto.incluir', 'pedido_direto.editar', 'pedido_direto.excluir',
-    'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'pedidos_aprovados.excluir', 'recebimento.ver'] },
+    'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'pedidos_aprovados.excluir', 'recebimento.ver', 'recebimento.incluir'] },
   gestor_compras: { nome: 'Gestor de compras', permissoes: [...SUP_VER, 'troca_comprador.editar'] },
   almoxarife: { nome: 'Almoxarife', permissoes: [...SUP_VER, 'recebimento.incluir', 'recebimento.editar', 'recebimento.excluir'] },
   suprimentos: { nome: 'Consulta de suprimentos', permissoes: SUP_VER },
@@ -86,7 +86,7 @@ const PERFIS_PADRAO = {
 };
 /** As regras do fluxo perguntam por papéis (comprador, almoxarife...): cada um vem de uma permissão do perfil. */
 const PAPEL_DA_PERMISSAO = { solicitante: 'solicitacoes.incluir', comprador: 'cotacao.editar', gestor_compras: 'troca_comprador.editar',
-  almoxarife: 'recebimento.incluir', lavouras: 'lavouras.ver', comercial: 'contratos.ver', financeiro: 'financeiro.ver', suprimentos: 'solicitacoes.ver' };
+  almoxarife: 'recebimento.editar', lavouras: 'lavouras.ver', comercial: 'contratos.ver', financeiro: 'financeiro.ver', suprimentos: 'solicitacoes.ver' };
 const lista = (t) => String(t || '').split(',').map((x) => x.trim()).filter(Boolean);
 /** Papéis gravados no cadastro. Com perfil (perfis não nulo), deles só vale o administrador. */
 const papeisCadastro = (u) => {

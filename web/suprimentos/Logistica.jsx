@@ -23,8 +23,8 @@ const soma = (lista, k) => lista.reduce((t, x) => t + (Number(x[k]) || 0), 0);
 const temSaldo = (p, k) => p.saldos.some((x) => x[k] > 0.00001);
 export const EtiquetaSituacao = ({ st, mapa = SITUACAO_LOG }) => { const [t, c, f] = mapa[st] || [st, COR.suave, COR.trilha]; return <Etiqueta texto={t} cor={c} fundo={f} />; };
 
-/** Quem pode dar entrada / confirmar o recebimento deste pedido (a regra do servidor): o almoxarifado. */
-export const podeReceberPedido = (eu, p) => temPerm(eu, 'recebimento.incluir') || (Boolean(p.fazenda_confirmador_id) && p.fazenda_confirmador_id === eu.id);
+/** Quem pode dar entrada no recebimento (a regra do servidor): no CD, Incluir (compradores, almoxarife); na fazenda, Editar (almoxarife). */
+export const podeReceberPedido = (eu, p) => (p.fazenda_confirmador_id ? temPerm(eu, 'recebimento.editar') : temPerm(eu, 'recebimento.incluir') || temPerm(eu, 'recebimento.editar'));
 export const rotuloReceber = (p) => (p.fazenda_confirmador_id ? 'Confirmar recebimento na fazenda' : 'Receber pedido');
 
 /**
@@ -32,12 +32,14 @@ export const rotuloReceber = (p) => (p.fazenda_confirmador_id ? 'Confirmar receb
  * conferência por item, com divergência, NF e foto. Entregue na fazenda e aguardando: a pessoa escolhida confere aqui.
  */
 export function JanelaRecebimento({ p, divergencias, usuarios = [], eu, aoFechar, aoSalvar }) {
-  const almox = eu ? temPerm(eu, 'recebimento.incluir') : true;
+  // no CD: Incluir (compradores, almoxarife); na fazenda (destino final): Editar (almoxarife)
+  const noCd = eu ? temPerm(eu, 'recebimento.incluir') : true;
+  const naFaz = eu ? temPerm(eu, 'recebimento.editar') : true;
   const aguardaFazenda = Boolean(p.fazenda_confirmador_id);
-  const [local, setLocal] = useState(aguardaFazenda ? 'fazenda' : 'cd');
-  const escolheLocal = !aguardaFazenda && almox;
-  // almoxarife informando que o fornecedor entregou na fazenda: não confere, manda para quem está lá confirmar
-  const pedirConfirmacao = local === 'fazenda' && !aguardaFazenda;
+  const [local, setLocal] = useState(aguardaFazenda || !noCd ? 'fazenda' : 'cd');
+  const escolheLocal = !aguardaFazenda && noCd;
+  // quem está no CD informando que o fornecedor entregou na fazenda: não confere, manda para o almoxarifado de lá confirmar
+  const pedirConfirmacao = local === 'fazenda' && !aguardaFazenda && !naFaz;
   const [confirmador, setConfirmador] = useState(() => (usuarios.length === 1 ? usuarios[0].id : ''));
   const [linhas, setLinhas] = useState(() => p.saldos.map((x) => ({ ordem: x.ordem, quantidade: x.a_receber > 0 ? paraCampo(x.a_receber) : '', divergencia: 'ok', observacao: '' })));
   // pedido que já tem a nota fiscal (pedido direto lançado pela nota, ou NF já vinculada): o número vem preenchido
@@ -282,7 +284,7 @@ export function ItensEnvio({ e }) {
 /** Ações de um romaneio: imprimir, conferir chegada, cancelar. */
 export function AcoesEnvio({ e, eu, solicitanteId, aoMudar, setErro }) {
   // perfil: confirmar chegada (editar) e cancelar romaneio (excluir) em Recebimento e envio
-  const almox = temPerm(eu, 'recebimento.incluir'); // confirmar a chegada: o almoxarifado
+  const almox = temPerm(eu, 'recebimento.editar'); // confirmar a chegada no destino: o almoxarifado
   const podeCancelar = temPerm(eu, 'recebimento.excluir');
   const [conferir, setConferir] = useState(false);
   const chegada = () => setConferir(true);
@@ -449,7 +451,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
             <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => setAviso(null)}>×</button>
           </div>
         )}
-        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>Quem confere o recebimento no CD, gera os romaneios e confirma a chegada é o almoxarifado (perfil Almoxarife). Você pode acompanhar.</div>}
+        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>No CD, quem recebe e gera os romaneios são os compradores e o almoxarifado; no destino final (fazenda), quem confirma é o almoxarifado. Você pode acompanhar.</div>}
 
         {aba === 'receber' && (aReceber.filter((p) => casa(p.codigo, p.solicitacao, p.fornecedor, p.destino)).length === 0
           ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhum pedido aguardando recebimento.</div>

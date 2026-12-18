@@ -1775,9 +1775,9 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const ativo = pedido.situacao !== 'cancelado';
     return res.json({ pedido, itens, divergencias: F.DIVERGENCIAS,
       pode_editar: ativo && (F.pode(req.sup, 'pedido_direto', 'editar') || F.pode(req.sup, 'pedido_direto', 'incluir')),
-      // recebimento: o almoxarifado (no CD ou direto na fazenda) ou quem ele escolheu para confirmar na fazenda
-      pode_receber: ativo && pedido.saldos.some((x) => x.a_receber > 0.00001) && (F.pode(req.sup, 'recebimento', 'incluir') || pedido.fazenda_confirmador_id === req.sup.id),
-      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && F.pode(u, 'recebimento', 'incluir')).map((u) => ({ id: u.id, nome: u.nome })) });
+      // recebimento: no CD (Incluir) ou na fazenda, pelo almoxarifado (Editar)
+      pode_receber: ativo && pedido.saldos.some((x) => x.a_receber > 0.00001) && (F.pode(req.sup, 'recebimento', 'incluir') || F.pode(req.sup, 'recebimento', 'editar')),
+      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && F.pode(u, 'recebimento', 'editar')).map((u) => ({ id: u.id, nome: u.nome })) });
   }, VER_DIRETOS));
   /** Acerta o destino (e a fazenda) do pedido direto: os lançados antes do destino, ou o que foi escolhido errado. */
   router.post('/sup/pedidos/:id/destino', logado(async (req, res) => {
@@ -1868,7 +1868,7 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       pedidos,
       envios: envs.map(({ destinatario_email: _, ...e }) => ({ ...e, codigo: F.numeroFmt('RM', e.numero), itens: envItens.filter((i) => i.envio_id === e.id) })),
       // destinatário do romaneio / quem confirma na fazenda: usuários ativos do almoxarifado (recebem o alerta e confirmam)
-      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && F.pode(u, 'recebimento', 'incluir')).map((u) => ({ id: u.id, nome: u.nome }))
+      usuarios: (await repo.usuarios.listar()).filter((u) => Number(u.ativo) && F.pode(u, 'recebimento', 'editar')).map((u) => ({ id: u.id, nome: u.nome }))
         .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')),
       divergencias: F.DIVERGENCIAS,
     });
@@ -1883,11 +1883,11 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     // onde chegou: no CD (segue para o romaneio) ou direto na fazenda (já está no destino)
     // onde chegou (pedido da solicitação ou direto): no CD (segue por romaneio) ou direto na fazenda
     const naFazenda = Boolean(p.no_destino) || b.local === 'fazenda';
-    // entregue na fazenda e aguardando confirmação: quem o almoxarife escolheu (do almoxarifado) confere lá
-    const confirmaNaFazenda = Boolean(p.fazenda_confirmador_id) && p.fazenda_confirmador_id === req.sup.id;
-    if (!(F.pode(req.sup, 'recebimento', 'incluir') || (naFazenda && confirmaNaFazenda))) {
-      return res.status(403).json({ error: confirmaNaFazenda ? 'Este pedido foi entregue na fazenda: confirme como recebido na fazenda.'
-        : 'Quem dá entrada no recebimento é o almoxarifado (perfil Almoxarife).' });
+    // no CD: quem recebe e monta o romaneio (Recebimento e envio · Incluir: compradores, almoxarife);
+    // na fazenda (destino final): só o almoxarifado (Recebimento e envio · Editar)
+    if (naFazenda ? !F.pode(req.sup, 'recebimento', 'editar') : !F.pode(req.sup, 'recebimento', 'incluir')) {
+      return res.status(403).json({ error: naFazenda ? 'Na fazenda, quem confirma o recebimento é o almoxarifado (perfil Almoxarife).'
+        : p.fazenda_confirmador_id ? 'Este pedido foi entregue na fazenda: confirme como recebido na fazenda.' : 'Seu perfil de acesso não dá entrada no recebimento do CD.' });
     }
     const linhas = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ ordem: Number(i.ordem), quantidade: numBr(i.quantidade) || 0,
       divergencia: i.divergencia in F.DIVERGENCIAS ? i.divergencia : 'ok', observacao: txt(i.observacao, 500) }))
@@ -1930,7 +1930,7 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const b = req.body || {};
     const u = b.confirmador_id ? await repo.usuarios.porId(String(b.confirmador_id)) : null;
     if (!u || !Number(u.ativo)) return res.status(400).json({ error: 'Escolha quem vai confirmar o recebimento na fazenda (usuário ativo do portal).' });
-    if (!F.pode(u, 'recebimento', 'incluir')) return res.status(400).json({ error: `${u.nome} não é do almoxarifado: quem confirma o recebimento tem o perfil Almoxarife.` });
+    if (!F.pode(u, 'recebimento', 'editar')) return res.status(400).json({ error: `${u.nome} não é do almoxarifado: quem confirma o recebimento na fazenda tem o perfil Almoxarife.` });
     const obs = txt(b.observacao, 1000);
     await repo.pedidos.atualizar(p.id, { fazenda_confirmador_id: u.id, fazenda_informado_por: req.sup.id, fazenda_informado_em: new Date().toISOString(), fazenda_obs: obs });
     const alerta = await alertarFazenda(req, p, u, obs);
@@ -2024,7 +2024,7 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     if (b.destinatario_id) {
       dest = await repo.usuarios.porId(String(b.destinatario_id));
       if (!dest || !Number(dest.ativo)) return res.status(400).json({ error: 'Destinatário não encontrado entre os usuários ativos do portal.' });
-      if (!F.pode(dest, 'recebimento', 'incluir')) return res.status(400).json({ error: `${dest.nome} não é do almoxarifado: o destinatário que confirma a chegada tem o perfil Almoxarife.` });
+      if (!F.pode(dest, 'recebimento', 'editar')) return res.status(400).json({ error: `${dest.nome} não é do almoxarifado: o destinatário que confirma a chegada tem o perfil Almoxarife.` });
     }
     const destNome = dest ? dest.nome : txt(b.destinatario, 160);
     if (!destNome) return res.status(400).json({ error: 'Informe o destinatário: quem vai receber no destino.' });
@@ -2045,8 +2045,8 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     const e = await repo.envios.obter(req.params.id);
     if (!e) return res.status(404).json({ error: 'Romaneio não encontrado.' });
     if (e.status !== 'em_transito') return res.status(409).json({ error: 'Este romaneio não está em trânsito.' });
-    // só o almoxarifado (Recebimento e envio · Incluir): "editar" sozinho não confirma no destino
-    if (!F.pode(req.sup, 'recebimento', 'incluir')) {
+    // no destino final só o almoxarifado (Recebimento e envio · Editar); quem recebe no CD (Incluir) não confirma aqui
+    if (!F.pode(req.sup, 'recebimento', 'editar')) {
       return res.status(403).json({ error: 'Quem confirma a chegada é o almoxarifado (perfil Almoxarife).' });
     }
     const b = req.body || {};

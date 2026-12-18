@@ -301,8 +301,12 @@ test('tela Suprimentos: pelo papel da tela ou por qualquer papel do fluxo', () =
 });
 
 test('perfis de acesso: permissões, papéis que vêm delas e cadastro antigo', () => {
-  const almox = { papeis: '', perfis: 'p1', permissoes: 'recebimento.ver,recebimento.incluir' };
+  const almox = { papeis: '', perfis: 'p1', permissoes: 'recebimento.ver,recebimento.incluir,recebimento.editar' };
   assert.equal(F.pode(almox, 'recebimento', 'incluir'), true);
+  // receber no CD (Incluir) não faz almoxarife: o almoxarife é quem confirma no destino (Editar)
+  assert.equal(F.papeisDe({ papeis: '', perfis: 'p3', permissoes: 'recebimento.ver,recebimento.incluir' }).has('almoxarife'), false);
+  assert.equal(F.pode({ papeis: 'comprador' }, 'recebimento', 'incluir'), true); // comprador recebe no CD
+  assert.equal(F.pode({ papeis: 'comprador' }, 'recebimento', 'editar'), false); // e não confirma na fazenda
   assert.equal(F.pode(almox, 'pedidos_aprovados', 'ver'), false);
   assert.ok(F.papeisDe(almox).has('almoxarife')); // as regras do fluxo continuam perguntando pelo papel
   assert.equal(F.veSuprimentos(almox), true);
@@ -965,15 +969,15 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.match((await chamar('adm', 'GET', `/pedidos/${pm.corpo.id}/detalhe`)).corpo.pedido.destino, /Aplicação direta · IMOB0036/);
     const pc1 = await chamar('cp1', 'POST', '/responsaveis-compra', { nome: 'Maria' });
     const pdc = await chamar('cp1', 'POST', '/pedidos-diretos', { responsavel_id: pc1.corpo.id, fornecedor: 'Casa do Parafuso', fazenda_id: 1, itens: [{ descricao: 'Parafuso', quantidade: 10, preco_unitario: 1 }], ...D });
-    // só o almoxarifado recebe: nem quem pediu nem quem lançou o pedido direto
+    // quem pediu não recebe; o comprador recebe no CD, mas na fazenda (destino final) só o almoxarifado
     assert.equal((await chamar('sol', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403);
-    assert.equal((await chamar('cp1', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { itens: [{ ordem: 1, quantidade: 10 }] })).status, 403); // quem lançou
-    // 6 chegam no CD e vão por romaneio (sem solicitação: pelo pedido); 4 o fornecedor entregou direto na fazenda
-    assert.equal((await chamar('adm', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { local: 'cd', itens: [{ ordem: 1, quantidade: 6 }] })).status, 200);
+    assert.equal((await chamar('cp1', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { local: 'fazenda', itens: [{ ordem: 1, quantidade: 10 }] })).status, 403);
+    // 6 chegam no CD (o comprador dá entrada) e vão por romaneio (sem solicitação: pelo pedido); 4 o fornecedor entregou direto na fazenda
+    assert.equal((await chamar('cp1', 'POST', `/pedidos/${pdc.corpo.id}/recebimentos`, { local: 'cd', itens: [{ ordem: 1, quantidade: 6 }] })).status, 200);
     lg = (await chamar('adm', 'GET', '/logistica')).corpo.pedidos.find((x) => x.id === pdc.corpo.id);
-    assert.deepEqual([lg.situacao, lg.saldos[0].no_almox, lg.saldos[0].a_receber, lg.recebimentos[0].recebedor], ['no_almox', 6, 4, 'Adm']);
+    assert.deepEqual([lg.situacao, lg.saldos[0].no_almox, lg.saldos[0].a_receber, lg.recebimentos[0].recebedor], ['no_almox', 6, 4, 'cp1']);
     assert.equal((await chamar('adm', 'POST', '/envios', { itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 1 }] })).status, 400); // sem solicitação nem pedido
-    const rmd = await chamar('adm', 'POST', '/envios', { pedido_id: pdc.corpo.id, destinatario: 'Zé do almoxarifado', itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 6 }] });
+    const rmd = await chamar('cp1', 'POST', '/envios', { pedido_id: pdc.corpo.id, destinatario: 'Zé do almoxarifado', itens: [{ pedido_id: pdc.corpo.id, ordem: 1, quantidade: 6 }] });
     assert.equal(rmd.status, 200);
     assert.ok((await chamar('adm', 'GET', `/envios/${rmd.corpo.id}/romaneio`)).corpo.toString().includes('pedido direto'));
     assert.equal((await chamar('cp1', 'POST', `/envios/${rmd.corpo.id}/chegada`, {})).status, 403);
@@ -989,7 +993,7 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal(dirs.find((x) => x.id === pd.corpo.id).motivo, 'lançado em duplicidade');
     assert.equal(dirs.find((x) => x.id === pdc.corpo.id).recebimentos.length, 2);
     const jd = (await chamar('cp1', 'GET', `/pedidos/${pdc.corpo.id}/detalhe`)).corpo;
-    assert.deepEqual([jd.pedido.situacao, jd.pedido.saldos[0].entregue, jd.pedido.recebimentos[0].recebedor, jd.pode_receber, jd.itens.length], ['entregue', 10, 'Adm', false, 1]);
+    assert.deepEqual([jd.pedido.situacao, jd.pedido.saldos[0].entregue, jd.pedido.recebimentos[0].recebedor, jd.pode_receber, jd.itens.length], ['entregue', 10, 'cp1', false, 1]);
     assert.equal((await chamar('adm', 'GET', `/pedidos/${pd.corpo.id}/detalhe`)).corpo.pedido.situacao, 'cancelado'); // cancelado também abre
     assert.equal((await chamar('adm', 'GET', `/pedidos/${pm.corpo.id}/detalhe`)).corpo.pode_receber, true);
     assert.equal((await chamar('sol', 'GET', '/pedidos-diretos')).status, 200); // quem vê os pedidos aprovados vê os diretos
