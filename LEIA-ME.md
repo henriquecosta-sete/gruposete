@@ -282,6 +282,11 @@ inteira: se só parte dos itens for comprada do fornecedor, o desconto continua 
 gerar). **Editar resposta / Ver proposta**: antes de gerar os pedidos o comprador edita a resposta; depois (ou para quem
 não é o comprador) o botão "👁 Ver proposta" abre a mesma janela só para leitura.
 
+**Atualizar produtos** (formulário da solicitação, ao lado da busca de itens e quando a busca não acha nada): traz da
+SSCrop só o cadastro de produtos (`/debt_credit_types`) e as unidades, sem a sincronização inteira (cerca de 1 minuto),
+para o item cadastrado hoje aparecer na busca. No plano grátis do Vercel o agendamento automático roda uma vez por dia;
+este botão cobre o resto. Quem abre ou edita solicitação (ou o comprador); no máximo uma vez a cada 2 minutos.
+
 **Sugestão de frete** (janela da resposta, "🚚 Sugerir frete pelo histórico", em R$): o frete vira % do valor dos itens
 e a sugestão é a mediana do % nos fretes já pagos: NF-e de compra com frete destacado na nota (`vFrete` do XML, em
 `sscrop_notas_compra.valor_frete`, com `valor_produtos`, `mod_frete` e o município de entrega) e pedidos do portal com

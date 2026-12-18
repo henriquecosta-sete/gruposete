@@ -112,7 +112,7 @@ function lerRespostaCotacao(buf) {
 }
 
 function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console, enviarEmail: enviar = enviarEmail, intervaloReenvioMs = 60000,
-  validarOutlook = outlook.criarValidadorOutlook(), atualizarNotas = null }) {
+  validarOutlook = outlook.criarValidadorOutlook(), atualizarNotas = null, atualizarProdutos = null }) {
   const logger = { log: (...a) => log.log?.(...a), info: (...a) => log.info?.(...a), error: (...a) => log.error?.(...a) };
   const repo = criarRepoSuprimentos({ query, dialeto });
 
@@ -296,6 +296,24 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     res.json({ ...(await repo.cadastros()), papeis: F.PAPEIS, prioridades: F.PRIORIDADES, prioridades_escolha: F.PRIORIDADES_ESCOLHA, tipos: F.TIPOS, etapas: F.ETAPAS, dolar: await repo.dolarPtax() });
   }));
   router.get('/sup/itens', logado(async (req, res) => res.json({ itens: await repo.itensSscrop(String(req.query.q || '').slice(0, 60)) })));
+  /**
+   * "Atualizar produtos": busca na SSCrop só o cadastro de produtos e as unidades (o produto cadastrado hoje aparece
+   * na busca sem esperar a sincronização do dia). Quem abre ou edita solicitação; no máximo uma vez a cada 2 minutos.
+   */
+  let ultimaAtualizacaoProdutos = 0;
+  router.post('/sup/itens/atualizar', logado(async (req, res) => {
+    if (!atualizarProdutos) return res.status(501).json({ error: 'Atualização de produtos indisponível aqui.' });
+    if (!F.pode(req.sup, 'solicitacoes', 'incluir') && !F.pode(req.sup, 'solicitacoes', 'editar') && !F.tem(req.sup, 'comprador')) {
+      return res.status(403).json({ error: 'Seu perfil de acesso não abre solicitações.' });
+    }
+    const espera = 120000 - (Date.now() - ultimaAtualizacaoProdutos);
+    if (espera > 0) return res.json({ ok: true, recente: true, espera_s: Math.ceil(espera / 1000) });
+    ultimaAtualizacaoProdutos = Date.now();
+    let r;
+    try { r = await atualizarProdutos(); } catch (e) { r = { status: 'erro', erro: e.message }; }
+    if (r.status !== 'ok') { ultimaAtualizacaoProdutos = 0; return res.status(502).json({ error: `A SSCrop não respondeu: ${r.erro || 'tente de novo'}.` }); }
+    return res.json({ ok: true, produtos: r.registros });
+  }));
   router.get('/sup/maquinas', logado(async (req, res) => res.json({ maquinas: await repo.maquinas(String(req.query.q || '').slice(0, 60)) })));
   router.get('/sup/fornecedores', logado(async (req, res) => res.json({ fornecedores: await repo.fornecedoresConhecidos(String(req.query.q || '').slice(0, 60)) })));
 

@@ -461,12 +461,7 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
     ];
     // Terceira fila: a lista de lançamentos é longa e não pode atrasar os cadastros.
     const lancamentos = async () => [
-      await executar('tipos de despesa', async () => {
-        let n = 0;
-        for await (const pagina of api.paginar('/debt_credit_types')) n += await repo.gravar('sscrop_tipos_despesa', pagina.map(MAPAS.tipoDespesa), marca);
-        await repo.marcarExcluidos('sscrop_tipos_despesa', marca);
-        return n;
-      }),
+      await executar('tipos de despesa', () => tiposDespesa(marca)),
       await executar('cadastros do financeiro', async () => {
         let n = 0;
         for (const [ep, tabela, mapa] of [['/bank_counts', 'sscrop_contas_bancarias', MAPAS.contaBancaria], ['/people', 'sscrop_pessoas', MAPAS.pessoa],
@@ -489,6 +484,28 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
     return resultados;
   }
 
+  // Cadastro de produtos (tipos de despesa: insumos, combustível, outros itens de estoque) e as unidades deles.
+  async function tiposDespesa(marca) {
+    let n = 0;
+    for await (const pagina of api.paginar('/debt_credit_types')) n += await repo.gravar('sscrop_tipos_despesa', pagina.map(MAPAS.tipoDespesa), marca);
+    await repo.marcarExcluidos('sscrop_tipos_despesa', marca);
+    return n;
+  }
+  let produtosEmAndamento = null;
+  /** Só o cadastro de produtos e as unidades (botão "Atualizar produtos" de Suprimentos); uma de cada vez. */
+  function atualizarProdutos() {
+    if (!produtosEmAndamento) {
+      produtosEmAndamento = (async () => {
+        const marca = new Date().toISOString();
+        let n = 0;
+        for await (const pagina of api.paginar('/units')) n += await repo.gravar('sscrop_unidades', pagina.map(MAPAS.unidade), marca);
+        await repo.marcarExcluidos('sscrop_unidades', marca);
+        return executar('tipos de despesa', () => tiposDespesa(marca));
+      })().finally(() => { produtosEmAndamento = null; });
+    }
+    return produtosEmAndamento;
+  }
+
   /**
    * Roda a sincronização; se já houver uma em andamento, devolve a mesma promessa.
    * { completa: true } força a carga completa; sem opção, ela roda uma vez por dia.
@@ -498,7 +515,7 @@ function criarSincronizador({ api, repo, cfg = {}, logger = console, cambio = bu
     return emAndamento;
   }
 
-  return { sincronizar, notasRecentes, emAndamento: () => Boolean(emAndamento), iniciarXmls, xmlEmAndamento: () => Boolean(xmlEmAndamento) };
+  return { sincronizar, notasRecentes, atualizarProdutos, emAndamento: () => Boolean(emAndamento), iniciarXmls, xmlEmAndamento: () => Boolean(xmlEmAndamento) };
 }
 
 module.exports = { criarSincronizador, criarFiltroSemente, corretoraDe, MAPAS };

@@ -123,7 +123,7 @@ function criarModuloSscrop(opcoes = {}) {
   rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
   rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });
   rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassificarAuditoria });
-  rotasSuprimentos(router, { query: opcoes.query, dialeto: opcoes.dialeto || 'postgres', rota, logger, atualizarNotas: () => sync.notasRecentes() });
+  rotasSuprimentos(router, { query: opcoes.query, dialeto: opcoes.dialeto || 'postgres', rota, logger, atualizarNotas: () => sync.notasRecentes(), atualizarProdutos: () => sync.atualizarProdutos() });
 
   router.get('/status', rota(async (req, res) => {
     res.json({

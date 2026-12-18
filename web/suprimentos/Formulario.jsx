@@ -122,13 +122,25 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
   const [salvando, setSalvando] = useState(false);
   const refBusca = useRef(null);
 
+  // "Atualizar produtos": traz da SSCrop o cadastro de produtos (o item cadastrado agora aparece na busca)
+  const [atualizando, setAtualizando] = useState(null);
+  const [versaoItens, setVersaoItens] = useState(0);
+  const atualizarProdutos = async () => {
+    setAtualizando({ msg: 'Atualizando o cadastro de produtos da SSCrop (cerca de 1 minuto)…', ocupado: true });
+    try {
+      const r = await postar('/itens/atualizar');
+      setAtualizando({ msg: r.recente ? 'O cadastro foi atualizado há pouco: já está em dia.' : `Cadastro de produtos atualizado (${r.produtos} itens). Procure de novo.` });
+      setVersaoItens((v) => v + 1);
+    } catch (e) { setAtualizando({ msg: e.message, erro: true }); }
+  };
+
   useEffect(() => {
     const t = busca.trim();
     if (t.length < 2) { setAchados([]); return undefined; }
     setBuscando(true);
     const h = setTimeout(() => sup(`/itens?q=${encodeURIComponent(t)}`).then((r) => setAchados(r.itens)).catch(() => setAchados([])).finally(() => setBuscando(false)), 250);
     return () => clearTimeout(h);
-  }, [busca]);
+  }, [busca, versaoItens]);
 
   const mudar = (k, v) => setCab((c) => ({ ...c, [k]: v }));
   const adicionar = (it) => {
@@ -207,7 +219,12 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
         {busca.trim().length >= 2 && (
           <div style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, top: 'calc(100% + 6px)', textTransform: 'none', letterSpacing: 0, fontWeight: 400, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 12, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 320, overflowY: 'auto' }}>
             {buscando && !achados.length && <div style={{ padding: 12, ...s.aviso }}>Procurando…</div>}
-            {!buscando && !achados.length && <div style={{ padding: 12, ...s.aviso }}>Nada no cadastro da SSCrop. Use “Item livre” ou sincronize os cadastros.</div>}
+            {!buscando && !achados.length && (
+              <div style={{ padding: 12, ...s.aviso, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span>Nada no cadastro da SSCrop. Cadastrou agora? Atualize os produtos; senão, use “Item livre”.</span>
+                <button type="button" style={{ ...botaoPeq, textTransform: 'none', letterSpacing: 0 }} disabled={atualizando?.ocupado} onClick={atualizarProdutos}>↻ Atualizar produtos</button>
+              </div>
+            )}
             {achados.map((it, k) => {
               const ja = itens.some((x) => String(x.item_id) === String(it.id));
               return (
@@ -222,6 +239,12 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
             })}
           </div>
         )}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, margin: '-6px 0 12px', fontSize: 13, color: atualizando?.erro ? '#b3261e' : COR.suave }}>
+        {atualizando && <span>{atualizando.msg}</span>}
+        <button type="button" style={{ ...botaoPeq, textTransform: 'none', letterSpacing: 0 }} disabled={atualizando?.ocupado} onClick={atualizarProdutos}
+          title="Traz da SSCrop os produtos cadastrados depois da última sincronização">↻ Atualizar produtos</button>
       </div>
 
       <div style={{ border: itens.length ? `1px solid ${COR.linha}` : 'none', borderRadius: 10, overflow: 'hidden' }}>

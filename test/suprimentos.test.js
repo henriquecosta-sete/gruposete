@@ -351,7 +351,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
   let atualizacoesNotas = 0; // nota que chega no receptor depois da sincronização do dia
   const atualizarNotas = async () => { atualizacoesNotas += 1; await query(`INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, valor_total)
     VALUES ('NF-NOVA', 'nfe', '665906', '2026-12-16', 'Agrosul Maquinas', '11.222.333/0001-44', 99) ON CONFLICT (chave) DO NOTHING`); };
-  rotasSuprimentos(router, { query, atualizarNotas, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { if (falharEmail) return { ok: false, erro: 'SMTP fora.' }; emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
+  let produtosAtualizados = 0;
+  const atualizarProdutos = async () => { produtosAtualizados += 1; return { status: 'ok', registros: 1388 }; };
+  rotasSuprimentos(router, { query, atualizarNotas, atualizarProdutos, dialeto: 'postgres', rota, logger: {}, enviarEmail: async (m) => { if (falharEmail) return { ok: false, erro: 'SMTP fora.' }; emails.push(m); return { ok: true }; }, intervaloReenvioMs: 300,
     validarOutlook: async (auth) => { const m = /^Bearer (\S+@\S+)$/.exec(auth || ''); if (!m) throw new Error('sem token'); return { email: m[1] }; } });
   process.env.OUTLOOK_ORIGINATOR = 'teste-originator';
   process.env.OUTLOOK_CARTAO = 'sim';
@@ -564,6 +566,12 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
       IA.lerCotacaoIA = lerAntes;
       if (chaveAntes == null) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = chaveAntes;
     }
+
+    // "Atualizar produtos": só o cadastro de produtos; de novo antes de 2 minutos não roda outra vez
+    const atProd = await chamar('adm', 'POST', '/itens/atualizar', {});
+    assert.deepEqual([atProd.status, atProd.corpo.produtos], [200, 1388]);
+    assert.equal((await chamar('adm', 'POST', '/itens/atualizar', {})).corpo.recente, true);
+    assert.equal(produtosAtualizados, 1);
 
     // sugestão de frete: % do frete destacado nas notas do mesmo fornecedor (raiz do CNPJ), sobre o valor dos itens
     await db.query("UPDATE sscrop_notas_compra SET fornecedor_cidade = 'Luís Eduardo Magalhães', fornecedor_uf = 'BA', valor_frete = 30, valor_produtos = 1000, frete_lido = 1 WHERE chave = 'NF1'");
