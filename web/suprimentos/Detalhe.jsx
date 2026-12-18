@@ -215,7 +215,9 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
     })));
     const c = p.condicoes || {};
     setCond((a) => ({ ...a, moeda: c.moeda || a.moeda, condicao_pagamento: a.condicao_pagamento || c.condicao_pagamento || '', validade: a.validade || c.validade || '',
-      frete: c.frete || a.frete, prazo_entrega_dias: a.prazo_entrega_dias !== '' ? a.prazo_entrega_dias : (c.prazo_entrega_dias ?? '') }));
+      frete: c.frete || a.frete, prazo_entrega_dias: a.prazo_entrega_dias !== '' ? a.prazo_entrega_dias : (c.prazo_entrega_dias ?? ''),
+      // valor do frete e desconto do orçamento lidos pelos rótulos do PDF (o que já foi digitado vale mais)
+      valor_frete: a.valor_frete || (c.valor_frete != null ? precoTxt(c.valor_frete) : ''), valor_desconto: a.valor_desconto || (c.valor_desconto != null ? precoTxt(c.valor_desconto) : '') }));
     if (p.aviso) { setOk(''); setErro(p.aviso); return; }
     const n = Object.keys(v).length; const conferir = Object.values(p.vinculos || {}).filter((x) => x.como === 'sugestao').length;
     setOk(`PDF lido: ${p.itens.length} linha(s) com preço · ${n} de ${d.itens.length} itens ligados${conferir ? ` (${conferir} para conferir, em amarelo)` : ''}. Confira o vínculo de cada item e salve.`);

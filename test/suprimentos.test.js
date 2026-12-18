@@ -40,6 +40,36 @@ const COTACAO_PDF = [
   [45, 249, 'Total de itens'], [509, 249, '9.040,70'],
 ];
 
+test('cotação em PDF: valores pelos títulos das colunas (desconto, líquido, preço final) e condições pelos rótulos', async () => {
+  // concessionária: Quantidade | Unitario | Valor | Desconto | Valor líquido → o preço é o líquido ÷ quantidade
+  const ag = await lerCotacaoPdf(pdfDeTexto([
+    [15, 760, 'DT.EMISSAO: 17/12/2026'], [300, 760, 'VALIDADE DO ORCAMENTO : 27/12/2026'],
+    [15, 700, 'Codigo'], [90, 700, 'Item'], [338, 700, 'Quantidade'], [388, 700, 'Unitario'], [438, 700, 'Valor'], [488, 700, 'Desconto'], [538, 700, 'Valor liquido'],
+    [15, 688, 'A70163'], [90, 688, 'Disco'], [344, 688, '37'], [400, 688, '199,66'], [444, 688, '7.387,51'], [504, 688, '369,38'], [549, 688, '7.018,13'],
+    [90, 676, 'PDE - TOTAL PECAS'], [444, 676, '7.387,51'], [504, 676, '369,38'], [549, 676, '7.018,13'], // linha de total: não é item
+    [15, 640, 'DESCONTO'], [127, 640, '369,38'], [15, 628, 'FRETE'], [130, 628, '150,00'],
+    [15, 616, 'TOTAL DO ORCAMENTO'], [123, 616, '7.168,13'], [250, 616, 'Forma de pagamento: 015 = 28DD'],
+  ]));
+  assert.deepEqual(ag.itens.map((i) => [i.codigo, i.descricao, i.quantidade, Math.round(i.preco_unitario * 100) / 100, i.total]), [['A70163', 'Disco', 37, 189.68, 7018.13]]);
+  // o desconto do rodapé já está nos itens (líquido): não entra de novo; o frete do rodapé entra
+  assert.deepEqual([ag.condicoes.valor_desconto, ag.condicoes.valor_frete, ag.condicoes.condicao_pagamento, ag.condicoes.validade],
+    [null, 150, '015 = 28DD', '2026-12-27']);
+  // Preço Cad. | Preço Bruto | Preço Final | Desc. | Preço Total → o preço final (não o de tabela nem o desconto)
+  const gr = await lerCotacaoPdf(pdfDeTexto([
+    [20, 700, 'Codigo'], [70, 700, 'Descricao'], [190, 700, 'Qtde'], [230, 700, 'Preco Cad.'], [290, 700, 'Preco Bruto'], [350, 700, 'Preco Final'], [410, 700, 'Desc. T'], [460, 700, 'Preco Total'],
+    [20, 688, '010108'], [70, 688, 'FONTE CHAVEADA'], [200, 688, '5'], [235, 688, '1.097,60'], [295, 688, '5.488,00'], [352, 688, '980,0000'], [412, 688, '588,00'], [465, 688, '4.900,00'],
+  ]));
+  assert.deepEqual(gr.itens.map((i) => [i.codigo, i.descricao, i.quantidade, i.preco_unitario, i.total]), [['010108', 'FONTE CHAVEADA', 5, 980, 4900]]);
+  // desconto no fim que não está nos itens: vira o desconto da proposta (soma dos itens − total geral)
+  const ds = await lerCotacaoPdf(pdfDeTexto([
+    [40, 700, 'Codigo'], [100, 700, 'Descricao'], [300, 700, 'Qtd'], [360, 700, 'Vl. Unitario'], [460, 700, 'Vl. Total'],
+    [40, 688, 'X1'], [100, 688, 'PARAFUSO'], [305, 688, '10'], [370, 688, '10,00'], [470, 688, '100,00'],
+    [300, 650, 'Desconto:'], [470, 650, '15,00'], [300, 638, 'Valor Total:'], [470, 638, '85,00'],
+  ]));
+  assert.equal(ds.condicoes.valor_desconto, 15);
+  assert.equal(ds.itens[0].preco_unitario, 10);
+});
+
 test('senha: scrypt confere e recusa', () => {
   const h = hashSenha('segredo1');
   assert.ok(confereSenha('segredo1', h));
@@ -245,7 +275,8 @@ test('cotação em PDF do fornecedor: linhas com preço, condições e vínculo 
     ['86980549', 'MOLA HELICOIDAL CILINDRICA', 3, 'PC', 677.39, 2032.16], // descrição continua na linha de baixo
     ['279492A1', 'INDICADOR DE RESTRICAO', 1, 'PEC', 6800, 6800], // código com letra
   ]);
-  assert.deepEqual(r.condicoes, { condicao_pagamento: '28 dias apos a emissao da Nota', validade: '2026-12-25', frete: 'CIF', prazo_entrega_dias: null, moeda: 'R$' });
+  assert.deepEqual(r.condicoes, { condicao_pagamento: '28 dias apos a emissao da Nota', validade: '2026-12-25', frete: 'CIF', prazo_entrega_dias: null, moeda: 'R$',
+    valor_frete: null, valor_desconto: null });
   const nossos = [{ ordem: 1, descricao: 'SUPORTE DE AÇO DO RESFRIAMENTO', quantidade: 1, unidade: 'UN' }, { ordem: 2, descricao: 'PARAFUSO CASE', quantidade: 2, unidade: 'UN' },
     { ordem: 3, descricao: 'Mola', quantidade: 1, unidade: 'PC', observacao: 'ref. 86980549' }, { ordem: 4, descricao: 'SENSOR', quantidade: 1 }, { ordem: 5, item_id: 77, descricao: 'INDICADOR FILTRO AR', quantidade: 1 }];
   let v = F.vincularItens(nossos, r.itens);

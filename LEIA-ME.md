@@ -137,9 +137,15 @@ Fluxo (cada etapa é uma coluna do painel, com o tempo na etapa e a prioridade):
    `COT:<cotação>:<fornecedor>`) ou o **PDF** (página para imprimir). A resposta: subir a planilha devolvida (lida
    sozinha; planilha de outro fornecedor é recusada) ou anexar o PDF e digitar os preços. Cada item tem a
    **situação**: cotado, **não tem** (sem preço) ou **similar** (outro item equivalente, descrito em marca/obs.).
-   **Cotação no PDF do próprio fornecedor** (`server/suprimentos/pdf.js`): o portal lê as linhas com preço (código da
-   peça, descrição, quantidade, unidade, unitário e total) e as condições (pagamento, validade, frete) de PDF com
-   texto; PDF escaneado (imagem) não tem o que ler. Cada item da solicitação é ligado a uma linha do fornecedor: pelo
+   **Cotação no PDF do próprio fornecedor** (`server/suprimentos/pdf.js`): o portal acha a linha de títulos da tabela
+   e tira cada valor da coluna do título: quantidade, unitário (o final/líquido vence o de tabela, cadastro ou bruto),
+   total (total/líquido; "Valor" sozinho é o bruto); colunas de desconto, imposto (IPI, ST, ICMS), NCM e marca não
+   viram preço. Se quantidade × unitário não bate com o total (desconto ou imposto no item), o preço é o total ÷ a
+   quantidade. Linhas de total ("TOTAL PEÇAS") não viram item. As condições saem pelos rótulos: condição/forma/prazo
+   de pagamento, validade (data, a última de "De … até …", ou "N dias" da emissão), prazo de entrega (dias ou data −
+   emissão), valor do frete e o desconto do orçamento (só o que não está nos itens: soma dos itens + frete − total
+   geral). Sem cabeçalho reconhecido, vale o jeito antigo (os dois últimos valores da linha). PDF escaneado (imagem)
+   não tem o que ler. Cada item da solicitação é ligado a uma linha do fornecedor: pelo
    **de-para** já feito com esse fornecedor, pelo **código da peça** (no código, descrição ou observação do nosso
    item) ou pela **descrição** (palavra cortada vale: RESFRIAME = RESFRIAMENTO). Descrição só parecida vira
    **sugestão** (em amarelo, para conferir); o que não ligou, o comprador vincula na lista. Ao salvar, os vínculos
