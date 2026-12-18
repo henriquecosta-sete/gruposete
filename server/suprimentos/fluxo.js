@@ -141,6 +141,9 @@ function etapaDe(sol, cotacao, pedidos = []) {
  *     fornecedores: [{ ...f, total, total_brl, itens_cotados, cobre_todos }], sugestao: { por_item: Map(ordem → fornecedor_id),
  *     total_brl, unico: { fornecedor_id, total_brl } | null, economia_brl } }
  */
+/** O que a proposta soma além dos itens, na moeda dela: frete menos o desconto. */
+const extrasProposta = (f) => (Number(f?.valor_frete) || 0) - (Number(f?.valor_desconto) || 0);
+
 function montarMapa(todosItens, fornecedores, precos, { dolar = null } = {}) {
   // item fora da compra (não autorizado pela direção, retirado ou recotado): sai das linhas, dos totais e da sugestão
   const itens = todosItens.filter((it) => !it.situacao);
@@ -168,7 +171,7 @@ function montarMapa(todosItens, fornecedores, precos, { dolar = null } = {}) {
   const fsMapa = resp.map((f) => {
     const minhas = linhas.map((l) => l.ofertas.find((o) => o.fornecedor_id === f.id)).filter(Boolean);
     const total = minhas.reduce((t, o) => t + o.preco * Number((linhas.find((l) => l.ofertas.includes(o)) || {}).item.quantidade || 0), 0);
-    const frete = Number(f.valor_frete) || 0;
+    const frete = extrasProposta(f); // frete − desconto
     const totalBrl = (total + frete) * fator(f);
     // total equalizado: os itens que este fornecedor não cotou entram pelo menor preço dos outros, para comparar
     // propostas com o mesmo conjunto de itens (sem isso, quem cota menos itens parece mais barato)
@@ -182,7 +185,7 @@ function montarMapa(todosItens, fornecedores, precos, { dolar = null } = {}) {
   // sugestão por item (o menor de cada item) e a melhor proposta de um fornecedor só (cobre todos os itens)
   const porItem = new Map(linhas.filter((l) => l.menor_id).map((l) => [l.item.ordem, l.menor_id]));
   const vencedores = [...new Set(porItem.values())];
-  const fretes = vencedores.reduce((t, id) => { const f = fsMapa.find((x) => x.id === id); return t + (Number(f.valor_frete) || 0) * fator(f); }, 0);
+  const fretes = vencedores.reduce((t, id) => { const f = fsMapa.find((x) => x.id === id); return t + extrasProposta(f) * fator(f); }, 0);
   const totalPorItem = linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.menor) || { total_brl: 0 }).total_brl, 0) + fretes;
   const unicos = fsMapa.filter((f) => f.cobre_todos).sort((a, b) => a.total_brl - b.total_brl);
   const unico = unicos[0] ? { fornecedor_id: unicos[0].id, total_brl: unicos[0].total_brl } : null;
@@ -518,4 +521,4 @@ function ordensRecusadas(v) {
   return [...new Set(lista.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
 }
 
-module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, PRIORIDADES_ESCOLHA, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, PRIORIDADES_ESCOLHA, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, extrasProposta, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

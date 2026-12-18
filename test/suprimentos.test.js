@@ -202,6 +202,8 @@ test('mapa: "não tem", similar e total equalizado', () => {
   const f1 = m.fornecedores.find((f) => f.id === 'f1');
   const f2 = m.fornecedores.find((f) => f.id === 'f2');
   assert.equal(f1.total_brl, 10);
+  // desconto da proposta: sai do total (frete − desconto)
+  assert.equal(F.montarMapa(itens, fs2.map((f) => (f.id === 'f1' ? { ...f, valor_frete: 3, valor_desconto: 5 } : f)), precos, {}).fornecedores.find((f) => f.id === 'f1').total_brl, 8);
   assert.equal(f1.total_equalizado_brl, 110); // 10 + item 2 pelo menor dos outros (2 × 50)
   assert.equal(f1.equalizado_incompleto, 1); // item 3: ninguém cotou
   assert.equal(f2.total_equalizado_brl, 112); // faltou só o item 3, sem preço de ninguém
@@ -511,7 +513,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     dd = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo;
     assert.equal(dd.cotacao.precos.filter((p) => p.fornecedor_id === f1).length, 2);
     assert.equal((await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f2}/resposta`, {
-      precos: [{ ordem: 1, preco_unitario: '9,00' }, { ordem: 2, preco_unitario: 25 }], condicoes: { moeda: 'R$', prazo_entrega_dias: 5 } })).status, 200);
+      precos: [{ ordem: 1, preco_unitario: '9,00' }, { ordem: 2, preco_unitario: 25 }], condicoes: { moeda: 'R$', prazo_entrega_dias: 5, valor_desconto: '-1' } })).status, 400); // desconto negativo
+    assert.equal((await chamar('adm', 'POST', `/cotacoes/${cid}/fornecedores/${f2}/resposta`, {
+      precos: [{ ordem: 1, preco_unitario: '9,00' }, { ordem: 2, preco_unitario: 25 }], condicoes: { moeda: 'R$', prazo_entrega_dias: 5, valor_desconto: '20,00' } })).status, 200);
 
     let d = (await chamar('adm', 'GET', `/solicitacoes/${sid}`)).corpo;
     assert.equal(d.etapa, 'mapa');
@@ -526,8 +530,15 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     d = (await chamar('apr', 'GET', `/solicitacoes/${sid}`)).corpo;
     assert.equal(d.etapa, 'aprovacao_pedido');
     const p1 = d.pedidos.find((p) => p.fornecedor_id === f1); // 100 × 8,50 = 850
-    const p2 = d.pedidos.find((p) => p.fornecedor_id === f2); // 20 × 25 = 500
+    const p2 = d.pedidos.find((p) => p.fornecedor_id === f2); // 20 × 25 = 500, menos o desconto de 20 da proposta
     assert.equal(Number(p1.valor_total), 850);
+    assert.deepEqual([Number(p2.valor_total), Number(p2.valor_desconto)], [480, 20]);
+    // solicitação para imprimir (uso interno): dados, observações, itens e assinaturas
+    const impSol = await chamar('sol', 'GET', `/solicitacoes/${sid}/imprimir`);
+    assert.equal(impSol.status, 200);
+    assert.match(impSol.corpo.toString(), /Solicitação de compra SC-\d{5}/);
+    assert.match(impSol.corpo.toString(), /Glifosato[\s\S]*para o pivô 3/);
+    assert.match(impSol.corpo.toString(), /Aprovada no sistema em/);
     assert.equal(p1.pode_aprovar, true);
     assert.equal((await chamar('adm', 'GET', `/pedidos/${p1.id}/imprimir`)).status, 403); // só imprime depois de aprovado
     assert.equal((await chamar('apr', 'POST', `/pedidos/${p1.id}/acao`, { acao: 'aprovar' })).status, 200);

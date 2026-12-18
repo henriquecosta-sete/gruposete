@@ -743,6 +743,7 @@ CREATE TABLE IF NOT EXISTS sup_cotacao_fornecedores (
   condicao_pagamento VARCHAR(255),
   frete              VARCHAR(10),
   valor_frete        NUMERIC(18,2),
+  valor_desconto     NUMERIC(18,2),
   validade           VARCHAR(10),
   observacao         VARCHAR(1000),
   respondido_em      VARCHAR(30)
@@ -776,6 +777,7 @@ CREATE TABLE IF NOT EXISTS sup_pedidos (
   condicao_pagamento VARCHAR(255),
   frete              VARCHAR(10),
   valor_frete        NUMERIC(18,2),
+  valor_desconto     NUMERIC(18,2),
   status             VARCHAR(20)   NOT NULL,
   criado_por         VARCHAR(40),
   criado_em          VARCHAR(30),

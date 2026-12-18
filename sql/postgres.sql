@@ -989,3 +989,6 @@ ALTER TABLE sup_pedido_itens ADD COLUMN IF NOT EXISTS observacao VARCHAR(500);
 ALTER TABLE sup_aprovacao_email ADD COLUMN IF NOT EXISTS canal VARCHAR(10);
 -- Observação do aprovador ao aprovar a solicitação (segue para o comprador em todas as etapas).
 ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS aprovacao_obs VARCHAR(1000);
+-- Desconto da proposta do fornecedor (valor na moeda da proposta): sai do total no mapa e no pedido.
+ALTER TABLE sup_cotacao_fornecedores ADD COLUMN IF NOT EXISTS valor_desconto NUMERIC(18,2);
+ALTER TABLE sup_pedidos ADD COLUMN IF NOT EXISTS valor_desconto NUMERIC(18,2);

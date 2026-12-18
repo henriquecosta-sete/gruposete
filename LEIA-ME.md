@@ -260,6 +260,18 @@ decisão "pelo link" (`POST /sup/solicitacoes/:id/link-aprovacao`, `/sup/pedidos
 `…/sup/aprovacao/solicitacao-SC-00030/<token>` ou `…/sup/aprovacao/pedido-de-compra-PC-00021/<token>` (o nome não é
 conferido; vale o token).
 
+**Solicitação para imprimir** (botão "🖨 Imprimir" no alto da solicitação; `GET /sup/solicitacoes/:id/imprimir`): uso
+interno, com os dados (situação, tipo, prioridade, local, safra, estoque, datas, solicitante, aprovador, comprador), a
+máquina, as observações (da solicitação e do aprovador; o motivo, se reprovada), os itens com a situação de cada um e as
+assinaturas do solicitante e da aprovação.
+
+**Desconto da proposta** (janela da resposta do fornecedor, "Desconto (valor)", na moeda da proposta; também na planilha
+da cotação, linha "Desconto (valor)"): sai do total como o frete entra (itens + frete − desconto) no mapa (tela e PDF), no
+pedido gerado (`sup_pedidos.valor_desconto`), no quadro de aprovação do pedido e no pedido impresso. Vale para a proposta
+inteira: se só parte dos itens for comprada do fornecedor, o desconto continua no pedido (acerte a resposta antes de
+gerar). **Editar resposta / Ver proposta**: antes de gerar os pedidos o comprador edita a resposta; depois (ou para quem
+não é o comprador) o botão "👁 Ver proposta" abre a mesma janela só para leitura.
+
 **Observação do aprovador**: o comentário escrito ao aprovar a solicitação (portal, e-mail, link ou Outlook) fica em
 `sup_solicitacoes.aprovacao_obs` e aparece, em azul, no quadro de dados da solicitação e no alto de cada etapa
 (cotação, mapa, pedidos, recebimento, romaneio), no mapa em PDF e no quadro de aprovação do pedido. Não vai para os

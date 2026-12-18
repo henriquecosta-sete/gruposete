@@ -187,13 +187,14 @@ function EtiquetaVinculo({ v, ligado }) {
 }
 
 /** Janela para registrar a resposta de um fornecedor: a planilha devolvida (lida sozinha) ou PDF + preços digitados. */
-function Resposta({ d: dTodos, f, aoFechar, aoSalvar }) {
+function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   // item recusado na aprovação não é cotado
   const d = useMemo(() => ({ ...dTodos, itens: dTodos.itens.filter((i) => i.situacao !== 'recusado') }), [dTodos]);
   const precosDe = Object.fromEntries(d.cotacao.precos.filter((p) => p.fornecedor_id === f.id).map((p) => [p.ordem, p]));
   const [precos, setPrecos] = useState(() => Object.fromEntries(d.itens.map((i) => [i.ordem, { preco: precosDe[i.ordem] && precosDe[i.ordem].preco_unitario != null ? String(Number(precosDe[i.ordem].preco_unitario)).replace('.', ',') : '', marca: precosDe[i.ordem]?.marca || '', situacao: precosDe[i.ordem]?.situacao || '' }])));
   const [cond, setCond] = useState({ moeda: f.moeda || 'R$', prazo_entrega_dias: f.prazo_entrega_dias ?? '', condicao_pagamento: f.condicao_pagamento || '', frete: f.frete || 'CIF',
-    valor_frete: f.valor_frete != null ? String(Number(f.valor_frete)).replace('.', ',') : '', validade: (f.validade || '').slice(0, 10), observacao: f.observacao || '' });
+    valor_frete: f.valor_frete != null ? String(Number(f.valor_frete)).replace('.', ',') : '', valor_desconto: f.valor_desconto != null ? String(Number(f.valor_desconto)).replace('.', ',') : '',
+    validade: (f.validade || '').slice(0, 10), observacao: f.observacao || '' });
   const [arquivo, setArquivo] = useState(null);
   const [erro, setErro] = useState('');
   const [ok, setOk] = useState('');
@@ -252,7 +253,8 @@ function Resposta({ d: dTodos, f, aoFechar, aoSalvar }) {
     setPrecos(Object.fromEntries(d.itens.map((i) => [i.ordem, por[i.ordem] ? { preco: por[i.ordem].preco_unitario != null ? String(por[i.ordem].preco_unitario).replace('.', ',') : '', marca: por[i.ordem].marca || '', situacao: por[i.ordem].situacao || '' } : { preco: '', marca: '', situacao: '' }])));
     const c = r.condicoes || {};
     setCond({ moeda: c.moeda || 'R$', prazo_entrega_dias: c.prazo_entrega_dias ?? '', condicao_pagamento: c.condicao_pagamento || '', frete: c.frete || 'CIF',
-      valor_frete: c.valor_frete != null ? String(c.valor_frete).replace('.', ',') : '', validade: c.validade || '', observacao: c.observacao || '' });
+      valor_frete: c.valor_frete != null ? String(c.valor_frete).replace('.', ',') : '', valor_desconto: c.valor_desconto != null ? String(c.valor_desconto).replace('.', ',') : '',
+      validade: c.validade || '', observacao: c.observacao || '' });
     const nt = (r.precos || []).filter((p) => p.situacao === 'nao_tem').length;
     setOk(`Planilha lida: ${r.lidos} de ${r.itens} itens com preço${nt ? ` · ${nt} que o fornecedor não tem` : ''}, já no mapa de cotações. Confira abaixo.`);
     aoSalvar(false);
@@ -281,19 +283,21 @@ function Resposta({ d: dTodos, f, aoFechar, aoSalvar }) {
     } catch (x) { setErro(x.message); } finally { setSalvando(false); }
   };
   return (
-    <Janela titulo={`Resposta de ${f.nome}`} subtitulo="Planilha do portal (.xlsx): os preços e as condições entram sozinhos. PDF do fornecedor: os preços são lidos e cada item é ligado ao nosso (confira os vínculos; ficam salvos para a próxima cotação dele). Outro arquivo: fica anexado e os preços são digitados aqui." largura={1100} aoFechar={aoFechar}>
+    <Janela titulo={`${somenteLer ? 'Proposta lançada' : 'Resposta'} de ${f.nome}`} subtitulo={somenteLer ? `Somente leitura: ${d.cotacao.status === 'fechada' ? 'os pedidos já foram gerados' : 'só o comprador da solicitação edita'}.${f.respondido_em ? ` Lançada em ${fmtData(f.respondido_em)}.` : ''}` : 'Planilha do portal (.xlsx): os preços e as condições entram sozinhos. PDF do fornecedor: os preços são lidos e cada item é ligado ao nosso (confira os vínculos; ficam salvos para a próxima cotação dele). Outro arquivo: fica anexado e os preços são digitados aqui.'} largura={1100} aoFechar={aoFechar}>
       {erro && <div style={s.erro}>{erro}</div>}
       {ok && <div style={{ ...s.erro, background: COR.verdeClaro, color: COR.verdeForte }}>{ok}</div>}
-      <label style={{ ...s.botao, display: 'inline-block', cursor: 'pointer', marginBottom: 14 }}>{salvando ? 'Lendo…' : 'Enviar arquivo da cotação (planilha ou PDF)'}
-        <input type="file" hidden accept=".xlsx,.pdf,.png,.jpg,.jpeg,.doc,.docx,.xls" onChange={enviarPlanilha} />
-      </label>
+      {!somenteLer && (
+        <label style={{ ...s.botao, display: 'inline-block', cursor: 'pointer', marginBottom: 14 }}>{salvando ? 'Lendo…' : 'Enviar arquivo da cotação (planilha ou PDF)'}
+          <input type="file" hidden accept=".xlsx,.pdf,.png,.jpg,.jpeg,.doc,.docx,.xls" onChange={enviarPlanilha} />
+        </label>
+      )}
       {pdfs.length > 0 && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '-4px 0 14px' }}>
           <span style={s.aviso}>Arquivo do fornecedor:</span>
           {pdfs.map((x) => (
             <React.Fragment key={x.id}>
               <a href={urlSup(`/anexos/${x.id}`)} target="_blank" rel="noreferrer" style={{ ...botaoPeq, textDecoration: 'none' }}>📎 {x.nome}</a>
-              {/\.pdf$/i.test(x.nome) && <button type="button" style={botaoPeqVerde} disabled={salvando} onClick={() => lerDeNovo(x.id)}>{salvando ? 'Lendo…' : 'Ler os preços do PDF'}</button>}
+              {/\.pdf$/i.test(x.nome) && !somenteLer && <button type="button" style={botaoPeqVerde} disabled={salvando} onClick={() => lerDeNovo(x.id)}>{salvando ? 'Lendo…' : 'Ler os preços do PDF'}</button>}
             </React.Fragment>
           ))}
         </div>
@@ -301,9 +305,11 @@ function Resposta({ d: dTodos, f, aoFechar, aoSalvar }) {
       {planilhas.length > 0 && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '-4px 0 14px' }}>
           <span style={s.aviso}>Planilhas já anexadas:</span>
-          {planilhas.map((x) => <button key={x.id} type="button" style={botaoPeq} disabled={salvando} onClick={() => lerDeNovo(x.id)}>Ler de novo: {x.nome}</button>)}
+          {somenteLer ? planilhas.map((x) => <a key={x.id} href={urlSup(`/anexos/${x.id}`)} style={{ ...botaoPeq, textDecoration: 'none' }}>📎 {x.nome}</a>)
+            : planilhas.map((x) => <button key={x.id} type="button" style={botaoPeq} disabled={salvando} onClick={() => lerDeNovo(x.id)}>Ler de novo: {x.nome}</button>)}
         </div>
       )}
+      <fieldset disabled={somenteLer} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <table style={s.tabela}>
         <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor (PDF)</th>}<th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right' }}>Preço unitário ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
@@ -357,12 +363,30 @@ function Resposta({ d: dTodos, f, aoFechar, aoSalvar }) {
         <label style={rotulo}>Condição de pagamento<input style={entrada} value={cond.condicao_pagamento} onChange={(e) => mudarCond('condicao_pagamento', e.target.value)} /></label>
         <label style={rotulo}>Frete<select style={entrada} value={cond.frete} onChange={(e) => mudarCond('frete', e.target.value)}><option>CIF</option><option>FOB</option></select></label>
         <label style={rotulo}>Valor do frete<input style={entrada} inputMode="decimal" value={cond.valor_frete} onChange={(e) => mudarCond('valor_frete', e.target.value)} /></label>
+        <label style={rotulo}>Desconto (valor)<input style={entrada} inputMode="decimal" placeholder="0,00" value={cond.valor_desconto} onChange={(e) => mudarCond('valor_desconto', e.target.value)} /></label>
         <label style={rotulo}>Validade<input type="date" style={entrada} value={cond.validade} onChange={(e) => mudarCond('validade', e.target.value)} /></label>
       </div>
       <label style={{ ...rotulo, marginTop: 12 }}>Observações<input style={entrada} value={cond.observacao} onChange={(e) => mudarCond('observacao', e.target.value)} /></label>
+      </fieldset>
+      {(() => {
+        // resumo da proposta: itens + frete − desconto (o mesmo total do mapa e do pedido)
+        const num = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.')) || 0;
+        const itensT = d.itens.reduce((t, i) => t + (precos[i.ordem].situacao === 'nao_tem' ? 0 : num(precos[i.ordem].preco) * Number(i.quantidade)), 0);
+        const fr = num(cond.valor_frete); const ds = num(cond.valor_desconto);
+        if (!itensT && !fr && !ds) return null;
+        const m = (v) => fmtMoeda(v, cond.moeda);
+        return (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 18, flexWrap: 'wrap', marginTop: 14, fontSize: 14, color: COR.suave }}>
+            <span>Itens <b style={{ color: COR.texto }}>{m(itensT)}</b></span>
+            {fr > 0 && <span>+ frete <b style={{ color: COR.texto }}>{m(fr)}</b></span>}
+            {ds > 0 && <span>− desconto <b style={{ color: COR.verdeForte }}>{m(ds)}</b></span>}
+            <span>Total da proposta <b style={{ color: COR.texto, fontSize: 16 }}>{m(itensT + fr - ds)}</b></span>
+          </div>
+        );
+      })()}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
         <button type="button" style={s.botaoSec} onClick={aoFechar}>Fechar</button>
-        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>Salvar preços</button>
+        {!somenteLer && <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>Salvar preços</button>}
       </div>
     </Janela>
   );
@@ -425,7 +449,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
   const fechada = d.cotacao.status === 'fechada';
   const nomeF = (id) => fs.find((f) => f.id === id)?.nome || '';
   const totalEsc = mapa.linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === esc[l.item.ordem])?.total_brl || 0), 0);
-  const fretesEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? (Number(f.valor_frete) || 0) * (f.moeda === 'US$' ? Number(d.cotacao.dolar) || 0 : 1) : 0); }, 0);
+  const fretesEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? ((Number(f.valor_frete) || 0) - (Number(f.valor_desconto) || 0)) * (f.moeda === 'US$' ? Number(d.cotacao.dolar) || 0 : 1) : 0); }, 0); // frete − desconto
 
   if (!fs.length) return <div style={s.aviso}>O mapa aparece quando o primeiro fornecedor responder.</div>;
 
@@ -608,7 +632,7 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
             </tr>
             <tr>
               <td style={{ ...s.td, color: COR.suave }} colSpan={2}>Condições</td>
-              {fs.map((f) => <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, color: COR.suave, textAlign: 'right' }}>{[f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${fmtMoeda(f.valor_frete, f.moeda)}` : ''}`, f.validade && `válida até ${fmtData(f.validade)}`].filter(Boolean).join(' · ') || '–'}</td>)}
+              {fs.map((f) => <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, fontSize: 12, color: COR.suave, textAlign: 'right' }}>{[f.condicao_pagamento, f.frete && `frete ${f.frete}${Number(f.valor_frete) ? ` ${fmtMoeda(f.valor_frete, f.moeda)}` : ''}`, Number(f.valor_desconto) && `desconto ${fmtMoeda(f.valor_desconto, f.moeda)}`, f.validade && `válida até ${fmtData(f.validade)}`].filter(Boolean).join(' · ') || '–'}</td>)}
             </tr>
           </tbody>
         </table>
@@ -720,7 +744,8 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
                     : <Etiqueta texto="Aguardando" cor="#9a5800" fundo="#fff1dc" />}</td>
                 <td style={tdM}><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{anexosDe(f.id).map((a) => <a key={a.id} href={urlSup(`/anexos/${a.id}`)} style={{ fontSize: 13, color: '#2853a8' }}>📎 {a.nome}</a>)}</div></td>
                 <td style={{ ...tdM, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  {comprador && !fechada && <><button type="button" style={botaoPeqVerde} onClick={() => setResp(f)}>Registrar resposta</button> <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => remover(f)}>Retirar</button></>}
+                  {comprador && !fechada && <><button type="button" style={botaoPeqVerde} onClick={() => setResp(f)}>{Number(f.respondeu) ? 'Editar resposta' : 'Registrar resposta'}</button> <button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => remover(f)}>Retirar</button></>}
+                  {(!comprador || fechada) && Number(f.respondeu) > 0 && <button type="button" style={botaoPeq} onClick={() => setResp({ ...f, somenteLer: true })} title="Mostra os preços e as condições lançados (sem editar: pedido já gerado)">👁 Ver proposta</button>}
                 </td>
               </tr>
             ))}
@@ -776,7 +801,7 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
           </div>
         </Secao>
       )}
-      {resp && <Resposta d={d} f={resp} aoFechar={() => setResp(null)} aoSalvar={(fechar) => { if (fechar) setResp(null); aoMudar(); }} />}
+      {resp && <Resposta d={d} f={resp} somenteLer={Boolean(resp.somenteLer)} aoFechar={() => setResp(null)} aoSalvar={(fechar) => { if (fechar) setResp(null); aoMudar(); }} />}
     </>
   );
 }
@@ -841,7 +866,7 @@ function Pedido({ p, eu, aoMudar, setErro }) {
         <span style={{ marginLeft: 'auto', fontSize: 18, fontWeight: 800 }}>{fmtMoeda(p.valor_total, p.moeda)}{p.moeda === 'US$' && p.valor_brl ? <span style={{ fontSize: 13, color: COR.suave, fontWeight: 600 }}> · {R(p.valor_brl)}</span> : null}</span>
       </div>
       <div style={{ ...s.aviso, marginTop: 6 }}>
-        {[p.prazo_entrega_dias != null && `entrega em ${p.prazo_entrega_dias} dias`, p.condicao_pagamento, p.frete && `frete ${p.frete}`, `gerado ${fmtData(p.criado_em)} por ${p.comprador || '–'}`,
+        {[p.prazo_entrega_dias != null && `entrega em ${p.prazo_entrega_dias} dias`, p.condicao_pagamento, p.frete && `frete ${p.frete}`, Number(p.valor_desconto) && `desconto ${fmtMoeda(p.valor_desconto, p.moeda)}`, `gerado ${fmtData(p.criado_em)} por ${p.comprador || '–'}`,
           p.aprovado_em && `${p.status === 'reprovado' ? 'reprovado' : 'aprovado'} por ${p.aprovador} em ${fmtData(p.aprovado_em)}`, p.motivo && `motivo: ${p.motivo}`].filter(Boolean).join(' · ')}
       </div>
       {p.status === 'em_aprovacao' && p.cadeia?.length > 0 && (
@@ -948,6 +973,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
           <EtiquetaPrioridade p={sol.prioridade} />
           <Etiqueta texto={TIPO_NOME[sol.tipo]} cor="#2853a8" fundo="#e6efff" />
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <a style={{ ...s.botaoSec, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/solicitacoes/${id}/imprimir`)} title="Solicitação de compra para imprimir ou salvar em PDF">🖨 Imprimir</a>
             {d.acoes.editar && <button type="button" style={s.botaoSec} onClick={() => aoEditar(d)}>Editar</button>}
             {d.acoes.enviar && <button type="button" style={s.botao} onClick={() => acao('enviar')}>Enviar para aprovação</button>}
             {d.acoes.reenviar && <button type="button" style={{ ...s.botaoSec, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail com os botões Aprovar e Reprovar para os aprovadores">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
