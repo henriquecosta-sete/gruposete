@@ -303,7 +303,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   let ultimaAtualizacaoProdutos = 0;
   router.post('/sup/itens/atualizar', logado(async (req, res) => {
     if (!atualizarProdutos) return res.status(501).json({ error: 'Atualização de produtos indisponível aqui.' });
-    if (!F.pode(req.sup, 'solicitacoes', 'incluir') && !F.pode(req.sup, 'solicitacoes', 'editar') && !F.tem(req.sup, 'comprador')) {
+    if (!F.pode(req.sup, 'solicitacoes', 'incluir') && !F.pode(req.sup, 'solicitacoes', 'editar') && !F.tem(req.sup, 'comprador') && !F.pode(req.sup, 'sincronizacao', 'editar')) {
       return res.status(403).json({ error: 'Seu perfil de acesso não abre solicitações.' });
     }
     const espera = 120000 - (Date.now() - ultimaAtualizacaoProdutos);

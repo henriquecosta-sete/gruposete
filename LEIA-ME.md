@@ -282,7 +282,7 @@ inteira: se só parte dos itens for comprada do fornecedor, o desconto continua 
 gerar). **Editar resposta / Ver proposta**: antes de gerar os pedidos o comprador edita a resposta; depois (ou para quem
 não é o comprador) o botão "👁 Ver proposta" abre a mesma janela só para leitura.
 
-**Atualizar produtos** (formulário da solicitação, ao lado da busca de itens e quando a busca não acha nada): traz da
+**Atualizar produtos** (no topo da tela Suprimentos, ao lado de "Sincronizar agora", e no formulário da solicitação, junto da busca de itens): traz da
 SSCrop só o cadastro de produtos (`/debt_credit_types`) e as unidades, sem a sincronização inteira (cerca de 1 minuto),
 para o item cadastrado hoje aparecer na busca. No plano grátis do Vercel o agendamento automático roda uma vez por dia;
 este botão cobre o resto. Quem abre ou edita solicitação (ou o comprador); no máximo uma vez a cada 2 minutos.

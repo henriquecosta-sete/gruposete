@@ -130,7 +130,9 @@ export default function Suprimentos() {
 
   return (
     <div style={s.pagina}>
-      <TopoTela titulo="Suprimentos" descricao="Fluxo de compras: solicitação, aprovação, cotação, pedido, recebimento e envio ao destino" sync={sync} />
+      <TopoTela titulo="Suprimentos" descricao="Fluxo de compras: solicitação, aprovação, cotação, pedido, recebimento e envio ao destino" sync={sync}
+        extra={(temPerm(eu, 'solicitacoes.incluir') || temPerm(eu, 'solicitacoes.editar') || temPerm(eu, 'sincronizacao.editar') || (eu.papeis || []).includes('comprador'))
+          && <AtualizarProdutos />} />
       {erro && <div style={s.erro}>{erro}</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 18, flexWrap: 'wrap' }}>
         <button type="button" style={estiloAba(aba === 'fluxo')} onClick={() => { setAba('fluxo'); setAberta(null); setEditando(null); }}>Fluxo</button>
@@ -199,3 +201,25 @@ export default function Suprimentos() {
     </div>
   );
 }
+
+/** "Atualizar produtos": traz da SSCrop só o cadastro de produtos e unidades (o item cadastrado agora aparece na busca). */
+function AtualizarProdutos() {
+  const [st, setSt] = useState(null);
+  const atualizar = async () => {
+    setSt({ ocupado: true });
+    try {
+      const r = await postar('/itens/atualizar');
+      setSt({ msg: r.recente ? 'Já atualizado há pouco' : `${r.produtos} produtos atualizados` });
+    } catch (e) { setSt({ msg: e.message, erro: true }); }
+  };
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+      {st?.msg && <span style={{ fontSize: 13, color: st.erro ? '#b3261e' : COR.suave }}>{st.msg}</span>}
+      <button type="button" style={{ ...s.botaoSec, display: 'inline-flex', alignItems: 'center', gap: 8, opacity: st?.ocupado ? 0.7 : 1 }} disabled={st?.ocupado}
+        onClick={atualizar} title="Traz da SSCrop os produtos cadastrados depois da última sincronização (cerca de 1 minuto)">
+        {st?.ocupado ? 'Atualizando produtos…' : '↻ Atualizar produtos'}
+      </button>
+    </span>
+  );
+}
+

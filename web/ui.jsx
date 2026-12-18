@@ -108,7 +108,7 @@ export function useSincronizacao() {
 }
 
 /** Título da tela, descrição com a última sincronização, botão de sincronizar e avisos de falha. */
-export function TopoTela({ titulo, descricao, sync }) {
+export function TopoTela({ titulo, descricao, sync, extra = null }) {
   const { status, ultima, falhas, sincronizar, erro } = sync;
   return (
     <>
@@ -120,13 +120,16 @@ export function TopoTela({ titulo, descricao, sync }) {
             {status?.em_andamento ? ' · sincronizando…' : ''}
           </div>
         </div>
-        {status?.pode_sincronizar && (
-          <button type="button" style={{ ...s.botao, display: 'inline-flex', alignItems: 'center', gap: 8, opacity: status?.em_andamento ? 0.7 : 1 }}
-            onClick={sincronizar} disabled={status?.em_andamento}>
-            <Icone nome="sincronizar" tamanho={16} />
-            {status?.em_andamento ? 'Sincronizando…' : 'Sincronizar agora'}
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {extra}
+          {status?.pode_sincronizar && (
+            <button type="button" style={{ ...s.botao, display: 'inline-flex', alignItems: 'center', gap: 8, opacity: status?.em_andamento ? 0.7 : 1 }}
+              onClick={sincronizar} disabled={status?.em_andamento}>
+              <Icone nome="sincronizar" tamanho={16} />
+              {status?.em_andamento ? 'Sincronizando…' : 'Sincronizar agora'}
+            </button>
+          )}
+        </div>
       </div>
       {falhas.length > 0 && (
         <div style={s.erro}>Falha na última sincronização de: {falhas.map((f) => f.recurso).join(', ')}. {falhas[0].erro}</div>
