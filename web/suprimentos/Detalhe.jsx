@@ -380,7 +380,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
     } catch (x) { setErro(x.message); } finally { setSalvando(false); }
   };
   return (
-    <Janela titulo={`${somenteLer ? 'Proposta lançada' : 'Resposta'} de ${f.nome}`} subtitulo={somenteLer ? `Somente leitura: ${d.cotacao.status === 'fechada' ? 'os pedidos já foram gerados' : 'só o comprador da solicitação edita'}.${f.respondido_em ? ` Lançada em ${fmtData(f.respondido_em)}.` : ''}` : 'Planilha do portal (.xlsx): os preços e as condições entram sozinhos. PDF do fornecedor: os preços são lidos e cada item é ligado ao nosso (confira os vínculos; ficam salvos para a próxima cotação dele). Outro arquivo: fica anexado e os preços são digitados aqui.'} largura={1100} aoFechar={aoFechar}>
+    <Janela titulo={`${somenteLer ? 'Proposta lançada' : 'Resposta'} de ${f.nome}`} subtitulo={somenteLer ? `Somente leitura: ${d.cotacao.status === 'fechada' ? 'os pedidos já foram gerados' : 'só o comprador da solicitação edita'}.${f.respondido_em ? ` Lançada em ${fmtData(f.respondido_em)}.` : ''}` : 'Planilha do portal (.xlsx): os preços e as condições entram sozinhos. PDF do fornecedor: os preços são lidos e cada item é ligado ao nosso (confira os vínculos; ficam salvos para a próxima cotação dele). Outro arquivo: fica anexado e os preços são digitados aqui.'} largura={1240} aoFechar={aoFechar}>
       {erro && <div style={s.erro}>{erro}</div>}
       {ok && <div style={{ ...s.erro, background: COR.verdeClaro, color: COR.verdeForte }}>{ok}</div>}
       {!somenteLer && (
@@ -407,8 +407,9 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
         </div>
       )}
       <fieldset disabled={somenteLer} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <div style={{ overflowX: 'auto' }}>
       <table style={s.tabela}>
-        <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor (PDF)</th>}<th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right' }}>Preço unitário ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+        <thead><tr><th style={{ ...s.th, width: 28 }}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor ({pdf.pela_ia ? 'arquivo' : 'PDF'})</th>}<th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Preço unit. ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
           {d.itens.map((i) => {
             const naoTem = precos[i.ordem].situacao === 'nao_tem';
@@ -416,33 +417,37 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
             const mudar = (k, v) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], [k]: v } }));
             const emb = !naoTem ? precos[i.ordem].emb : null;
             const colunas = 7 + (pdf?.itens?.length > 0 ? 1 : 0);
+            const tdL = { ...tdM, ...(emb ? { borderBottom: 0, paddingBottom: 6 } : {}) }; // com a faixa da conta embaixo, a linha não fecha
             const fundo = pdf?.itens?.length && (vinc[i.ordem] == null || pdf.vinculos?.[i.ordem]?.como === 'sugestao') ? '#fffaf0' : undefined;
             return (
               <React.Fragment key={i.ordem}>
               <tr style={{ background: fundo }}>
-                <td style={{ ...tdM, ...(emb ? { borderBottom: 0 } : {}) }}>{i.ordem}</td>
-                <td style={{ ...tdM, minWidth: 150, ...(emb ? { borderBottom: 0 } : {}) }}>{i.descricao}<ObsItem t={i.observacao} /></td>
+                <td style={tdL}>{i.ordem}</td>
+                <td style={{ ...tdL, minWidth: 170 }}>{i.descricao}<ObsItem t={i.observacao} /></td>
                 {pdf?.itens?.length > 0 && (
-                  <td style={{ ...tdM, minWidth: 260 }}>
-                    <select style={{ ...entrada, width: '100%', fontSize: 13 }} value={vinc[i.ordem] ?? ''} onChange={(e) => vincular(i.ordem, e.target.value)}>
+                  <td style={{ ...tdL, minWidth: 280, maxWidth: 360 }}>
+                    <select title={vinc[i.ordem] != null ? [pdf.itens[vinc[i.ordem]]?.codigo, pdf.itens[vinc[i.ordem]]?.descricao].filter(Boolean).join(' · ') : ''} style={{ ...entrada, width: '100%', fontSize: 13 }} value={vinc[i.ordem] ?? ''} onChange={(e) => vincular(i.ordem, e.target.value)}>
                       <option value="">— sem vínculo (não cotado) —</option>
                       {pdf.itens.map((l, k) => {
                         const outro = Object.entries(vinc).find(([o, j]) => j === k && Number(o) !== i.ordem);
                         return <option key={k} value={k}>{[l.codigo, l.descricao].filter(Boolean).join(' · ')} — {fmtNum(l.quantidade, Number.isInteger(Number(l.quantidade)) ? 0 : 2)} {l.unidade || ''} × {fmtMoeda(l.preco_unitario, cond.moeda)}{outro ? ` (no item ${outro[0]})` : ''}</option>;
                       })}
                     </select>
+                    {vinc[i.ordem] != null && pdf.itens[vinc[i.ordem]] && (() => { const l = pdf.itens[vinc[i.ordem]]; return (
+                      <div style={{ fontSize: 12, color: COR.suave, marginTop: 4, lineHeight: 1.35 }}>{l.descricao} · {fmtNum(l.quantidade, Number.isInteger(Number(l.quantidade)) ? 0 : 2)} {l.unidade || ''} × {fmtMoeda(l.preco_unitario, cond.moeda)}</div>
+                    ); })()}
                     <EtiquetaVinculo v={pdf.vinculos?.[i.ordem]} ligado={vinc[i.ordem] != null} />
                   </td>
                 )}
-                <td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
-                <td style={tdM}>
+                <td style={{ ...tdL, ...s.num, whiteSpace: 'nowrap' }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
+                <td style={tdL}>
                   <select style={{ ...entrada, width: 110 }} value={precos[i.ordem].situacao} onChange={(e) => mudar('situacao', e.target.value)}>
                     <option value="">Cotado</option><option value="nao_tem">Não tem</option><option value="similar">Similar</option>
                   </select>
                 </td>
-                <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} /></td>
-                <td style={{ ...tdM, minWidth: 190 }}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
-                <td style={{ ...tdM, ...s.num }}>{naoTem ? 'não tem' : pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
+                <td style={tdL}><input style={{ ...entrada, width: 120, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} /></td>
+                <td style={{ ...tdL, minWidth: 200 }}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
+                <td style={{ ...tdL, ...s.num, whiteSpace: 'nowrap' }}>{naoTem ? 'não tem' : pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
               </tr>
               {emb && <tr style={{ background: fundo }}><td style={{ ...tdM, paddingTop: 0 }} /><td colSpan={colunas - 1} style={{ ...tdM, paddingTop: 0 }}><ContaItem e={emb} i={i} moeda={cond.moeda} /></td></tr>}
               </React.Fragment>
@@ -450,6 +455,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
           })}
         </tbody>
       </table>
+      </div>
       {pdf?.itens?.length > 0 && (() => {
         const usadas = new Set(Object.values(vinc));
         const sobra = pdf.itens.filter((_, k) => !usadas.has(k));
