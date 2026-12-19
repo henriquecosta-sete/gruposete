@@ -17,7 +17,7 @@ export const PRIORIDADE_COR = {
   urgente: { fundo: '#fdecea', texto: COR.vermelho },
 };
 export const PRIORIDADE_NOME = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
-export const TIPO_NOME = { aplicacao: 'Aplicação direta', estoque: 'Estoque' };
+export const TIPO_NOME = { aplicacao: 'Aplicação direta', estoque: 'Estoque', servico: 'Serviço' };
 export const STATUS_PEDIDO = {
   em_aprovacao: ['Em aprovação', '#9a5800', '#fff1dc'], aprovado: ['Aprovado · aguardando NF', '#2853a8', '#e6efff'],
   reprovado: ['Reprovado', COR.vermelho, '#fdecea'], faturado: ['NF anexada', COR.verdeForte, COR.verdeClaro], cancelado: ['Cancelado', COR.suave, COR.trilha],

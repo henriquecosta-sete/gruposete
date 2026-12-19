@@ -63,8 +63,14 @@ const TIPO_MAQUINA = { M: 'Máquina', I: 'Implemento', C: 'Veículo', O: 'Outros
 const camposMaquina = (m) => (m ? [['Código (imobilizado)', m.codigo], ['Descrição', m.descricao], ['Tipo', TIPO_MAQUINA[m.tipo_maquina] || m.tipo_maquina],
   ['Marca / observação', m.marca], ['Chassi / placa', m.chassi], ['Ano de fabricação', m.ano_fabricacao]].filter(([, v]) => v != null && v !== '') : []);
 /** Quadro do equipamento (aplicação direta) nas páginas para imprimir. */
-const quadroMaquina = (m) => (m ? `<div class="maq"><div class="maq-t">Equipamento · aplicação direta</div><div class="maq-g">${camposMaquina(m)
-  .map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('')}</div></div>` : '');
+/** Quadro da máquina nos impressos; sol de serviço: título "serviço" e as horas da máquina (horímetro). */
+const quadroMaquina = (m, sol = null) => {
+  if (!m) return '';
+  const serv = sol && sol.tipo === 'servico';
+  const campos = [...camposMaquina(m), ...(serv && sol.horimetro != null ? [['Horas da máquina', `${fmtBr(sol.horimetro, 1)} h`]] : [])];
+  return `<div class="maq"><div class="maq-t">${serv ? 'Equipamento · serviço' : 'Equipamento · aplicação direta'}</div><div class="maq-g">${campos
+    .map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('')}</div></div>`;
+};
 /** Observação do item (solicitação) e a geral, nos impressos de todas as etapas. */
 const obsItem = (t) => (t ? `<div style="font-size:11px;color:#7a4600;font-style:italic;margin-top:2px">obs.: ${esc(t)}</div>` : '');
 const obsGeral = (t) => (t ? `<div style="font-size:12.5px;margin:0 0 10px;padding:6px 10px;background:#fff8e1;border-left:3px solid #e0a800;border-radius:4px"><b>Observação da solicitação:</b> ${esc(t)}</div>` : '');
@@ -295,7 +301,11 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
   router.get('/sup/cadastros', logado(async (req, res) => {
     res.json({ ...(await repo.cadastros()), papeis: F.PAPEIS, prioridades: F.PRIORIDADES, prioridades_escolha: F.PRIORIDADES_ESCOLHA, tipos: F.TIPOS, etapas: F.ETAPAS, dolar: await repo.dolarPtax() });
   }));
-  router.get('/sup/itens', logado(async (req, res) => res.json({ itens: await repo.itensSscrop(String(req.query.q || '').slice(0, 60)) })));
+  router.get('/sup/itens', logado(async (req, res) => {
+    const t = String(req.query.q || '').slice(0, 60);
+    // serviço: só a categoria Serviços da SSCrop (sem texto, a lista toda)
+    res.json({ itens: req.query.servico ? await repo.servicosSscrop(t) : await repo.itensSscrop(t) });
+  }));
   /**
    * "Atualizar produtos": busca na SSCrop só o cadastro de produtos e as unidades (o produto cadastrado hoje aparece
    * na busca sem esperar a sincronização do dia). Quem abre ou edita solicitação; no máximo uma vez a cada 2 minutos.
@@ -450,7 +460,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       excluir: !peds.some((p) => ['aprovado', 'faturado'].includes(p.status))
         && (F.tem(u, 'admin') || (dono && ['rascunho', 'em_aprovacao', 'reprovada'].includes(s.status))) && F.pode(u, 'solicitacoes', 'excluir'),
       reenviar: s.status === 'em_aprovacao' && (dono || F.tem(u, 'admin')),
-      cotar: s.status === 'aprovada' && !cot && F.compradorPode(u, s.comprador_id),
+      cotar: s.status === 'aprovada' && !cot && s.tipo !== 'servico' && F.compradorPode(u, s.comprador_id),
+      // serviço feito: o comprador lança o pedido (sem cotação), que vai para a aprovação por alçada
+      pedido_servico: s.tipo === 'servico' && ['aprovada', 'em_pedido'].includes(s.status) && etapa === 'servico' && F.compradorPode(u, s.comprador_id),
       comprar: Boolean(cot) && F.compradorPode(u, s.comprador_id),
       trocar_comprador: ['aprovada', 'em_cotacao', 'em_pedido'].includes(s.status) && F.tem(u, 'gestor_compras'),
     };
@@ -476,13 +488,22 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     if (!F.pode(req.sup, 'solicitacoes', b.id ? 'editar' : 'incluir')) return res.status(403).json({ error: b.id ? 'Seu perfil de acesso não edita solicitações.' : 'Seu perfil de acesso não abre solicitações.' });
     // Normal ou urgente; na edição, a antiga (baixa/alta) pode ficar como estava.
     const prioridadeOk = F.PRIORIDADES_ESCOLHA.includes(b.prioridade) || (b.id && b.prioridade in F.PRIORIDADES);
-    if (!(b.tipo in F.TIPOS) || !prioridadeOk) return res.status(400).json({ error: 'Informe o tipo (aplicação direta ou estoque) e a prioridade (normal ou urgente).' });
+    if (!(b.tipo in F.TIPOS) || !prioridadeOk) return res.status(400).json({ error: 'Informe o tipo (aplicação direta, estoque ou serviço) e a prioridade (normal ou urgente).' });
+    const servico = b.tipo === 'servico';
+    const horimetro = servico ? numBr(b.horimetro) : null;
+    if (servico && !b.imobilizado_id) return res.status(400).json({ error: 'Serviço: escolha a máquina onde o serviço será feito.' });
+    if (servico && !(horimetro >= 0 && String(b.horimetro ?? '').trim() !== '')) return res.status(400).json({ error: 'Serviço: informe as horas da máquina (horímetro).' });
     if (b.necessidade_em && !DATA.test(b.necessidade_em)) return res.status(400).json({ error: 'Data de necessidade inválida.' });
     const itens = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ item_id: Number(i.item_id) || null, codigo: txt(i.codigo, 40), descricao: txt(i.descricao),
       unidade: txt(i.unidade, 20), quantidade: numBr(i.quantidade), observacao: txt(i.observacao, 500) })).filter((i) => i.descricao);
     if (!itens.length) return res.status(400).json({ error: 'Inclua pelo menos um item.' });
     if (itens.some((i) => !(i.quantidade > 0))) return res.status(400).json({ error: 'Informe a quantidade de todos os itens.' });
     if (itens.length > 200) return res.status(400).json({ error: 'No máximo 200 itens por solicitação.' });
+    if (servico) {
+      // serviço: só itens da categoria Serviços da SSCrop (sem item livre)
+      const ok = new Set((await repo.servicosSscrop('', 1000)).map((x) => Number(x.id)));
+      if (itens.some((i) => !ok.has(Number(i.item_id)))) return res.status(400).json({ error: 'Serviço: use só os itens da categoria Serviços da SSCrop.' });
+    }
     if (b.enviar) {
       // quem envia é sempre o solicitante: na edição, o dono da solicitação
       const dono = b.id ? (await repo.solicitacoes.obter(String(b.id)))?.solicitante_id : req.sup.id;
@@ -491,7 +512,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     }
     const cab = { tipo: b.tipo, prioridade: b.prioridade, fazenda_id: Number(b.fazenda_id) || null, safra_id: Number(b.safra_id) || null,
       ponto_estoque_id: b.tipo === 'estoque' ? Number(b.ponto_estoque_id) || null : null, necessidade_em: b.necessidade_em || null, observacao: txt(b.observacao, 2000),
-      imobilizado_id: null, imobilizado_codigo: null, imobilizado_descricao: null };
+      imobilizado_id: null, imobilizado_codigo: null, imobilizado_descricao: null, horimetro };
     // o imobilizado (máquina) do cadastro da SSCrop; guarda código e descrição do momento. Aplicação direta: onde será
     // aplicado; estoque: opcional, a máquina de uso (vai para a cotação, o mapa, o pedido e o romaneio do mesmo jeito)
     if (b.imobilizado_id) {
@@ -562,6 +583,46 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     if (sol && !F.compradorPode(req.sup, sol.comprador_id)) { res.status(403).json({ error: `Esta compra está com ${sol.comprador}. Peça ao gestor de compras para trocar o comprador.` }); return null; }
     return c;
   };
+  /**
+   * Serviço feito: o comprador lança o pedido da solicitação de serviço (sem cotação): prestador, valor de cada serviço
+   * e, se quiser, o arquivo (nota, OS, orçamento). Vai para a aprovação por alçada, como os pedidos da cotação; não tem
+   * recebimento (a comprovação é o pedido e a nota, ligada em Pedidos aprovados).
+   */
+  router.post('/sup/solicitacoes/:id/pedido-servico', logado(async (req, res) => {
+    const d = await detalhe(req.params.id, req.sup);
+    if (!d) return res.status(404).json({ error: 'Solicitação não encontrada.' });
+    if (!d.acoes.pedido_servico) return res.status(409).json({ error: 'Só o comprador da solicitação de serviço aprovada, sem pedido em andamento, lança o pedido.' });
+    const b = req.body || {};
+    const fornecedor = txt(b.fornecedor);
+    if (!fornecedor) return res.status(400).json({ error: 'Informe o prestador do serviço.' });
+    const sol = d.solicitacao;
+    const itens = d.itens.filter((it) => !it.situacao);
+    const valores = new Map((Array.isArray(b.itens) ? b.itens : []).map((x) => [Number(x.ordem), numBr(x.preco_unitario)]));
+    if (itens.some((it) => !(valores.get(it.ordem) > 0))) return res.status(400).json({ error: 'Informe o valor de cada serviço.' });
+    let buf = null;
+    if (b.arquivo && b.arquivo.base64) {
+      buf = Buffer.from(String(b.arquivo.base64), 'base64');
+      if (buf.length > MAX_ARQUIVO) return res.status(413).json({ error: 'Arquivo acima de 10 MB.' });
+    }
+    const total = itens.reduce((t, it) => t + valores.get(it.ordem) * Number(it.quantidade), 0);
+    const primeiroAprovador = (await repo.usuarios.porId(sol.solicitante_id))?.aprovador_ped_id || null;
+    const pid = await repo.pedidos.criar({ solicitacao_id: sol.id, fornecedor, documento: txt(b.documento, 20), moeda: 'R$', valor_total: F.arred(total), valor_brl: F.arred(total),
+      condicao_pagamento: txt(b.condicao_pagamento, 255), observacao: txt(b.observacao, 1000), tipo: 'servico', imobilizado_id: sol.imobilizado_id,
+      imobilizado_codigo: sol.imobilizado_codigo, imobilizado_descricao: sol.imobilizado_descricao, fazenda_id: sol.fazenda_id,
+      status: 'em_aprovacao', criado_por: req.sup.id, aprovador_atual_id: primeiroAprovador },
+    itens.map((it) => ({ item_id: it.item_id, codigo: it.codigo, descricao: it.descricao, unidade: it.unidade, quantidade: it.quantidade,
+      preco_unitario: valores.get(it.ordem), observacao: it.observacao || null })));
+    if (buf) {
+      await repo.anexos.criar({ entidade: 'pedido', entidade_id: pid, nome: txt(b.arquivo.nome) || 'comprovante', tipo: txt(b.arquivo.tipo, 120), tamanho: buf.length,
+        conteudo: buf.toString('base64'), enviado_por: req.sup.id });
+    }
+    await repo.solicitacoes.atualizar(sol.id, { status: 'em_pedido', comprador_id: sol.comprador_id || req.sup.id });
+    const p = await repo.pedidos.obter(pid);
+    await repo.historico.add(sol.id, 'aprovacao_pedido', `Serviço feito: pedido ${F.numeroFmt('PC', p.numero)} lançado (${fornecedor}, R$ ${fmtBr(total)})${buf ? ' com arquivo' : ''}`, req.sup, txt(b.observacao, 1000));
+    await notificarAprovacao(req, 'pedido', pid);
+    return res.json({ ok: true, id: pid, codigo: F.numeroFmt('PC', p.numero) });
+  }));
+
   router.post('/sup/solicitacoes/:id/cotacao', logado(async (req, res) => {
     const d = await detalhe(req.params.id, req.sup);
     if (!d || !d.acoes.cotar) return res.status(409).json({ error: 'A solicitação precisa estar aprovada e sem cotação.' });
@@ -701,7 +762,7 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
       <td class="n">${fmtBr(it.quantidade, 2)}</td><td class="campo"></td><td class="campo"></td><td class="campo"></td></tr>`).join('');
     res.type('html').send(pagina(`Cotação ${F.numeroFmt('CT', c.numero)}`, `<h1>Solicitação de cotação ${F.numeroFmt('CT', c.numero)}</h1>
 <div class="sub">Grupo Sete · para <b>${esc(f.nome)}</b>${c.prazo_resposta ? ` · responder até <b>${dataBr(c.prazo_resposta)}</b>` : ''} · referência ${F.numeroFmt('SC', s.numero)}${s.necessidade_em ? ` · necessidade ${dataBr(s.necessidade_em)}` : ''}</div>
-${quadroMaquina(maq)}${obsGeral(s.observacao)}
+${quadroMaquina(maq, s)}${obsGeral(s.observacao)}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th>Preço unitário</th><th>Total</th><th>Marca / obs.</th></tr></thead><tbody>${linhas}</tbody></table>
 <div class="grade"><div><b>Moeda</b>________</div><div><b>Prazo de entrega (dias)</b>________</div><div><b>Condição de pagamento</b>________________</div>
 <div><b>Frete (CIF/FOB)</b>________</div><div><b>Valor do frete</b>________</div><div><b>Desconto (valor)</b>________</div><div><b>Validade da proposta</b>________</div></div>`));
@@ -736,7 +797,7 @@ ${quadroMaquina(maq)}${obsGeral(s.observacao)}
       s.comprador && ['Comprador', s.comprador]].filter(Boolean);
     const linhas = itens.map((it) => `<tr${it.situacao ? ' style="color:#8a948d"' : ''}><td>${it.ordem}</td><td>${esc(it.codigo || it.item_id || '')}</td><td>${esc(it.descricao)}${obsItem(it.observacao)}</td>
       <td>${esc(it.unidade || '')}</td><td class="n">${fmtBr(it.quantidade, 2)}</td><td>${it.situacao ? `${esc(SITUACAO_ITEM[it.situacao] || it.situacao)}${it.situacao_motivo ? ` · ${esc(it.situacao_motivo)}` : ''}` : 'na compra'}</td></tr>`).join('');
-    const maqHtml = maq ? quadroMaquina(maq).replace('Equipamento · aplicação direta', s.tipo === 'aplicacao' ? 'Equipamento · aplicação direta' : 'Máquina de uso') : '';
+    const maqHtml = maq ? quadroMaquina(maq, s).replace('Equipamento · aplicação direta', s.tipo === 'aplicacao' ? 'Equipamento · aplicação direta' : 'Máquina de uso') : '';
     const obsApr = s.aprovacao_obs && decidida && s.status !== 'reprovada'
       ? `<div style="font-size:12.5px;margin:0 0 10px;padding:6px 10px;background:#eef3ff;border-left:3px solid #2853a8;border-radius:4px"><b>Observação do aprovador${s.aprovador ? ` (${esc(s.aprovador)})` : ''}:</b> ${esc(s.aprovacao_obs)}</div>` : '';
     const motivo = s.status === 'reprovada' && s.motivo ? `<div style="font-size:12.5px;margin:0 0 10px;padding:6px 10px;background:#fdecea;border-left:3px solid #b3261e;border-radius:4px"><b>Motivo da reprovação:</b> ${esc(s.motivo)}</div>` : '';
@@ -1240,7 +1301,8 @@ ${mapa.fora.length ? `<div class="fora"><b>Itens fora da compra:</b> ${mapa.fora
       if (!s.imobilizado_id && !s.imobilizado_codigo && !s.imobilizado_descricao) return null;
       const m = (s.imobilizado_id && (await repo.maquina(s.imobilizado_id))) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao };
       return { rotulo: 'Equipamento', valor: m.descricao || m.codigo || '–', largo: true,
-        extra: [m.descricao && m.codigo, TIPO_MAQUINA[m.tipo_maquina] || m.tipo_maquina, m.marca, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') };
+        extra: [m.descricao && m.codigo, TIPO_MAQUINA[m.tipo_maquina] || m.tipo_maquina, m.marca, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`,
+          s.tipo === 'servico' && s.horimetro != null && `horas da máquina ${fmtBr(s.horimetro, 1)} h`].filter(Boolean).join(' · ') };
     };
     if (tipo === 'solicitacao') {
       const [s, itens, c] = await Promise.all([repo.solicitacoes.obter(alvoId), repo.solicitacoes.itens(alvoId), cadP]);
@@ -1656,7 +1718,7 @@ if (AUTO) decidirAoAbrir();
     res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `${cabecalhoFaturamento(fat)}<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
 <div class="sub">${fat ? '' : 'Grupo Sete · '}fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · ${s0 ? `referência ${F.numeroFmt('SC', s.numero)}` : `pedido direto${resp ? ` · responsável pela compra: <b>${esc(resp.nome)}</b>` : ''}`}</div>
 ${!s0 && p.observacao ? `<div class="sub">${esc(p.observacao)}</div>` : ''}
-${quadroMaquina(maqPed)}${s0 ? obsGeral(s0.observacao) : ''}
+${quadroMaquina(maqPed, s0)}${s0 ? obsGeral(s0.observacao) : ''}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th class="n">Preço unitário</th><th class="n">Total</th></tr></thead><tbody>${linhas}
 ${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
 ${Number(p.valor_desconto) ? `<tr><td colspan="6">Desconto</td><td class="n">− ${p.moeda} ${fmtBr(p.valor_desconto)}</td></tr>` : ''}
@@ -1876,7 +1938,8 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   }
   /** Pedidos aprovados com itens, saldos (recebido, no CD, enviado, entregue), recebimentos e destino. */
   async function montarLogistica(filtroSolicitacao = null, filtroPedido = null) {
-    let peds = [...(filtroPedido ? [] : await repo.pedidos.aprovados()), ...(filtroSolicitacao ? [] : await repo.pedidos.diretos())];
+    // serviço não tem recebimento nem romaneio: fica fora da logística
+    let peds = [...(filtroPedido ? [] : await repo.pedidos.aprovados()), ...(filtroSolicitacao ? [] : await repo.pedidos.diretos())].filter((p) => p.tipo !== 'servico');
     if (filtroSolicitacao) peds = peds.filter((p) => p.solicitacao_id === filtroSolicitacao);
     if (filtroPedido) peds = peds.filter((p) => p.id === filtroPedido);
     const ids = peds.map((p) => p.id);

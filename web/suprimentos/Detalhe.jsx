@@ -48,7 +48,8 @@ function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
     ['Local de uso', nome('fazendas', sol.fazenda_id) || '–'],
     sol.safra_id && ['Safra', nome('safras', sol.safra_id)],
     sol.tipo === 'estoque' && ['Ponto de estoque', nome('pontos_estoque', sol.ponto_estoque_id) || '–'],
-    (sol.tipo === 'aplicacao' || imobilizado) && [sol.tipo === 'aplicacao' ? 'Equipamento' : 'Máquina de uso', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
+    (sol.tipo === 'aplicacao' || sol.tipo === 'servico' || imobilizado) && [sol.tipo === 'estoque' ? 'Máquina de uso' : 'Equipamento', imobilizado ? [imobilizado.codigo, imobilizado.descricao].filter(Boolean).join(' · ') : '–'],
+    sol.tipo === 'servico' && ['Horas da máquina', sol.horimetro != null ? `${fmtNum(sol.horimetro, 1)} h` : '–'],
     ['Necessário até', sol.necessidade_em ? fmtData(sol.necessidade_em) : '–'],
     ['Solicitante', sol.solicitante || '–'],
     sol.aprovador_vinculado && ['Aprovador', sol.aprovador_vinculado.nome],
@@ -112,6 +113,7 @@ function ProximoPasso({ d }) {
     rascunho: ['Rascunho', 'Revise os itens e envie para aprovação.'],
     aprovacao: ['Aguardando aprovação', 'Quem aprova solicitações precisa aprovar ou reprovar.'],
     cotar: ['Aprovada', 'Comprador: abra a cotação para chamar os fornecedores.'],
+    servico: ['Serviço aprovado', 'Depois do serviço feito, o comprador lança o pedido (prestador e valor) abaixo; ele vai para a aprovação. A nota é ligada em “Pedidos aprovados”.'],
     cotacao: ['Em cotação', c && c.fornecedores.length ? `Envie a planilha ou o PDF aos fornecedores e registre as respostas (${resp} de ${c.fornecedores.length} responderam). O mapa abre quando todos responderem.` : 'Inclua os fornecedores que vão receber a cotação.'],
     mapa: ['Mapa de cotações', `${resp} proposta(s) recebida(s). Compare no mapa, escolha o fornecedor de cada item e gere os pedidos.`],
     aprovacao_pedido: ['Aprovação do pedido', `${emAprov.map((p) => `${p.codigo} (${p.fornecedor}, ${R(p.valor_brl)})`).join('; ')} aguardando quem tem alçada.`],
@@ -133,7 +135,81 @@ function ProximoPasso({ d }) {
   );
 }
 
-const ORDEM_ETAPA = ['rascunho', 'aprovacao', 'cotar', 'cotacao', 'mapa', 'aprovacao_pedido', 'concluida'];
+const ORDEM_ETAPA = ['rascunho', 'aprovacao', 'cotar', 'servico', 'cotacao', 'mapa', 'aprovacao_pedido', 'concluida'];
+/** Etapas da trilha: o serviço não passa por cotação; a compra não tem a etapa do serviço. */
+const ETAPAS_SERVICO = ['rascunho', 'aprovacao', 'servico', 'aprovacao_pedido', 'concluida'];
+const etapasDoTipo = (etapas, tipo) => etapas.filter((e) => (tipo === 'servico' ? ETAPAS_SERVICO.includes(e.id) : e.id !== 'servico'));
+
+/**
+ * Serviço feito: o comprador lança o pedido da solicitação de serviço (sem cotação). Prestador, valor de cada serviço,
+ * condição de pagamento e, se tiver, o arquivo (nota, OS ou orçamento). O pedido vai para a aprovação por alçada.
+ */
+function PedidoServico({ d, aoMudar, setErro }) {
+  const itens = d.itens.filter((i) => !i.situacao);
+  const [f, setF] = useState({ fornecedor: '', documento: '', condicao_pagamento: '', observacao: '' });
+  const [valores, setValores] = useState(() => Object.fromEntries(itens.map((i) => [i.ordem, ''])));
+  const [arquivo, setArquivo] = useState(null);
+  const [sugest, setSugest] = useState([]);
+  const [salvando, setSalvando] = useState(false);
+  const num = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.')) || 0;
+  const total = itens.reduce((t, i) => t + num(valores[i.ordem]) * Number(i.quantidade), 0);
+  // prestador: os fornecedores já conhecidos (cotações e notas), para não digitar o nome e o CNPJ de novo
+  useEffect(() => {
+    const t = f.fornecedor.trim();
+    if (t.length < 2) { setSugest([]); return undefined; }
+    const h = setTimeout(() => sup(`/fornecedores?q=${encodeURIComponent(t)}`).then((r) => setSugest((r.fornecedores || []).slice(0, 8))).catch(() => setSugest([])), 250);
+    return () => clearTimeout(h);
+  }, [f.fornecedor]);
+  const escolherArq = async (e) => { const a = e.target.files[0]; e.target.value = ''; if (a) setArquivo(await lerArquivo(a)); };
+  const lancar = async () => {
+    setErro(''); setSalvando(true);
+    try {
+      const r = await postar(`/solicitacoes/${d.solicitacao.id}/pedido-servico`, { ...f, arquivo, itens: itens.map((i) => ({ ordem: i.ordem, preco_unitario: valores[i.ordem] })) });
+      window.alert(`Pedido ${r.codigo} lançado e enviado para aprovação.`);
+      aoMudar();
+    } catch (x) { setErro(x.message); } finally { setSalvando(false); }
+  };
+  const campo = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, fontWeight: 700, color: COR.suave, textTransform: 'uppercase', letterSpacing: '.04em' };
+  return (
+    <Secao n={2} titulo="Pedido do serviço" estado="atual" aberta resumo="Serviço feito: lance o pedido com o prestador e o valor">
+      <div style={{ ...s.aviso, marginBottom: 12 }}>Lance depois do serviço feito. O pedido vai para a aprovação por alçada; aprovado, a nota fiscal do serviço é ligada em “Pedidos aprovados”. Serviço não tem recebimento nem romaneio.</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, marginBottom: 14 }}>
+        <label style={{ ...campo, position: 'relative' }}>Prestador do serviço
+          <input style={entrada} value={f.fornecedor} onChange={(e) => setF({ ...f, fornecedor: e.target.value })} placeholder="nome ou CNPJ" />
+          {sugest.length > 0 && !sugest.some((x) => x.nome === f.fornecedor) && (
+            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 20, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 10, boxShadow: '0 10px 24px rgba(0,0,0,.12)', textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
+              {sugest.map((x) => <button key={`${x.nome}|${x.documento}`} type="button" onClick={() => { setF({ ...f, fornecedor: x.nome, documento: x.documento || f.documento }); setSugest([]); }}
+                style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 0, borderBottom: `1px solid ${COR.linha}`, background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13.5, color: COR.texto }}>
+                {x.nome}<span style={{ color: COR.suave }}>{x.documento ? ` · ${x.documento}` : ''}</span></button>)}
+            </div>
+          )}
+        </label>
+        <label style={campo}>CNPJ / CPF<input style={entrada} value={f.documento} onChange={(e) => setF({ ...f, documento: e.target.value })} /></label>
+        <label style={campo}>Condição de pagamento<input style={entrada} value={f.condicao_pagamento} onChange={(e) => setF({ ...f, condicao_pagamento: e.target.value })} placeholder="ex.: 28 dias" /></label>
+      </div>
+      <table style={s.tabela}>
+        <thead><tr><th style={s.th}>#</th><th style={s.th}>Serviço</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={{ ...s.th, textAlign: 'right' }}>Valor unitário (R$)</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+        <tbody>{itens.map((i) => (
+          <tr key={i.ordem}>
+            <td style={tdM}>{i.ordem}</td><td style={tdM}>{i.descricao}<ObsItem t={i.observacao} /></td>
+            <td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
+            <td style={tdM}><input style={{ ...entrada, width: 130, textAlign: 'right', marginLeft: 'auto', display: 'block' }} inputMode="decimal" value={valores[i.ordem]} onChange={(e) => setValores({ ...valores, [i.ordem]: e.target.value })} /></td>
+            <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{num(valores[i.ordem]) ? R(num(valores[i.ordem]) * Number(i.quantidade)) : '–'}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+      <label style={{ ...campo, marginTop: 14 }}>Observação (o que foi feito)
+        <textarea style={{ ...entrada, height: 60, padding: 10, resize: 'vertical' }} value={f.observacao} onChange={(e) => setF({ ...f, observacao: e.target.value })} />
+      </label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
+        <label style={{ ...botaoPeq, cursor: 'pointer' }}>📎 {arquivo ? arquivo.nome : 'Anexar nota, OS ou orçamento (opcional)'}<input type="file" style={{ display: 'none' }} onChange={escolherArq} /></label>
+        {arquivo && <button type="button" style={botaoPeq} onClick={() => setArquivo(null)}>Tirar arquivo</button>}
+        <span style={{ marginLeft: 'auto', fontSize: 15 }}>Total <b>{R(total)}</b></span>
+        <button type="button" style={s.botao} disabled={salvando} onClick={lancar}>{salvando ? 'Lançando…' : 'Lançar pedido e enviar para aprovação'}</button>
+      </div>
+    </Secao>
+  );
+}
 
 function Anexos({ lista, entidade, entidadeId, aoMudar, podeEnviar = true }) {
   const [erro, setErro] = useState('');
@@ -1187,11 +1263,12 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
         </div>
         {d.imobilizado && (
           <div style={{ background: COR.fundo, border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '12px 16px', marginBottom: 18 }}>
-            <div style={{ fontSize: 12, fontWeight: 800, color: COR.verdeForte, marginBottom: 8 }}>IMOBILIZADO · APLICAÇÃO DIRETA</div>
+            <div style={{ fontSize: 12, fontWeight: 800, color: sol.tipo === 'servico' ? '#2853a8' : COR.verdeForte, marginBottom: 8 }}>
+              {sol.tipo === 'servico' ? `IMOBILIZADO · SERVIÇO${sol.horimetro != null ? ` · ${fmtNum(sol.horimetro, 1)} HORAS` : ''}` : 'IMOBILIZADO · APLICAÇÃO DIRETA'}</div>
             <DadosMaquina m={d.imobilizado} />
           </div>
         )}
-        <Trilha etapas={cadastros?.etapas || []} atual={d.etapa} status={sol.status} />
+        <Trilha etapas={etapasDoTipo(cadastros?.etapas || [], sol.tipo)} atual={d.etapa} status={sol.status} />
         <ProximoPasso d={d} />
       </Painel>
 
@@ -1211,6 +1288,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
       </Secao>
 
       {d.cotacao && <Cotacao d={d} eu={eu} aoMudar={recarregar} setErro={setErro} idx={idx} />}
+      {d.acoes.pedido_servico && <PedidoServico d={d} aoMudar={recarregar} setErro={setErro} />}
 
       {d.pedidos.length > 0 && (
         <Secao n={4} titulo="Pedidos de compra" estado={d.etapa === 'concluida' ? 'feita' : 'atual'}

@@ -120,8 +120,9 @@ export default function Suprimentos() {
   if (!sessao) return <div style={s.pagina}>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</div>;
   if (!eu) return <div style={s.pagina}><TopoTela titulo="Suprimentos" descricao="Fluxo de compras" sync={sync} /><Entrar configurar={sessao.configurar} aoEntrar={carregarSessao} /></div>;
 
-  const colunas = (cad?.etapas || painel?.etapas || []).filter((e) => verFim || e.id !== 'concluida');
   const porEtapa = (id) => cards.filter((c) => (c.etapa || (c.status === 'reprovada' ? 'rascunho' : null)) === id);
+  // a coluna do serviço (aguardando o pedido) só aparece quando tem solicitação nela
+  const colunas = (cad?.etapas || painel?.etapas || []).filter((e) => (verFim || e.id !== 'concluida') && (e.id !== 'servico' || porEtapa('servico').length));
   const abertos = (painel?.cards || []).filter((c) => c.etapa && c.etapa !== 'concluida');
   // o que chegou para o usuário (a mesma regra do sino do portal: acao vem do servidor)
   const pendentes = (painel?.cards || []).filter((c) => c.acao);

@@ -174,6 +174,15 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
 
   // --- cadastros da SSCrop
   /** Itens compráveis (insumos, combustíveis e outros estoques), com a categoria e a unidade. */
+  /** Itens da categoria Serviços da SSCrop (solicitação de serviço): sem texto, todos. */
+  const servicosSscrop = (texto = '', limite = 60) => {
+    const t = `%${String(texto).trim().toLowerCase()}%`;
+    return q(`SELECT t.id, t.nome, t.tipo_sistema, t.fabricante, c.nome AS categoria, COALESCE(un.sigla, 'SV') AS unidade, un.nome AS unidade_nome
+      FROM sscrop_tipos_despesa t JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id LEFT JOIN sscrop_unidades un ON un.id = t.unidade_id
+      WHERE t.excluido_em IS NULL AND t.e_categoria = 0 AND t.ativo = 1 AND c.excluido_em IS NULL AND LOWER(c.nome) LIKE 'servi%'
+        AND (LOWER(t.nome) LIKE ? OR CAST(t.id AS ${dialeto === 'postgres' ? 'VARCHAR(20)' : 'CHAR(20)'}) = ?)
+      ORDER BY t.nome LIMIT ${Number(limite) || 60}`, [t, String(texto).trim()]);
+  };
   const itensSscrop = (texto = '', limite = 40) => {
     const t = `%${String(texto).trim().toLowerCase()}%`;
     return q(`SELECT t.id, t.nome, t.tipo_sistema, t.fabricante, c.nome AS categoria, un.sigla AS unidade, un.nome AS unidade_nome
@@ -481,7 +490,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return r[0] || null;
   }
 
-  return { q, perfis, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota, historicoFretes, cidadeFornecedor };
+  return { q, perfis, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, servicosSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota, historicoFretes, cidadeFornecedor };
 }
 
 module.exports = { criarRepoSuprimentos };

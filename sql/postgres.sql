@@ -1009,3 +1009,5 @@ ALTER TABLE sup_envios ALTER COLUMN solicitacao_id DROP NOT NULL;
 -- preço cheio (antes do desconto do item); preco_unitario é o líquido, o que compara e vai para o pedido
 ALTER TABLE sup_cotacao_precos ADD COLUMN IF NOT EXISTS preco_cheio NUMERIC(18,6);
 ALTER TABLE sup_pedido_itens ADD COLUMN IF NOT EXISTS preco_cheio NUMERIC(18,6);
+-- solicitação de serviço: horas da máquina (horímetro) no pedido do serviço
+ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS horimetro NUMERIC(14,1);

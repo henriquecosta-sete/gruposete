@@ -104,7 +104,18 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
     fazenda_id: inicial?.solicitacao?.fazenda_id || '', safra_id: inicial?.solicitacao?.safra_id || (cadastros?.safras || []).find((x) => Number(x.padrao))?.id || '',
     ponto_estoque_id: inicial?.solicitacao?.ponto_estoque_id || '', necessidade_em: (inicial?.solicitacao?.necessidade_em || '').slice(0, 10),
     observacao: inicial?.solicitacao?.observacao || '',
+    horimetro: inicial?.solicitacao?.horimetro != null ? String(Number(inicial.solicitacao.horimetro)).replace('.', ',') : '',
   }));
+  const servico = cab.tipo === 'servico';
+  // peças e materiais × serviço: os itens são de cadastros diferentes, então trocar limpa os itens já incluídos
+  const trocarNatureza = (serv) => {
+    if (serv === servico) return;
+    if (itens.length && !window.confirm('Trocar entre peças e serviço limpa os itens já incluídos. Continuar?')) return;
+    setItens([]); setBusca(''); setAchados([]);
+    setCab((c) => ({ ...c, tipo: serv ? 'servico' : 'aplicacao' }));
+  };
+  // serviços: poucos itens (categoria Serviços da SSCrop): a lista toda aparece para escolher
+  const [servicos, setServicos] = useState([]);
   // solicitação nova: Fazenda Prata e ponto de estoque Almoxarifado (os cadastros podem chegar depois da tela abrir)
   useEffect(() => {
     if (inicial || !cadastros) return;
@@ -135,16 +146,20 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
   };
 
   useEffect(() => {
+    if (!servico) return;
+    sup('/itens?servico=1').then((r) => setServicos(r.itens)).catch(() => setServicos([]));
+  }, [servico, versaoItens]);
+  useEffect(() => {
     const t = busca.trim();
-    if (t.length < 2) { setAchados([]); return undefined; }
+    if (servico || t.length < 2) { setAchados([]); return undefined; }
     setBuscando(true);
     const h = setTimeout(() => sup(`/itens?q=${encodeURIComponent(t)}`).then((r) => setAchados(r.itens)).catch(() => setAchados([])).finally(() => setBuscando(false)), 250);
     return () => clearTimeout(h);
-  }, [busca, versaoItens]);
+  }, [busca, versaoItens, servico]);
 
   const mudar = (k, v) => setCab((c) => ({ ...c, [k]: v }));
   const adicionar = (it) => {
-    setItens((l) => [...l, { item_id: it.id, codigo: String(it.id), descricao: it.nome, unidade: it.unidade || '', quantidade: '', observacao: '',
+    setItens((l) => [...l, { item_id: it.id, codigo: String(it.id), descricao: it.nome, unidade: it.unidade || '', quantidade: servico ? '1' : '', observacao: '',
       // só para exibir (o servidor não grava)
       tipo_sistema: it.tipo_sistema, categoria: it.categoria, fabricante: it.fabricante }]);
     setBusca(''); setAchados([]);
@@ -159,6 +174,8 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
     if (!itens.length) { setErro('Inclua pelo menos um item.'); return; }
     setSalvando(true);
     try {
+      if (servico && !imob) { setErro('Serviço: escolha a máquina onde o serviço será feito.'); setSalvando(false); return; }
+      if (servico && !String(cab.horimetro).trim()) { setErro('Serviço: informe as horas da máquina (horímetro).'); setSalvando(false); return; }
       const r = await postar('/solicitacoes', { ...cab, imobilizado_id: imob ? imob.id : null, id: inicial?.solicitacao?.id, enviar, itens });
       aoSalvar(r.id);
     } catch (e) { setErro(e.message); } finally { setSalvando(false); }
@@ -168,14 +185,24 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
     border: `1.5px solid ${ativo ? (cores?.texto || COR.verdeForte) : COR.borda}`, background: ativo ? (cores?.fundo || COR.verdeClaro) : '#fff', color: ativo ? (cores?.texto || COR.verdeForte) : COR.suave });
 
   return (
-    <Painel titulo={inicial ? `Editar ${inicial.solicitacao.codigo}` : 'Nova solicitação de compra'} subtitulo="Os itens vêm do cadastro da SSCrop (insumos, combustíveis e outros). Item fora do cadastro: digite a descrição e use “Item livre”." semRolagem>
+    <Painel titulo={inicial ? `Editar ${inicial.solicitacao.codigo}` : servico ? 'Nova solicitação de serviço' : 'Nova solicitação de compra'}
+      subtitulo={servico ? 'Serviço na máquina: os itens são os da categoria Serviços da SSCrop. Não tem cotação: aprovada, o serviço é feito e o comprador lança o pedido, que vai para a aprovação.'
+        : 'Os itens vêm do cadastro da SSCrop (insumos, combustíveis e outros). Item fora do cadastro: digite a descrição e use “Item livre”.'} semRolagem>
       {erro && <div style={s.erro}>{erro}</div>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 16, marginBottom: 18, alignItems: 'end' }}>
-        <div style={rotulo}>Destino
-          <div style={{ display: 'flex', gap: 8 }}>
-            {Object.entries(TIPO_NOME).map(([k, v]) => <button key={k} type="button" style={escolha(cab.tipo === k)} onClick={() => mudar('tipo', k)}>{v}</button>)}
-          </div>
+      <div style={{ ...rotulo, marginBottom: 16 }}>O que vai solicitar
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" style={{ ...escolha(!servico), height: 44, fontSize: 15 }} onClick={() => trocarNatureza(false)}>🔩 Peças e materiais</button>
+          <button type="button" style={{ ...escolha(servico, { texto: '#2853a8', fundo: '#e6efff' }), height: 44, fontSize: 15 }} onClick={() => trocarNatureza(true)}>🛠 Serviço</button>
         </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 16, marginBottom: 18, alignItems: 'end' }}>
+        {!servico && (
+          <div style={rotulo}>Destino
+            <div style={{ display: 'flex', gap: 8 }}>
+              {Object.entries(TIPO_NOME).filter(([k]) => k !== 'servico').map(([k, v]) => <button key={k} type="button" style={escolha(cab.tipo === k)} onClick={() => mudar('tipo', k)}>{v}</button>)}
+            </div>
+          </div>
+        )}
         <div style={rotulo}>Prioridade
           <div style={{ display: 'flex', gap: 6 }}>
             {['normal', 'urgente', ...(['baixa', 'alta'].includes(cab.prioridade) ? [cab.prioridade] : [])].map((k) => [k, PRIORIDADE_NOME[k]]).map(([k, v]) => <button key={k} type="button" style={{ ...escolha(cab.prioridade === k, PRIORIDADE_COR[k]), padding: '0 4px', fontSize: 13, flex: '1 1 0', minWidth: 0 }} onClick={() => mudar('prioridade', k)}>{v}</button>)}
@@ -206,12 +233,30 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
         )}
       </div>
 
-      <div style={{ ...rotulo, gap: 8, marginBottom: 20 }}>{cab.tipo === 'aplicacao' ? 'Imobilizado · máquina onde será aplicado'
-        : <span>Máquina de uso <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: COR.suave }}>(opcional: os dados da máquina seguem na cotação, no mapa e no pedido)</span></span>}
-        <CampoImobilizado valor={imob} aoMudar={setImob} />
+      <div style={{ display: 'grid', gridTemplateColumns: servico ? 'minmax(0, 1fr) 220px' : '1fr', gap: 16, marginBottom: 20, alignItems: 'start' }}>
+        <div style={{ ...rotulo, gap: 8 }}>{servico ? 'Máquina onde será feito o serviço (obrigatório)' : cab.tipo === 'aplicacao' ? 'Imobilizado · máquina onde será aplicado'
+          : <span>Máquina de uso <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: COR.suave }}>(opcional: os dados da máquina seguem na cotação, no mapa e no pedido)</span></span>}
+          <CampoImobilizado valor={imob} aoMudar={setImob} />
+        </div>
+        {servico && (
+          <label style={{ ...rotulo, gap: 8 }}>Horas da máquina (obrigatório)
+            <input style={entrada} inputMode="decimal" placeholder="horímetro, ex.: 4.520" value={cab.horimetro} onChange={(e) => mudar('horimetro', e.target.value)} />
+          </label>
+        )}
       </div>
 
-      <div style={{ ...rotulo, gap: 8, position: 'relative', marginBottom: 14 }}>Itens da solicitação
+      {servico && (
+        <div style={{ ...rotulo, gap: 8, marginBottom: 14 }}>Serviços (categoria Serviços da SSCrop)
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', textTransform: 'none', letterSpacing: 0 }}>
+            {servicos.map((it) => {
+              const ja = itens.some((x) => String(x.item_id) === String(it.id));
+              return <button key={it.id} type="button" disabled={ja} onClick={() => adicionar(it)} style={{ ...botaoPeq, opacity: ja ? 0.5 : 1 }}>{ja ? '✓ ' : '+ '}{it.nome}</button>;
+            })}
+            {!servicos.length && <span style={s.aviso}>Nenhum serviço na categoria Serviços da SSCrop. Cadastrou agora? Use “Atualizar produtos”.</span>}
+          </div>
+        </div>
+      )}
+      {!servico && <div style={{ ...rotulo, gap: 8, position: 'relative', marginBottom: 14 }}>Itens da solicitação
         <CampoBusca ref={refBusca} placeholder="Procurar no cadastro da SSCrop: nome, código ou fabricante" value={busca}
           onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && achados[0]) { e.preventDefault(); adicionar(achados[0]); } }}
           acao={<button type="button" style={{ ...botaoPeq, height: 34, opacity: busca.trim() ? 1 : 0.5, textTransform: 'none', letterSpacing: 0 }} onClick={livre} disabled={!busca.trim()}
@@ -239,7 +284,7 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
             })}
           </div>
         )}
-      </div>
+      </div>}
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, margin: '-6px 0 12px', fontSize: 13, color: atualizando?.erro ? '#b3261e' : COR.suave }}>
         {atualizando && <span>{atualizando.msg}</span>}
@@ -255,7 +300,7 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
         )}
         {itens.map((it, i) => <ItemEscolhido key={i} n={i + 1} it={it} aoMudar={(k, v) => mudarItem(i, k, v)} aoTirar={() => setItens((l) => l.filter((_, j) => j !== i))} />)}
         {!itens.length && (
-          <div style={{ ...s.aviso, textAlign: 'center', padding: '20px 0', borderTop: `1px solid ${COR.linha}`, borderBottom: `1px solid ${COR.linha}` }}>Procure os itens acima para incluir.</div>
+          <div style={{ ...s.aviso, textAlign: 'center', padding: '20px 0', borderTop: `1px solid ${COR.linha}`, borderBottom: `1px solid ${COR.linha}` }}>{servico ? 'Escolha os serviços acima.' : 'Procure os itens acima para incluir.'}</div>
         )}
       </div>
       <label style={{ ...rotulo, marginTop: 16 }}>Observação para o comprador

@@ -27,7 +27,8 @@ const MODOS_DISTRIBUICAO = { primeiro: 'Quem abrir a cotação primeiro', catego
 const PRIORIDADES = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
 /** Prioridades que se escolhem numa solicitação nova (baixa e alta ficam só para mostrar as antigas). */
 const PRIORIDADES_ESCOLHA = ['normal', 'urgente'];
-const TIPOS = { aplicacao: 'Aplicação direta', estoque: 'Estoque' };
+// serviço: só itens da categoria Serviços da SSCrop, na máquina (com o horímetro); não tem cotação nem recebimento
+const TIPOS = { aplicacao: 'Aplicação direta', estoque: 'Estoque', servico: 'Serviço' };
 
 /**
  * Etapas do painel do fluxo, na ordem. Cada solicitação fica em uma etapa, pelo status dela e dos pedidos.
@@ -36,6 +37,7 @@ const ETAPAS = [
   { id: 'rascunho', titulo: 'Rascunho' },
   { id: 'aprovacao', titulo: 'Aprovação da solicitação' },
   { id: 'cotar', titulo: 'Aguardando cotação' },
+  { id: 'servico', titulo: 'Serviço · aguardando pedido' },
   { id: 'cotacao', titulo: 'Em cotação' },
   { id: 'mapa', titulo: 'Mapa de cotações' },
   { id: 'aprovacao_pedido', titulo: 'Aprovação do pedido' },
@@ -125,6 +127,12 @@ function etapaDe(sol, cotacao, pedidos = []) {
   if (sol.status === 'rascunho') return 'rascunho';
   if (sol.status === 'em_aprovacao') return 'aprovacao';
   if (sol.status === 'reprovada' || sol.status === 'cancelada') return null;
+  // serviço: aprovado, espera o serviço ser feito e o pedido ser lançado (sem cotação); depois, como os outros
+  if (sol.tipo === 'servico') {
+    const ativosS = pedidos.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
+    if (!ativosS.length) return 'servico';
+    return ativosS.some((p) => p.status === 'em_aprovacao') ? 'aprovacao_pedido' : 'concluida';
+  }
   if (!cotacao) return 'cotar';
   const ativos = pedidos.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
   if (!ativos.length) return cotacao.status === 'aberta' ? 'cotacao' : 'mapa';
@@ -455,6 +463,7 @@ function acaoPara(u, card) {
       return tem(u, 'aprovador') && (!dono || tem(u, 'admin')) ? 'Aprovar a solicitação' : null;
     // a etapa de compra chega ao comprador da solicitação; sem comprador, a todos os compradores (fila livre)
     case 'cotar': return comigo(u, card) ? 'Abrir a cotação' : null;
+    case 'servico': return comigo(u, card) ? 'Serviço feito? Lançar o pedido' : null;
     case 'cotacao': return comigo(u, card) ? 'Lançar as propostas' : null;
     case 'mapa': return comigo(u, card) ? 'Escolher e gerar os pedidos' : null;
     case 'aprovacao_pedido':

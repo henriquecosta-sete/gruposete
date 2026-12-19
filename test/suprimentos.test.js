@@ -1113,6 +1113,39 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.match(hLk, /Link de aprovação copiado para apr@x\.com/);
     assert.match(hLk, /pelo link/);
     assert.equal((await chamar('sol', 'POST', `/solicitacoes/${lkId}/link-aprovacao`, {})).status, 403); // já decidida
+
+    // solicitação de serviço: máquina e horas obrigatórias, só itens da categoria Serviços, sem cotação; o pedido vem depois do serviço feito
+    await query(`INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema) VALUES (318407, 'Serviços', 1, 1, '')`);
+    await query(`INSERT INTO sscrop_tipos_despesa (id, nome, categoria_id, e_categoria, ativo, tipo_sistema) VALUES (318408, 'SERV. MECANICOS', 318407, 0, 1, '')`);
+    const servs = (await chamar('sol', 'GET', '/itens?servico=1')).corpo.itens;
+    assert.deepEqual(servs.map((x) => [Number(x.id), x.nome, x.unidade]), [[318408, 'SERV. MECANICOS', 'SV']]);
+    const itServ = [{ item_id: 318408, descricao: 'SERV. MECANICOS', unidade: 'SV', quantidade: 1, observacao: 'Trocar rolamento da roda' }];
+    const baseSv = { tipo: 'servico', prioridade: 'normal', itens: itServ };
+    assert.equal((await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, horimetro: 1234.5 })).status, 400); // sem máquina
+    assert.equal((await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708 })).status, 400); // sem horas
+    assert.equal((await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708, horimetro: 1234.5, itens: [{ item_id: 501, descricao: 'FILTRO DE AR', quantidade: 1 }] })).status, 400); // não é serviço
+    const sv = await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708, horimetro: '1.234,5', enviar: true });
+    assert.equal(sv.status, 200, JSON.stringify(sv.corpo));
+    const svId = sv.corpo.id;
+    let dsv = (await chamar('sol', 'GET', `/solicitacoes/${svId}`)).corpo;
+    assert.deepEqual([dsv.solicitacao.tipo, Number(dsv.solicitacao.horimetro), dsv.imobilizado.codigo], ['servico', 1234.5, 'IMOB0036']);
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${svId}/acao`, { acao: 'aprovar' })).status, 200);
+    dsv = (await chamar('cp1', 'GET', `/solicitacoes/${svId}`)).corpo;
+    assert.equal(dsv.etapa, 'servico');
+    assert.equal(dsv.acoes.cotar, false);
+    assert.equal(dsv.acoes.pedido_servico, true);
+    assert.equal((await chamar('cp1', 'POST', `/solicitacoes/${svId}/cotacao`, {})).status, 409); // serviço não tem cotação
+    assert.equal((await chamar('cp1', 'POST', `/solicitacoes/${svId}/pedido-servico`, { fornecedor: 'Oficina X', itens: [] })).status, 400); // sem valor
+    const ps = await chamar('cp1', 'POST', `/solicitacoes/${svId}/pedido-servico`, { fornecedor: 'Oficina X', documento: '12345678000199', itens: [{ ordem: 1, preco_unitario: '850,00' }],
+      arquivo: { nome: 'os.pdf', tipo: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64') } });
+    assert.equal(ps.status, 200, JSON.stringify(ps.corpo));
+    dsv = (await chamar('cp1', 'GET', `/solicitacoes/${svId}`)).corpo;
+    assert.deepEqual([dsv.solicitacao.status, dsv.etapa, dsv.acoes.pedido_servico], ['em_pedido', 'aprovacao_pedido', false]);
+    assert.ok(dsv.historico.some((h) => /Serviço feito: pedido PC-\d+ lançado \(Oficina X, R\$ 850,00\) com arquivo/.test(h.acao)));
+    assert.equal((await chamar('apr', 'POST', `/pedidos/${ps.corpo.id}/acao`, { acao: 'aprovar' })).status, 200);
+    dsv = (await chamar('adm', 'GET', `/solicitacoes/${svId}`)).corpo;
+    assert.equal(dsv.etapa, 'concluida');
+    assert.ok(!(await chamar('adm', 'GET', '/logistica')).corpo.pedidos.some((p) => p.id === ps.corpo.id)); // serviço não passa pelo recebimento
   } finally {
     srv.close();
     await db.close();
