@@ -291,11 +291,8 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
         )}
       </div>}
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, margin: '-6px 0 12px', fontSize: 13, color: atualizando?.erro ? '#b3261e' : COR.suave }}>
-        {atualizando && <span>{atualizando.msg}</span>}
-        <button type="button" style={{ ...botaoPeq, textTransform: 'none', letterSpacing: 0 }} disabled={atualizando?.ocupado} onClick={atualizarProdutos}
-          title="Traz da SSCrop os produtos cadastrados depois da última sincronização">↻ Atualizar produtos</button>
-      </div>
+      {/* o botão "Atualizar produtos" fica no alto da tela Suprimentos; aqui só aparece na busca sem resultado */}
+      {atualizando && <div style={{ textAlign: 'right', margin: '-6px 0 12px', fontSize: 13, color: atualizando.erro ? '#b3261e' : COR.suave }}>{atualizando.msg}</div>}
 
       <div style={{ border: itens.length ? `1px solid ${COR.linha}` : 'none', borderRadius: 10, overflow: 'hidden' }}>
         {itens.length > 0 && (
