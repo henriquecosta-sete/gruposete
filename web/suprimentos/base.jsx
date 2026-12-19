@@ -103,10 +103,18 @@ export const CampoBusca = React.forwardRef(function CampoBusca({ acao, style, on
 
 /** Observação do item da solicitação: acompanha o item em todas as etapas (cotação, mapa, pedido, recebimento, romaneio). */
 export const ObsItem = ({ t }) => (t ? <div style={{ fontSize: 12, color: '#7a4600', fontStyle: 'italic', marginTop: 2, fontWeight: 400 }}>obs.: {t}</div> : null);
-/** Observação geral da solicitação e a do aprovador (ao aprovar), repetidas no alto de cada etapa. */
-export const ObsSolicitacao = ({ t, apr, aprNome, estilo }) => (t || apr ? (
+/** Serviço: a observação diz o que precisa ser feito, e é o que o comprador mais precisa ler; vai em destaque. */
+export const ObsServico = ({ t, estilo }) => (t ? (
+  <div style={{ margin: '0 0 12px', padding: '12px 16px', background: '#f7f2fd', border: '1px solid #d9c8ef', borderLeft: '5px solid #6b3fa0', borderRadius: 10, ...estilo }}>
+    <div style={{ fontSize: 11.5, fontWeight: 800, color: '#6b3fa0', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>🛠 O que precisa ser feito · observação para o comprador</div>
+    <div style={{ fontSize: 15.5, lineHeight: 1.45, color: COR.texto, whiteSpace: 'pre-wrap' }}>{t}</div>
+  </div>
+) : null);
+/** Observação geral da solicitação e a do aprovador (ao aprovar), repetidas no alto de cada etapa (serviço: em destaque). */
+export const ObsSolicitacao = ({ t, apr, aprNome, estilo, servico }) => (t || apr ? (
   <>
-    {t && <div style={{ fontSize: 13.5, margin: '0 0 12px', padding: '8px 12px', background: '#fff8e1', borderLeft: '3px solid #e0a800', borderRadius: 6, ...estilo }}>
+    {t && servico && <ObsServico t={t} estilo={estilo} />}
+    {t && !servico && <div style={{ fontSize: 13.5, margin: '0 0 12px', padding: '8px 12px', background: '#fff8e1', borderLeft: '3px solid #e0a800', borderRadius: 6, ...estilo }}>
       <b>Observação da solicitação:</b> {t}
     </div>}
     {apr && <ObsAprovador t={apr} nome={aprNome} estilo={estilo} />}

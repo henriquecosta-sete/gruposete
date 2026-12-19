@@ -305,9 +305,18 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
           <div style={{ ...s.aviso, textAlign: 'center', padding: '20px 0', borderTop: `1px solid ${COR.linha}`, borderBottom: `1px solid ${COR.linha}` }}>{servico ? 'Escolha os serviços acima.' : 'Procure os itens acima para incluir.'}</div>
         )}
       </div>
-      <label style={{ ...rotulo, marginTop: 16 }}>Observação para o comprador
-        <textarea style={{ ...entrada, height: 70, padding: 10, resize: 'vertical' }} value={cab.observacao} onChange={(e) => mudar('observacao', e.target.value)} />
-      </label>
+      {servico ? (
+        // serviço: o que precisa ser feito é o que o comprador mais precisa saber; campo em destaque logo abaixo dos itens
+        <label style={{ ...rotulo, marginTop: 16, gap: 8, padding: '12px 14px', background: '#f7f2fd', border: '1px solid #d9c8ef', borderLeft: '5px solid #6b3fa0', borderRadius: 10, color: '#6b3fa0' }}>
+          🛠 O que precisa ser feito · observação para o comprador
+          <textarea style={{ ...entrada, height: 110, padding: 10, resize: 'vertical', fontSize: 15, background: '#fff' }} value={cab.observacao} onChange={(e) => mudar('observacao', e.target.value)}
+            placeholder="Descreva o defeito e o serviço: ex.: máquina com falha no sistema elétrico, não dá partida; verificar alternador e chicote." />
+        </label>
+      ) : (
+        <label style={{ ...rotulo, marginTop: 16 }}>Observação para o comprador
+          <textarea style={{ ...entrada, height: 70, padding: 10, resize: 'vertical' }} value={cab.observacao} onChange={(e) => mudar('observacao', e.target.value)} />
+        </label>
+      )}
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16, alignItems: 'center' }}>
         <span style={{ ...s.aviso, marginRight: 'auto' }}>{itens.length} {itens.length === 1 ? 'item' : 'itens'}{itens.length ? ` · ${fmtNum(itens.reduce((t, x) => t + (Number(String(x.quantidade).replace(/\./g, '').replace(',', '.')) || 0), 0), 2)} no total` : ''}</span>
         <button type="button" style={s.botaoSec} onClick={aoCancelar}>Cancelar</button>

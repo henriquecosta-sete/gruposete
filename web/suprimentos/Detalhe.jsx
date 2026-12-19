@@ -5,7 +5,7 @@ import { DadosMaquina } from './Formulario';
 import { TabelaSaldos, Recebimentos, AcoesEnvio, ItensEnvio, EtiquetaSituacao, STATUS_ENVIO, JanelaRecebimento, podeReceberPedido } from './Logistica';
 import {
   sup, postar, urlSup, lerArquivo, perguntar, Janela, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, TIPO_NOME,
-  temPerm, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca, ObsItem, ObsSolicitacao, ObsAprovador, CopiarLinkAprovacao } from './base';
+  temPerm, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, CampoBusca, ObsItem, ObsSolicitacao, ObsServico, ObsAprovador, CopiarLinkAprovacao } from './base';
 
 const R = (v) => fmtMoeda(v, 'R$');
 const tamanho = (b) => (b > 1048576 ? `${fmtNum(b / 1048576, 1)} MB` : `${fmtNum(b / 1024, 0)} kB`);
@@ -70,7 +70,7 @@ function DadosSolicitacao({ sol, imobilizado, nome, trocaComprador }) {
           </div>
         ))}
       </div>
-      {sol.observacao && <div style={{ ...s.aviso, marginTop: 8 }}><b>Observação:</b> {sol.observacao}</div>}
+      {sol.observacao && sol.tipo !== 'servico' && <div style={{ ...s.aviso, marginTop: 8 }}><b>Observação:</b> {sol.observacao}</div>}
       {sol.aprovacao_obs && !['em_aprovacao', 'rascunho', 'reprovada'].includes(sol.status) && <ObsAprovador t={sol.aprovacao_obs} nome={sol.aprovador} estilo={{ margin: '8px 0 0' }} />}
     </div>
   );
@@ -172,6 +172,7 @@ function PedidoServico({ d, aoMudar, setErro }) {
   const campo = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, fontWeight: 700, color: COR.suave, textTransform: 'uppercase', letterSpacing: '.04em' };
   return (
     <Secao n={2} titulo="Pedido do serviço" estado="atual" aberta resumo="Serviço feito: lance o pedido com o prestador e o valor">
+      <ObsServico t={d.solicitacao.observacao} />
       <div style={{ ...s.aviso, marginBottom: 12 }}>Lance depois do serviço feito. O pedido vai para a aprovação por alçada; aprovado, a nota fiscal do serviço é ligada em “Pedidos aprovados”. Serviço não tem recebimento nem romaneio.</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, marginBottom: 14 }}>
         <label style={{ ...campo, position: 'relative' }}>Prestador do serviço
@@ -993,7 +994,7 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
       <Secao n={2} titulo={`Cotação ${c.codigo} · fornecedores`} estado={c.status === 'aberta' ? 'atual' : 'feita'}
         resumo={`${c.fornecedores.length} fornecedor(es) · ${nResp} respondeu(ram)${c.prazo_resposta ? ` · responder até ${fmtData(c.prazo_resposta)}` : ''}${!fechada && c.status !== 'aberta' ? ' · clique para registrar mais respostas' : ''}`}
         acoes={comprador && !fechada && <label style={{ ...s.campo, flexDirection: 'row', alignItems: 'center', gap: 8 }}>Responder até<input type="date" style={entrada} defaultValue={(c.prazo_resposta || '').slice(0, 10)} onBlur={(e) => prazo(e.target.value)} /></label>}>
-        <ObsSolicitacao t={d.solicitacao.observacao} apr={d.solicitacao.aprovacao_obs} aprNome={d.solicitacao.aprovador} />
+        <ObsSolicitacao t={d.solicitacao.observacao} apr={d.solicitacao.aprovacao_obs} aprNome={d.solicitacao.aprovador} servico={d.solicitacao.tipo === 'servico'} />
         <table style={s.tabela}>
           <thead><tr><th style={s.th}>Fornecedor</th><th style={s.th}>Enviar</th><th style={s.th}>Resposta</th><th style={s.th}>Arquivos</th><th style={s.th} /></tr></thead>
           <tbody>
@@ -1064,7 +1065,7 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
           resumo={fechada ? `Pedidos gerados · ${R(d.pedidos.filter((p) => !['reprovado', 'cancelado'].includes(p.status)).reduce((t, p) => t + (Number(p.valor_brl) || 0), 0))}`
             : c.status === 'aberta' ? `${nResp} de ${c.fornecedores.length} proposta(s) até agora · menor preço por item ${R(c.mapa.sugestao.total_brl)} · completa quando todos responderem`
               : `${c.mapa.fornecedores.length} proposta(s) · menor preço por item ${R(c.mapa.sugestao.total_brl)}`}>
-          <ObsSolicitacao t={d.solicitacao.observacao} apr={d.solicitacao.aprovacao_obs} aprNome={d.solicitacao.aprovador} />
+          <ObsSolicitacao t={d.solicitacao.observacao} apr={d.solicitacao.aprovacao_obs} aprNome={d.solicitacao.aprovador} servico={d.solicitacao.tipo === 'servico'} />
           <Mapa d={d} podeMexer={comprador} aoMudar={aoMudar} setErro={setErro} />
           <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${COR.borda}` }}>
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Anexos do mapa{(c.anexos_mapa || []).length ? ` (${c.anexos_mapa.length})` : ''}
@@ -1287,6 +1288,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
               {i.situacao === 'recotado' ? `recotado ${i.situacao_motivo || ''}`.trim() : `${({ nao_autorizado: 'não autorizado', recusado: 'recusado na aprovação' })[i.situacao] || 'retirado'}${i.situacao_motivo ? ` · ${i.situacao_motivo}` : ''}`}
             </span>)}</td><td style={{ ...s.td, ...s.num, ...(i.situacao ? { textDecoration: 'line-through', color: COR.suave } : {}) }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, color: COR.suave }}>{i.observacao}</td></tr>)}</tbody>
         </table>
+        {sol.tipo === 'servico' && <ObsServico t={sol.observacao} estilo={{ margin: '14px 0 0' }} />}
         <div style={{ marginTop: 12 }}><Anexos lista={d.anexos} entidade="solicitacao" entidadeId={sol.id} aoMudar={recarregar} /></div>
       </Secao>
 
@@ -1298,7 +1300,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
           // com pedido aprovado, fica aberta para imprimir (Imprimir / PDF)
           aberta={ativos.some((p) => ['aprovado', 'faturado'].includes(p.status)) || undefined}
           resumo={`${ativos.length} pedido(s) ativo(s) · ${R(ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0))} · ${ativos.filter((p) => p.status === 'faturado').length} com NF`}>
-          <ObsSolicitacao t={sol.observacao} apr={sol.aprovacao_obs} aprNome={sol.aprovador} />
+          <ObsSolicitacao t={sol.observacao} apr={sol.aprovacao_obs} aprNome={sol.aprovador} servico={sol.tipo === 'servico'} />
           {d.pedidos.map((p) => <Pedido key={p.id} p={p} eu={eu} aoMudar={recarregar} setErro={setErro} />)}
         </Secao>
       )}
@@ -1310,7 +1312,7 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
         return (
           <Secao n={5} titulo="Recebimento e entrega" estado={tudo ? 'feita' : rec > 0 || L.envios.length ? 'atual' : 'info'}
             resumo={tudo ? 'Tudo entregue no destino.' : `${L.pedidos.filter((p) => p.situacao === 'entregue').length} de ${L.pedidos.length} pedido(s) entregue(s) · ${L.envios.filter((e) => e.status === 'em_transito').length} romaneio(s) em trânsito · destino: ${L.pedidos[0].destino}`}>
-            <ObsSolicitacao t={sol.observacao} apr={sol.aprovacao_obs} aprNome={sol.aprovador} />
+            <ObsSolicitacao t={sol.observacao} apr={sol.aprovacao_obs} aprNome={sol.aprovador} servico={sol.tipo === 'servico'} />
             {L.pedidos.map((p) => (
               <div key={p.id} style={{ marginBottom: 16 }}>
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>

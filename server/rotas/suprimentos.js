@@ -73,7 +73,10 @@ const quadroMaquina = (m, sol = null) => {
 };
 /** Observação do item (solicitação) e a geral, nos impressos de todas as etapas. */
 const obsItem = (t) => (t ? `<div style="font-size:11px;color:#7a4600;font-style:italic;margin-top:2px">obs.: ${esc(t)}</div>` : '');
-const obsGeral = (t) => (t ? `<div style="font-size:12.5px;margin:0 0 10px;padding:6px 10px;background:#fff8e1;border-left:3px solid #e0a800;border-radius:4px"><b>Observação da solicitação:</b> ${esc(t)}</div>` : '');
+const obsGeral = (t, servico = false) => (!t ? '' : servico
+  // serviço: o que precisa ser feito, em destaque (é o que o prestador e o comprador precisam ler)
+  ? `<div style="margin:0 0 12px;padding:8px 12px;background:#f7f2fd;border:1px solid #d9c8ef;border-left:5px solid #6b3fa0;border-radius:6px"><div style="font-size:10.5px;font-weight:800;color:#6b3fa0;text-transform:uppercase;letter-spacing:.06em">O que precisa ser feito</div><div style="font-size:14px;white-space:pre-wrap">${esc(t)}</div></div>`
+  : `<div style="font-size:12.5px;margin:0 0 10px;padding:6px 10px;background:#fff8e1;border-left:3px solid #e0a800;border-radius:4px"><b>Observação da solicitação:</b> ${esc(t)}</div>`);
 const textoMaquina = (m) => (m ? [m.codigo, m.descricao, m.marca && `marca ${m.marca}`, m.chassi && `chassi/placa ${m.chassi}`, m.ano_fabricacao && `ano ${m.ano_fabricacao}`].filter(Boolean).join(' · ') : '');
 
 /** Lê a planilha de cotação devolvida pelo fornecedor (o modelo gerado em /planilha). */
@@ -767,7 +770,7 @@ th{background:#e6f2e0;font-size:11px;text-transform:uppercase;letter-spacing:.04
       <td class="n">${fmtBr(it.quantidade, 2)}</td><td class="campo"></td><td class="campo"></td><td class="campo"></td></tr>`).join('');
     res.type('html').send(pagina(`Cotação ${F.numeroFmt('CT', c.numero)}`, `<h1>Solicitação de cotação ${F.numeroFmt('CT', c.numero)}</h1>
 <div class="sub">Grupo Sete · para <b>${esc(f.nome)}</b>${c.prazo_resposta ? ` · responder até <b>${dataBr(c.prazo_resposta)}</b>` : ''} · referência ${F.numeroFmt('SC', s.numero)}${s.necessidade_em ? ` · necessidade ${dataBr(s.necessidade_em)}` : ''}</div>
-${quadroMaquina(maq, s)}${obsGeral(s.observacao)}
+${quadroMaquina(maq, s)}${obsGeral(s.observacao, s.tipo === 'servico')}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th>Preço unitário</th><th>Total</th><th>Marca / obs.</th></tr></thead><tbody>${linhas}</tbody></table>
 <div class="grade"><div><b>Moeda</b>________</div><div><b>Prazo de entrega (dias)</b>________</div><div><b>Condição de pagamento</b>________________</div>
 <div><b>Frete (CIF/FOB)</b>________</div><div><b>Valor do frete</b>________</div><div><b>Desconto (valor)</b>________</div><div><b>Validade da proposta</b>________</div></div>`));
@@ -811,7 +814,7 @@ ${quadroMaquina(maq, s)}${obsGeral(s.observacao)}
     res.type('html').send(pagina(`Solicitação ${codigo}`, `<h1>Solicitação de compra ${codigo}</h1>
 <div class="sub">Grupo Sete · ${itens.length} ${itens.length === 1 ? 'item' : 'itens'} · impresso em ${quando(new Date().toISOString())}</div>
 <div class="grade" style="grid-template-columns:repeat(4,1fr);border:1px solid #c9d2cb;border-radius:8px;padding:10px 14px;background:#f7faf6">${campos.map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('')}</div>
-${maqHtml}${obsGeral(s.observacao)}${obsApr}${motivo}
+${maqHtml}${obsGeral(s.observacao, s.tipo === 'servico')}${obsApr}${motivo}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th>Situação</th></tr></thead><tbody>${linhas}</tbody></table>
 <div class="assins">
 ${bloco('Solicitante', s.solicitante || '', `Aberta em ${quando(s.criado_em)}`)}
@@ -933,7 +936,7 @@ table.mapa{margin-top:0;font-size:11.5px}table.mapa thead{display:table-header-g
 <h1>Mapa de cotações ${F.numeroFmt('CT', c.numero)}</h1>
 <div class="sub">Grupo Sete · ${forn.length} proposta(s) · ${mapa.linhas.length} item(ns) · emitido em ${hoje}</div>
 <div class="info">${dados}</div>
-${s.observacao ? `<div class="obsm"><b>Observação da solicitação:</b> ${esc(s.observacao)}</div>` : ''}${s.aprovacao_obs ? `<div class="obsm" style="border-left-color:#2853a8;background:#eef3ff"><b>Observação do aprovador${s.aprovador ? ` (${esc(s.aprovador)})` : ''}:</b> ${esc(s.aprovacao_obs)}</div>` : ''}
+${s.observacao ? (s.tipo === 'servico' ? obsGeral(s.observacao, true) : `<div class="obsm"><b>Observação da solicitação:</b> ${esc(s.observacao)}</div>`) : ''}${s.aprovacao_obs ? `<div class="obsm" style="border-left-color:#2853a8;background:#eef3ff"><b>Observação do aprovador${s.aprovador ? ` (${esc(s.aprovador)})` : ''}:</b> ${esc(s.aprovacao_obs)}</div>` : ''}
 <div class="cards">
 <div class="card"><div class="r">Menor preço por item</div><div class="v">${R(mapa.sugestao.total_brl)}</div><div class="d">${mapa.sugestao.fornecedores} fornecedor(es)</div></div>
 <div class="card"><div class="r">Melhor fornecedor único</div>${unico ? `<div class="v">${R(unico.total_brl)}</div><div class="d">${esc(nomeF(unico.fornecedor_id))}${mapa.sugestao.economia_brl > 0 ? ` · ${R(mapa.sugestao.economia_brl)} a mais que o menor preço por item` : ''}</div>` : '<div class="v">–</div><div class="d">nenhum fornecedor cotou todos os itens</div>'}</div>
@@ -1723,7 +1726,7 @@ if (AUTO) decidirAoAbrir();
     res.type('html').send(pagina(`Pedido ${F.numeroFmt('PC', p.numero)}`, `${cabecalhoFaturamento(fat)}<h1>Pedido de compra ${F.numeroFmt('PC', p.numero)}</h1>
 <div class="sub">${fat ? '' : 'Grupo Sete · '}fornecedor <b>${esc(p.fornecedor)}</b>${p.documento ? ` (${esc(p.documento)})` : ''} · emitido em ${dataBr(p.criado_em)} · ${s0 ? `referência ${F.numeroFmt('SC', s.numero)}` : `pedido direto${resp ? ` · responsável pela compra: <b>${esc(resp.nome)}</b>` : ''}`}</div>
 ${!s0 && p.observacao ? `<div class="sub">${esc(p.observacao)}</div>` : ''}
-${quadroMaquina(maqPed, s0)}${s0 ? obsGeral(s0.observacao) : ''}
+${quadroMaquina(maqPed, s0)}${s0 ? obsGeral(s0.observacao, s0.tipo === 'servico') : ''}
 <table><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>Un.</th><th class="n">Quantidade</th><th class="n">Preço unitário</th><th class="n">Total</th></tr></thead><tbody>${linhas}
 ${Number(p.valor_frete) ? `<tr><td colspan="6">Frete (${esc(p.frete || '')})</td><td class="n">${p.moeda} ${fmtBr(p.valor_frete)}</td></tr>` : ''}
 ${Number(p.valor_desconto) ? `<tr><td colspan="6">Desconto</td><td class="n">− ${p.moeda} ${fmtBr(p.valor_desconto)}</td></tr>` : ''}
@@ -2205,7 +2208,7 @@ ${e.observacao ? `<p style="margin:0 0 4px"><b>Observação:</b> ${esc(e.observa
     res.type('html').send(pagina(`Romaneio ${F.numeroFmt('RM', e.numero)}`, `<h1>Romaneio de envio ${F.numeroFmt('RM', e.numero)}</h1>
 <div class="sub">Grupo Sete · do <b>CD (cidade)</b> para <b>${esc(e.destino || '')}</b> · saída ${quando(e.enviado_em)}</div>
 <div class="sub" style="margin-top:-10px"><b>Pedido(s):</b> ${[...new Set(its.map((i) => i.pedido_id))].map((pid) => { const p = peds.find((x) => x.id === pid); return p ? `${F.numeroFmt('PC', p.numero)} (${esc(p.fornecedor)})` : ''; }).filter(Boolean).join(', ')} · ${sol ? `solicitação ${F.numeroFmt('SC', sol.numero)}` : 'pedido direto'}</div>
-${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}${sol ? obsGeral(sol.observacao) : ''}
+${maq ? `<div class="sub" style="margin-top:-10px"><b>Aplicação:</b> ${esc(textoMaquina(maq))}</div>` : ''}${sol ? obsGeral(sol.observacao, sol.tipo === 'servico') : ''}
 <div class="grade" style="grid-template-columns:repeat(4,1fr)"><div><b>Destinatário</b>${esc(e.destinatario || '________________')}</div><div><b>Motorista</b>${esc(e.motorista || '________________')}</div><div><b>Veículo / placa</b>${esc(e.veiculo || '________________')}</div><div><b>Situação</b>${e.status === 'entregue' ? `entregue em ${quando(e.entregue_em)}` : e.status === 'cancelado' ? 'CANCELADO' : 'em trânsito'}</div></div>
 <table><thead><tr><th>#</th><th>Item</th><th>Pedido</th><th>Un.</th><th class="n">Quantidade</th><th>Conferido no destino</th></tr></thead><tbody>${linhas}</tbody></table>
 ${e.observacao ? `<div class="sub" style="margin-top:12px">Observação: ${esc(e.observacao)}</div>` : ''}
