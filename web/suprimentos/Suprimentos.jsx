@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Kpi, Painel, TopoTela, useSincronizacao, naUrl } from '../ui';
-import { sup, postar, temPerm, entrada, rotulo, botaoPeq, TIPO_NOME } from './base';
+import { sup, postar, temPerm, entrada, rotulo, botaoPeq, TIPO_NOME, EtiquetaPrioridade } from './base';
 import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import PedidosAprovados from './PedidosAprovados';
@@ -67,12 +67,13 @@ function Cartao({ c, aoAbrir }) {
         {cat.icone} {cat.nome}
       </div>
       <div style={{ padding: '8px 12px 10px', display: 'flex', flexDirection: 'column', gap: 3 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        {/* nº e prioridade (para o comprador ver o que é urgente); a data de necessidade embaixo */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
           <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{c.numero}</b>
-          {/* data curta (dd/mm/aa) para caber ao lado do nº */}
-          {c.necessidade_em && <span style={{ fontSize: 12, whiteSpace: 'nowrap', color: atrasada ? COR.vermelho : COR.suave, fontWeight: atrasada ? 700 : 400 }}
-            title={`Necessário até ${fmtData(c.necessidade_em)}`}>até {fmtData(c.necessidade_em).replace(/\/(\d{2})(\d{2})$/, '/$2')}{atrasada ? ' ⚠' : ''}</span>}
+          <EtiquetaPrioridade p={c.prioridade} />
         </div>
+        {c.necessidade_em && <div style={{ fontSize: 12, whiteSpace: 'nowrap', color: atrasada ? COR.vermelho : COR.suave, fontWeight: atrasada ? 700 : 400 }}
+          title={`Necessário até ${fmtData(c.necessidade_em)}`}>até {fmtData(c.necessidade_em).replace(/\/(\d{2})(\d{2})$/, '/$2')}{atrasada ? ' ⚠' : ''}</div>}
         {maq && (
           <div style={{ fontSize: 12.5, lineHeight: 1.3 }} title={c.imobilizado}>
             {/* nome da máquina primeiro (até 2 linhas), o código embaixo em letra menor */}
