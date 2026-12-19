@@ -49,11 +49,13 @@ const CATEGORIA = {
   pecas: { icone: '🔩', nome: 'Peças e materiais', cor: '#2f7a1c', fundo: '#e9f5e2' },
   servico: { icone: '🛠', nome: 'Serviço', cor: '#6b3fa0', fundo: '#f1eafa' },
 };
-const umaLinha = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 };
 
 /** Cartão de uma solicitação no quadro do fluxo: só a categoria, o nº, a máquina (quando tem) e a data de necessidade. */
 function Cartao({ c, aoAbrir }) {
   const cat = CATEGORIA[c.tipo === 'servico' ? 'servico' : 'pecas'];
+  // "IMOB0037 · PLATAFORMA DRAPER…" → nome e código separados
+  const maq = c.imobilizado ? (() => { const [cod, ...resto] = String(c.imobilizado).split(' · '); const nome = resto.join(' · ').trim();
+    return nome ? { nome, codigo: cod } : { nome: cod, codigo: null }; })() : null;
   const atrasada = c.necessidade_em && c.etapa !== 'concluida' && c.necessidade_em.slice(0, 10) < new Date().toISOString().slice(0, 10);
   // o resto (tipo, quem pediu, comprador, itens, ação) fica no texto ao passar o mouse e ao abrir
   const dica = [`${cat.nome} · ${TIPO_NOME[c.tipo] || c.tipo}`, c.solicitante && `solicitante: ${c.solicitante}`, c.comprador && `comprador: ${c.comprador}`,
@@ -65,11 +67,19 @@ function Cartao({ c, aoAbrir }) {
         {cat.icone} {cat.nome}
       </div>
       <div style={{ padding: '8px 12px 10px', display: 'flex', flexDirection: 'column', gap: 3 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
           <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{c.numero}</b>
-          {c.necessidade_em && <span style={{ fontSize: 12, whiteSpace: 'nowrap', color: atrasada ? COR.vermelho : COR.suave, fontWeight: atrasada ? 700 : 400 }}>até {fmtData(c.necessidade_em)}{atrasada ? ' ⚠' : ''}</span>}
+          {/* data curta (dd/mm/aa) para caber ao lado do nº */}
+          {c.necessidade_em && <span style={{ fontSize: 12, whiteSpace: 'nowrap', color: atrasada ? COR.vermelho : COR.suave, fontWeight: atrasada ? 700 : 400 }}
+            title={`Necessário até ${fmtData(c.necessidade_em)}`}>até {fmtData(c.necessidade_em).replace(/\/(\d{2})(\d{2})$/, '/$2')}{atrasada ? ' ⚠' : ''}</span>}
         </div>
-        {c.imobilizado && <div style={{ ...umaLinha, fontSize: 12.5 }}>🚜 {c.imobilizado}</div>}
+        {maq && (
+          <div style={{ fontSize: 12.5, lineHeight: 1.3 }} title={c.imobilizado}>
+            {/* nome da máquina primeiro (até 2 linhas), o código embaixo em letra menor */}
+            <div style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>🚜 {maq.nome}</div>
+            {maq.codigo && <div style={{ fontSize: 11.5, color: COR.suave }}>{maq.codigo}</div>}
+          </div>
+        )}
       </div>
     </button>
   );
