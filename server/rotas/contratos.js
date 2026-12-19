@@ -91,7 +91,8 @@ function rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos
     const culturasCompra = [...new Set(['Algodão', ...f.culturas.map((c) => c.nome).filter((n) => !/abertura|mix/i.test(n))])];
     return { hoje, dolar, safras, safra, cultura: { id: cultura.id, nome: cultura.nome }, culturas_compra: culturasCompra, fazendas: [...new Set(talhoes.map((t) => t.fazenda))],
       volume, contratos: doCasamento, finalizados: contratos.filter((c) => c.finalizado).length, compras,
-      contratos_volume: contratos.filter((c) => !c.finalizado).map((c) => ({ id: c.id, unidade: c.unidade, vendido: c.vendido, entregue: c.entregue, finalizado: c.finalizado,
+      // id em número, como em `contratos` (o Postgres devolve BIGINT em texto; a tela casa os dois pelo id)
+      contratos_volume: contratos.filter((c) => !c.finalizado).map((c) => ({ id: Number(c.id), unidade: c.unidade, vendido: c.vendido, entregue: c.entregue, finalizado: c.finalizado,
         documento: c.documento, cliente: c.cliente, moeda: c.moeda, valor: c.valor, preco: c.preco, cessao: cessoes.get(Number(c.id)) || null })),
       cenario_fora: await (async () => { const f = await repo.algodaoCenarioFora(safra.id); return { contratos: [...f.contratos], compras: [...f.compras] }; })(),
       casamento: algodao.montarCasamento(algodao.partesDosContratos(doCasamento), doAlgodao, { cotacoes, hoje }), parametros_salvos: parametros,

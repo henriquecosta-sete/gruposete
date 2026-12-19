@@ -93,7 +93,7 @@ export default function GestaoAlgodao() {
       setPrecos(new Map(d.contratos.filter((c) => c.preco_portal).map((c) => [c.id, c.preco_portal])));
       setPrazos(new Map(d.contratos.filter((c) => c.prazo).map((c) => [c.id, c.prazo])));
       setFixacoes(new Map(d.contratos.filter((c) => c.fixacao_brl).map((c) => [c.id, { quantidade: c.fixacao_brl.quantidade, cambio: c.fixacao_brl.cambio }])));
-      setCessoes(new Map(d.contratos_volume.filter((c) => c.cessao && c.cessao.length).map((c) => [c.id, c.cessao])));
+      setCessoes(new Map(d.contratos_volume.filter((c) => c.cessao && c.cessao.length).map((c) => [Number(c.id), c.cessao])));
       setIce(new Map(Object.entries((d.ice && d.ice.curva) || {})));
       setValores(new Map(d.contratos.filter((c) => c.valor_liquido > 0).map((c) => [c.id, { valor: Number(c.valor_liquido), moeda: c.moeda_portal || null }])));
       setCompras(d.compras);
