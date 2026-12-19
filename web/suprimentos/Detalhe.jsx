@@ -481,14 +481,14 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
       <fieldset disabled={somenteLer} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div style={{ overflowX: 'auto' }}>
       <table style={s.tabela}>
-        <thead><tr><th style={{ ...s.th, width: 28 }}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor ({pdf.pela_ia ? 'arquivo' : 'PDF'})</th>}<th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Preço cheio</th><th style={{ ...s.th, textAlign: 'right' }}>Desc.</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Preço líquido ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+        <thead><tr><th style={{ ...s.th, width: 28 }}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor ({pdf.pela_ia ? 'arquivo' : 'PDF'})</th>}<th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Qtd.</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Preço cheio</th><th style={{ ...s.th, textAlign: 'right' }}>Desc.</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Líquido ({cond.moeda})</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
           {d.itens.map((i) => {
             const naoTem = precos[i.ordem].situacao === 'nao_tem';
             const pu = naoTem ? 0 : Number(String(precos[i.ordem].preco).replace(/\./g, '').replace(',', '.')) || 0;
             const mudar = (k, v) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], [k]: v } }));
             const emb = !naoTem ? precos[i.ordem].emb : null;
-            const colunas = 9 + (pdf?.itens?.length > 0 ? 1 : 0);
+            const colunas = 7 + (pdf?.itens?.length > 0 ? 1 : 0);
             const cheioN = naoTem ? 0 : numTxt(precos[i.ordem].cheio);
             const descU = cheioN > pu && pu > 0 ? cheioN - pu : 0;
             const tdL = { ...tdM, ...(emb ? { borderBottom: 0, paddingBottom: 6 } : {}) }; // com a faixa da conta embaixo, a linha não fecha
@@ -497,10 +497,19 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
               <React.Fragment key={i.ordem}>
               <tr style={{ background: fundo }}>
                 <td style={tdL}>{i.ordem}</td>
-                <td style={{ ...tdL, minWidth: 120 }}>{i.descricao}<ObsItem t={i.observacao} /></td>
+                <td style={{ ...tdL, minWidth: 200 }}>{i.descricao}<ObsItem t={i.observacao} />
+                  {/* situação e marca/obs. ficam sob o item: a tabela cabe na janela sem rolar para o lado */}
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <select title="Situação" style={{ ...entrada, width: 96, flex: 'none', fontSize: 13, padding: '6px 8px' }} value={precos[i.ordem].situacao} onChange={(e) => mudar('situacao', e.target.value)}>
+                      <option value="">Cotado</option><option value="nao_tem">Não tem</option><option value="similar">Similar</option>
+                    </select>
+                    <input title="Marca / observação do fornecedor" style={{ ...entrada, flex: 1, minWidth: 0, fontSize: 13, padding: '6px 8px' }} value={precos[i.ordem].marca}
+                      placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : 'marca / obs.'} onChange={(e) => mudar('marca', e.target.value)} />
+                  </div>
+                </td>
                 {pdf?.itens?.length > 0 && (
-                  <td style={{ ...tdL, minWidth: 200, maxWidth: 300 }}>
-                    <select title={vinc[i.ordem] != null ? [pdf.itens[vinc[i.ordem]]?.codigo, pdf.itens[vinc[i.ordem]]?.descricao].filter(Boolean).join(' · ') : ''} style={{ ...entrada, width: '100%', maxWidth: 300, minWidth: 0, fontSize: 13 }} value={vinc[i.ordem] ?? ''} onChange={(e) => vincular(i.ordem, e.target.value)}>
+                  <td style={{ ...tdL, minWidth: 180, maxWidth: 260 }}>
+                    <select title={vinc[i.ordem] != null ? [pdf.itens[vinc[i.ordem]]?.codigo, pdf.itens[vinc[i.ordem]]?.descricao].filter(Boolean).join(' · ') : ''} style={{ ...entrada, width: '100%', maxWidth: 260, minWidth: 0, fontSize: 13 }} value={vinc[i.ordem] ?? ''} onChange={(e) => vincular(i.ordem, e.target.value)}>
                       <option value="">— sem vínculo (não cotado) —</option>
                       {pdf.itens.map((l, k) => {
                         const outro = Object.entries(vinc).find(([o, j]) => j === k && Number(o) !== i.ordem);
@@ -514,16 +523,10 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
                   </td>
                 )}
                 <td style={{ ...tdL, ...s.num, whiteSpace: 'nowrap' }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td>
-                <td style={tdL}>
-                  <select style={{ ...entrada, width: 100 }} value={precos[i.ordem].situacao} onChange={(e) => mudar('situacao', e.target.value)}>
-                    <option value="">Cotado</option><option value="nao_tem">Não tem</option><option value="similar">Similar</option>
-                  </select>
-                </td>
-                <td style={tdL}><input style={{ ...entrada, width: 95, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" placeholder="opcional"
+                <td style={tdL}><input style={{ ...entrada, width: 88, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" placeholder="opcional"
                   title="Preço de tabela, antes do desconto do item (opcional). O que compara é o líquido." value={naoTem ? '' : precos[i.ordem].cheio} onChange={(e) => mudar('cheio', e.target.value)} /></td>
                 <td style={{ ...tdL, ...s.num, whiteSpace: 'nowrap', fontSize: 12.5 }}>{descU > 0 ? <span style={{ color: COR.verdeForte, fontWeight: 700 }}>−{fmtNum((descU / cheioN) * 100, 1)}%<div style={{ fontWeight: 400, color: COR.suave }}>−{fmtMoeda(descU, cond.moeda)}</div></span> : <span style={{ color: COR.suave }}>–</span>}</td>
-                <td style={tdL}><input style={{ ...entrada, width: 100, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} /></td>
-                <td style={{ ...tdL, minWidth: 130 }}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
+                <td style={tdL}><input style={{ ...entrada, width: 92, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} /></td>
                 <td style={{ ...tdL, ...s.num, whiteSpace: 'nowrap' }}>{naoTem ? 'não tem' : pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
               </tr>
               {emb && <tr style={{ background: fundo }}><td style={{ ...tdM, paddingTop: 0 }} /><td colSpan={colunas - 1} style={{ ...tdM, paddingTop: 0 }}><ContaItem e={emb} i={i} moeda={cond.moeda} /></td></tr>}
