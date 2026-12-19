@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Kpi, Painel, TopoTela, useSincronizacao, naUrl } from '../ui';
-import { sup, postar, temPerm, entrada, rotulo, botaoPeq, EtiquetaPrioridade, Etiqueta, PRIORIDADE_COR, TIPO_NOME, diasDesde } from './base';
+import { sup, postar, temPerm, entrada, rotulo, botaoPeq, EtiquetaPrioridade, Etiqueta, TIPO_NOME, diasDesde } from './base';
 import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import PedidosAprovados from './PedidosAprovados';
@@ -44,25 +44,47 @@ export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' 
   );
 }
 
-/** Cartão de uma solicitação no quadro do fluxo. */
+// tipo da solicitação em destaque no alto do cartão (cor e ícone próprios)
+const TIPO_VISUAL = {
+  servico: { icone: '🛠', nome: 'Serviço', cor: '#6b3fa0', fundo: '#f1eafa' },
+  aplicacao: { icone: '🚜', nome: 'Aplicação direta', cor: '#2f7a1c', fundo: '#e9f5e2' },
+  estoque: { icone: '📦', nome: 'Estoque', cor: '#2853a8', fundo: '#e8eef9' },
+};
+/** "José Almeida Barbosa" → "José A." (o cartão fica numa linha só). */
+const nomeCurto = (n) => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0]}.` : p[0] || ''; };
+const umaLinha = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 };
+
+/** Cartão de uma solicitação no quadro do fluxo: tipo no topo, nº, máquina, quem, ação e prazo (o resto ao abrir). */
 function Cartao({ c, aoAbrir }) {
   const dias = diasDesde(c.desde);
-  const pc = PRIORIDADE_COR[c.prioridade] || {};
+  const tv = TIPO_VISUAL[c.tipo] || { icone: '•', nome: TIPO_NOME[c.tipo] || c.tipo, cor: COR.suave, fundo: COR.fundo };
+  const destaque = ['urgente', 'alta'].includes(c.prioridade); // normal/baixa não ocupam espaço
+  const atrasada = c.necessidade_em && c.etapa !== 'concluida' && c.necessidade_em.slice(0, 10) < new Date().toISOString().slice(0, 10);
+  const comprador = c.comprador && ['cotar', 'cotacao', 'mapa', 'servico'].includes(c.etapa) ? nomeCurto(c.comprador) : null;
   return (
-    <button type="button" onClick={aoAbrir} style={{ textAlign: 'left', width: '100%', background: '#fff', border: `1px solid ${COR.borda}`, borderLeft: `4px solid ${pc.texto || COR.borda}`,
-      borderRadius: 12, padding: '10px 12px', cursor: 'pointer', fontFamily: 'inherit', color: COR.texto, display: 'flex', flexDirection: 'column', gap: 6, boxShadow: '0 1px 2px rgba(20,40,20,0.05)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
-        <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{c.numero}</b>
-        <EtiquetaPrioridade p={c.prioridade} />
+    <button type="button" onClick={aoAbrir} title={`${tv.nome} · ${c.numero}`} style={{ textAlign: 'left', width: '100%', background: '#fff', border: `1px solid ${COR.borda}`,
+      borderRadius: 12, padding: 0, overflow: 'hidden', cursor: 'pointer', fontFamily: 'inherit', color: COR.texto, display: 'flex', flexDirection: 'column', boxShadow: '0 1px 2px rgba(20,40,20,0.05)' }}>
+      <div style={{ background: tv.fundo, color: tv.cor, borderLeft: `4px solid ${tv.cor}`, padding: '4px 10px', fontSize: 11, fontWeight: 800, letterSpacing: 0.6, textTransform: 'uppercase' }}>
+        {tv.icone} {tv.nome}
       </div>
-      <div style={{ fontSize: 12.5, color: COR.suave }}>{TIPO_NOME[c.tipo]} · {c.n_itens} {c.n_itens === 1 ? 'item' : 'itens'} · {c.solicitante}{c.comprador && ['cotar', 'cotacao', 'mapa'].includes(c.etapa) ? ` · comprador: ${c.comprador}` : ''}</div>
-      {c.imobilizado && <div style={{ fontSize: 12, color: COR.texto, background: COR.fundo, borderRadius: 6, padding: '3px 6px' }}>🚜 {c.imobilizado}</div>}
-      {c.status === 'reprovada' && <Etiqueta texto="Reprovada: corrigir" cor={COR.vermelho} fundo="#fdecea" />}
-      {c.acao && <div style={{ fontSize: 12, fontWeight: 700, color: '#3c8f25' }}>● Com você: {c.acao.toLowerCase()}</div>}
-      {c.pedidos.length > 0 && <div style={{ fontSize: 12.5 }}>{c.pedidos.map((p) => p.fornecedor).join(', ')} · <b>{fmtMoeda(c.valor_brl, 'R$', { compacto: true })}</b></div>}
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: dias > 3 ? '#9a5800' : COR.suave }}>
-        <span>{c.etapa === 'concluida' ? `concluída ${fmtData(c.desde)}` : `${dias} dia(s) na etapa`}</span>
-        {c.necessidade_em && c.etapa !== 'concluida' && <span style={{ color: c.necessidade_em.slice(0, 10) < new Date().toISOString().slice(0, 10) ? COR.vermelho : COR.suave }}>até {fmtData(c.necessidade_em)}</span>}
+      <div style={{ padding: '8px 12px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
+          <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{c.numero}</b>
+          {destaque && <EtiquetaPrioridade p={c.prioridade} />}
+        </div>
+        {c.imobilizado && <div style={{ ...umaLinha, fontSize: 12.5 }} title={c.imobilizado}>{c.imobilizado}</div>}
+        <div style={{ ...umaLinha, fontSize: 12, color: COR.suave }} title={[c.solicitante, c.comprador && `comprador: ${c.comprador}`].filter(Boolean).join(' · ')}>
+          {nomeCurto(c.solicitante)}{comprador ? ` → ${comprador}` : ''} · {c.n_itens} {c.n_itens === 1 ? 'item' : 'itens'}
+        </div>
+        {c.status === 'reprovada' && <Etiqueta texto="Reprovada: corrigir" cor={COR.vermelho} fundo="#fdecea" />}
+        {c.pedidos.length > 0 && <div style={{ ...umaLinha, fontSize: 12 }} title={c.pedidos.map((p) => p.fornecedor).join(', ')}>{c.pedidos.map((p) => p.fornecedor).join(', ')} · <b>{fmtMoeda(c.valor_brl, 'R$', { compacto: true })}</b></div>}
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline', fontSize: 12, marginTop: 2 }}>
+          {c.acao ? <span style={{ ...umaLinha, fontWeight: 700, color: '#3c8f25' }} title={`Com você: ${c.acao}`}>▶ {c.acao}</span> : <span />}
+          <span style={{ whiteSpace: 'nowrap', color: atrasada ? COR.vermelho : dias > 3 ? '#9a5800' : COR.suave }}>
+            {c.etapa === 'concluida' ? `concluída ${fmtData(c.desde)}` : `${dias}d`}
+            {c.necessidade_em && c.etapa !== 'concluida' && ` · até ${fmtData(c.necessidade_em).slice(0, 5)}`}{atrasada ? ' ⚠' : ''}
+          </span>
+        </div>
       </div>
     </button>
   );
