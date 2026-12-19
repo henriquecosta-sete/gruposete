@@ -284,7 +284,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       for (const p of precos) {
         // eslint-disable-next-line no-await-in-loop
         await inserir('sup_cotacao_precos', { cotacao_id: cotacaoId, fornecedor_id: fornecedorId, ordem: p.ordem, preco_unitario: p.preco_unitario,
-          quantidade: p.quantidade ?? null, marca: p.marca || null, observacao: p.observacao || null, escolhido: 0,
+          preco_cheio: Number(p.preco_cheio) > Number(p.preco_unitario) ? p.preco_cheio : null, quantidade: p.quantidade ?? null, marca: p.marca || null, observacao: p.observacao || null, escolhido: 0,
           situacao: ['nao_tem', 'similar'].includes(p.situacao) ? p.situacao : null });
       }
     },

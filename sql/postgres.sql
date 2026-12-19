@@ -1006,3 +1006,6 @@ ALTER TABLE sscrop_notas_compra ADD COLUMN IF NOT EXISTS frete_lido SMALLINT;
 
 -- Pedido direto também vai do CD ao destino por romaneio: o romaneio dele não tem solicitação (os itens têm o pedido).
 ALTER TABLE sup_envios ALTER COLUMN solicitacao_id DROP NOT NULL;
+-- preço cheio (antes do desconto do item); preco_unitario é o líquido, o que compara e vai para o pedido
+ALTER TABLE sup_cotacao_precos ADD COLUMN IF NOT EXISTS preco_cheio NUMERIC(18,6);
+ALTER TABLE sup_pedido_itens ADD COLUMN IF NOT EXISTS preco_cheio NUMERIC(18,6);

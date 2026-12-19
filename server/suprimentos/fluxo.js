@@ -159,7 +159,10 @@ function montarMapa(todosItens, fornecedores, precos, { dolar = null } = {}) {
       const p = preco.get(`${f.id}|${it.ordem}`);
       if (!p || !fator(f)) return null;
       const pu = Number(p.preco_unitario);
-      return { fornecedor_id: f.id, preco: pu, preco_brl: pu * fator(f), total_brl: pu * fator(f) * Number(it.quantidade),
+      // preço cheio (antes do desconto do item): só informa; a comparação é pelo líquido
+      const cheio = Number(p.preco_cheio) > pu ? Number(p.preco_cheio) : null;
+      return { fornecedor_id: f.id, preco: pu, preco_cheio: cheio, desconto_pct: cheio ? arred((1 - pu / cheio) * 100, 2) : null,
+        desconto_brl: cheio ? arred((cheio - pu) * fator(f) * Number(it.quantidade)) : 0, preco_brl: pu * fator(f), total_brl: pu * fator(f) * Number(it.quantidade),
         marca: p.marca || null, escolhido: Boolean(Number(p.escolhido)), similar: p.situacao === 'similar' };
     }).filter(Boolean);
     // menor preço; empate: menor prazo de entrega
@@ -178,7 +181,8 @@ function montarMapa(todosItens, fornecedores, precos, { dolar = null } = {}) {
     const faltando = linhas.filter((l) => !l.ofertas.some((o) => o.fornecedor_id === f.id));
     const semNinguem = faltando.filter((l) => !l.ofertas.length).length;
     const complemento = faltando.reduce((t, l) => t + (l.ofertas.length ? Math.min(...l.ofertas.map((o) => o.total_brl)) : 0), 0);
-    return { ...f, total: arred(total + frete), total_brl: arred(totalBrl), itens_cotados: minhas.length,
+    const descItens = minhas.reduce((t, o) => t + (o.preco_cheio ? (o.preco_cheio - o.preco) * Number((linhas.find((l) => l.ofertas.includes(o)) || {}).item.quantidade || 0) : 0), 0);
+    return { ...f, total: arred(total + frete), total_brl: arred(totalBrl), itens_cotados: minhas.length, desconto_itens: arred(descItens),
       cobre_todos: minhas.length === itens.length && itens.length > 0, menores: linhas.filter((l) => l.menor_id === f.id).length,
       faltando: faltando.length, total_equalizado_brl: faltando.length ? arred(totalBrl + complemento) : null, equalizado_incompleto: semNinguem };
   });
@@ -369,7 +373,7 @@ function agruparEscolhas(itens, precos) {
     const it = itens.find((i) => i.ordem === p.ordem);
     if (!it) continue;
     if (!r.has(p.fornecedor_id)) r.set(p.fornecedor_id, []);
-    r.get(p.fornecedor_id).push({ item: it, preco_unitario: Number(p.preco_unitario), marca: p.marca || null });
+    r.get(p.fornecedor_id).push({ item: it, preco_unitario: Number(p.preco_unitario), preco_cheio: Number(p.preco_cheio) > Number(p.preco_unitario) ? Number(p.preco_cheio) : null, marca: p.marca || null });
   }
   return r;
 }

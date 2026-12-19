@@ -81,6 +81,22 @@ test('cotação em PDF: valores pelos títulos das colunas (desconto, líquido, 
   assert.equal(ds.itens[0].preco_unitario, 10);
 });
 
+test('mapa: preço cheio e desconto do item aparecem; a comparação é pelo líquido', () => {
+  const itens = [{ ordem: 1, descricao: 'OLEO 10W40', quantidade: 100, unidade: 'l' }];
+  const fs = [{ id: 'a', nome: 'A', moeda: 'R$', respondeu: 1 }, { id: 'b', nome: 'B', moeda: 'R$', respondeu: 1 }];
+  const m = F.montarMapa(itens, fs, [
+    { fornecedor_id: 'a', ordem: 1, preco_unitario: 51.3205, preco_cheio: 61.096 }, // cheio maior, líquido menor
+    { fornecedor_id: 'b', ordem: 1, preco_unitario: 55 },
+  ], {});
+  const oa = m.linhas[0].ofertas.find((o) => o.fornecedor_id === 'a');
+  assert.deepEqual([oa.preco, oa.preco_cheio, oa.desconto_pct, oa.desconto_brl, oa.menor], [51.3205, 61.096, 16, 977.55, true]);
+  assert.equal(m.fornecedores.find((f) => f.id === 'a').desconto_itens, 977.55);
+  assert.equal(m.fornecedores.find((f) => f.id === 'a').total_brl, 5132.05); // total pelo líquido
+  assert.equal(m.linhas[0].ofertas.find((o) => o.fornecedor_id === 'b').preco_cheio, null);
+  const g = F.agruparEscolhas(itens, [{ fornecedor_id: 'a', ordem: 1, preco_unitario: 51.3205, preco_cheio: 61.096, escolhido: 1 }]);
+  assert.equal(g.get('a')[0].preco_cheio, 61.096); // segue para o pedido
+});
+
 test('embalagem: pedimos em litro/kg, o fornecedor cota o balde → preço por unidade nossa', () => {
   assert.deepEqual(F.conteudoEmbalagem('AMBRA UNITEK PLUS 10W40 (1X20L)'), { qtd: 20, base: 'L', txt: '1X20L' });
   assert.deepEqual(F.conteudoEmbalagem('GRAXA 4 X 5KG'), { qtd: 20, base: 'KG', txt: '4X5KG' });

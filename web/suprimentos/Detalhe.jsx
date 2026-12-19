@@ -234,7 +234,8 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   // item recusado na aprovação não é cotado
   const d = useMemo(() => ({ ...dTodos, itens: dTodos.itens.filter((i) => i.situacao !== 'recusado') }), [dTodos]);
   const precosDe = Object.fromEntries(d.cotacao.precos.filter((p) => p.fornecedor_id === f.id).map((p) => [p.ordem, p]));
-  const [precos, setPrecos] = useState(() => Object.fromEntries(d.itens.map((i) => [i.ordem, { preco: precosDe[i.ordem] && precosDe[i.ordem].preco_unitario != null ? String(Number(precosDe[i.ordem].preco_unitario)).replace('.', ',') : '', marca: precosDe[i.ordem]?.marca || '', situacao: precosDe[i.ordem]?.situacao || '' }])));
+  const [precos, setPrecos] = useState(() => Object.fromEntries(d.itens.map((i) => [i.ordem, { preco: precosDe[i.ordem] && precosDe[i.ordem].preco_unitario != null ? String(Number(precosDe[i.ordem].preco_unitario)).replace('.', ',') : '',
+    cheio: precosDe[i.ordem]?.preco_cheio != null ? String(Number(precosDe[i.ordem].preco_cheio)).replace('.', ',') : '', marca: precosDe[i.ordem]?.marca || '', situacao: precosDe[i.ordem]?.situacao || '' }])));
   const [cond, setCond] = useState({ moeda: f.moeda || 'R$', prazo_entrega_dias: f.prazo_entrega_dias ?? '', condicao_pagamento: f.condicao_pagamento || '', frete: f.frete || 'CIF',
     valor_frete: f.valor_frete != null ? String(Number(f.valor_frete)).replace('.', ',') : '', valor_desconto: f.valor_desconto != null ? String(Number(f.valor_desconto)).replace('.', ',') : '',
     validade: (f.validade || '').slice(0, 10), observacao: f.observacao || '' });
@@ -254,7 +255,8 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
     const descUn = Number(l.desconto) > 0 && Number(l.quantidade) > 0 ? Number(l.desconto) / Number(l.quantidade) : 0;
     const info = fator !== 1 || descUn > 0 ? { fator, txt: emb?.txt || null, bruto: Number(l.preco_unitario), descUn } : null;
     // preço já com o desconto do item (líquido), na unidade da solicitação
-    return { preco: precoTxt(Math.round(((l.preco_unitario - descUn) / fator) * 1e4) / 1e4), emb: info };
+    return { preco: precoTxt(Math.round(((l.preco_unitario - descUn) / fator) * 1e4) / 1e4),
+      cheio: descUn > 0 ? precoTxt(Math.round((l.preco_unitario / fator) * 1e4) / 1e4) : '', emb: info };
   };
   // desconto dos itens do PDF (coluna de desconto): acompanha a quantidade pedida (o fornecedor cotou 1 balde, pedimos 5)
   // + o desconto geral do orçamento; só preenche sozinho enquanto ninguém digitou outro valor
@@ -309,7 +311,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
     setPdf((p) => ({ ...p, vinculos: { ...p.vinculos, [ordem]: k === '' ? undefined : { linha: Number(k), como: 'manual' } } }));
     const l = k === '' ? null : pdf.itens[Number(k)];
     const emb = l ? pdf.fatores?.[ordem]?.[Number(k)] : null;
-    setPrecos((a) => ({ ...a, [ordem]: l ? { ...a[ordem], ...comEmbalagem(l, emb), marca: marcaDe(l, emb) || a[ordem].marca, situacao: a[ordem].situacao === 'nao_tem' ? '' : a[ordem].situacao } : { ...a[ordem], preco: '', marca: '', emb: null } }));
+    setPrecos((a) => ({ ...a, [ordem]: l ? { ...a[ordem], ...comEmbalagem(l, emb), marca: marcaDe(l, emb) || a[ordem].marca, situacao: a[ordem].situacao === 'nao_tem' ? '' : a[ordem].situacao } : { ...a[ordem], preco: '', cheio: '', marca: '', emb: null } }));
   };
 
   const enviarPlanilha = async (e) => {
@@ -336,7 +338,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
   /** Mostra nos campos o que a planilha trouxe (já gravado no mapa). */
   const preencher = (r) => {
     const por = Object.fromEntries((r.precos || []).map((p) => [p.ordem, p]));
-    setPrecos(Object.fromEntries(d.itens.map((i) => [i.ordem, por[i.ordem] ? { preco: por[i.ordem].preco_unitario != null ? String(por[i.ordem].preco_unitario).replace('.', ',') : '', marca: por[i.ordem].marca || '', situacao: por[i.ordem].situacao || '' } : { preco: '', marca: '', situacao: '' }])));
+    setPrecos(Object.fromEntries(d.itens.map((i) => [i.ordem, por[i.ordem] ? { preco: por[i.ordem].preco_unitario != null ? String(por[i.ordem].preco_unitario).replace('.', ',') : '', cheio: '', marca: por[i.ordem].marca || '', situacao: por[i.ordem].situacao || '' } : { preco: '', cheio: '', marca: '', situacao: '' }])));
     const c = r.condicoes || {};
     setCond({ moeda: c.moeda || 'R$', prazo_entrega_dias: c.prazo_entrega_dias ?? '', condicao_pagamento: c.condicao_pagamento || '', frete: c.frete || 'CIF',
       valor_frete: c.valor_frete != null ? String(c.valor_frete).replace('.', ',') : '', valor_desconto: c.valor_desconto != null ? String(c.valor_desconto).replace('.', ',') : '',
@@ -366,7 +368,7 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
       if (!algum && arquivo && !window.confirm('Nenhum preço digitado: o arquivo fica anexado, mas o fornecedor continua sem resposta no mapa até os preços serem digitados. Anexar assim mesmo?')) { setSalvando(false); return; }
       await postar(`/cotacoes/${d.cotacao.id}/fornecedores/${f.id}/resposta`, {
         arquivo: arquivo || undefined, condicoes: cond,
-        precos: d.itens.map((i) => ({ ordem: i.ordem, preco_unitario: precos[i.ordem].situacao === 'nao_tem' ? '' : precos[i.ordem].preco, marca: precos[i.ordem].marca, situacao: precos[i.ordem].situacao || '' }))
+        precos: d.itens.map((i) => ({ ordem: i.ordem, preco_unitario: precos[i.ordem].situacao === 'nao_tem' ? '' : precos[i.ordem].preco, preco_cheio: precos[i.ordem].situacao === 'nao_tem' ? '' : precos[i.ordem].cheio || '', marca: precos[i.ordem].marca, situacao: precos[i.ordem].situacao || '' }))
           .filter((p) => p.situacao === 'nao_tem' || String(p.preco_unitario).trim()),
         vinculos: pdf ? Object.entries(vinc).map(([ordem, k]) => ({ ordem: Number(ordem), codigo_fornecedor: pdf.itens[k]?.codigo || '', descricao_fornecedor: pdf.itens[k]?.descricao || '' })) : undefined,
       });
@@ -403,14 +405,16 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
       <fieldset disabled={somenteLer} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div style={{ overflowX: 'auto' }}>
       <table style={s.tabela}>
-        <thead><tr><th style={{ ...s.th, width: 28 }}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor ({pdf.pela_ia ? 'arquivo' : 'PDF'})</th>}<th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Preço unit. ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+        <thead><tr><th style={{ ...s.th, width: 28 }}>#</th><th style={s.th}>Item</th>{pdf?.itens?.length > 0 && <th style={s.th}>Item do fornecedor ({pdf.pela_ia ? 'arquivo' : 'PDF'})</th>}<th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Quantidade</th><th style={s.th}>Situação</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Preço cheio</th><th style={{ ...s.th, textAlign: 'right' }}>Desc.</th><th style={{ ...s.th, textAlign: 'right', whiteSpace: 'nowrap' }}>Preço líquido ({cond.moeda})</th><th style={s.th}>Marca / obs.</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
         <tbody>
           {d.itens.map((i) => {
             const naoTem = precos[i.ordem].situacao === 'nao_tem';
             const pu = naoTem ? 0 : Number(String(precos[i.ordem].preco).replace(/\./g, '').replace(',', '.')) || 0;
             const mudar = (k, v) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], [k]: v } }));
             const emb = !naoTem ? precos[i.ordem].emb : null;
-            const colunas = 7 + (pdf?.itens?.length > 0 ? 1 : 0);
+            const colunas = 9 + (pdf?.itens?.length > 0 ? 1 : 0);
+            const cheioN = naoTem ? 0 : numTxt(precos[i.ordem].cheio);
+            const descU = cheioN > pu && pu > 0 ? cheioN - pu : 0;
             const tdL = { ...tdM, ...(emb ? { borderBottom: 0, paddingBottom: 6 } : {}) }; // com a faixa da conta embaixo, a linha não fecha
             const fundo = pdf?.itens?.length && (vinc[i.ordem] == null || pdf.vinculos?.[i.ordem]?.como === 'sugestao') ? '#fffaf0' : undefined;
             return (
@@ -439,7 +443,10 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
                     <option value="">Cotado</option><option value="nao_tem">Não tem</option><option value="similar">Similar</option>
                   </select>
                 </td>
-                <td style={tdL}><input style={{ ...entrada, width: 105, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} /></td>
+                <td style={tdL}><input style={{ ...entrada, width: 95, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" placeholder="opcional"
+                  title="Preço de tabela, antes do desconto do item (opcional). O que compara é o líquido." value={naoTem ? '' : precos[i.ordem].cheio} onChange={(e) => mudar('cheio', e.target.value)} /></td>
+                <td style={{ ...tdL, ...s.num, whiteSpace: 'nowrap', fontSize: 12.5 }}>{descU > 0 ? <span style={{ color: COR.verdeForte, fontWeight: 700 }}>−{fmtNum((descU / cheioN) * 100, 1)}%<div style={{ fontWeight: 400, color: COR.suave }}>−{fmtMoeda(descU, cond.moeda)}</div></span> : <span style={{ color: COR.suave }}>–</span>}</td>
+                <td style={tdL}><input style={{ ...entrada, width: 100, textAlign: 'right', marginLeft: 'auto', display: 'block', opacity: naoTem ? 0.4 : 1 }} disabled={naoTem} inputMode="decimal" value={naoTem ? '' : precos[i.ordem].preco} onChange={(e) => setPrecos((p) => ({ ...p, [i.ordem]: { ...p[i.ordem], preco: e.target.value, emb: null } }))} /></td>
                 <td style={{ ...tdL, minWidth: 130 }}><input style={{ ...entrada, width: '100%' }} value={precos[i.ordem].marca} placeholder={precos[i.ordem].situacao === 'similar' ? 'qual item similar' : ''} onChange={(e) => mudar('marca', e.target.value)} /></td>
                 <td style={{ ...tdL, ...s.num, whiteSpace: 'nowrap' }}>{naoTem ? 'não tem' : pu ? fmtMoeda(pu * Number(i.quantidade), cond.moeda) : '–'}</td>
               </tr>
@@ -477,12 +484,15 @@ function Resposta({ d: dTodos, f, somenteLer = false, aoFechar, aoSalvar }) {
         // resumo da proposta: itens + frete − desconto (o mesmo total do mapa e do pedido)
         const num = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.')) || 0;
         const itensT = d.itens.reduce((t, i) => t + (precos[i.ordem].situacao === 'nao_tem' ? 0 : num(precos[i.ordem].preco) * Number(i.quantidade)), 0);
+        // desconto dos itens (preço cheio − líquido): aparece, mas já está no total dos itens
+        const descItens = d.itens.reduce((t, i) => { if (precos[i.ordem].situacao === 'nao_tem') return t; const c = num(precos[i.ordem].cheio); const l = num(precos[i.ordem].preco); return t + (c > l && l > 0 ? (c - l) * Number(i.quantidade) : 0); }, 0);
         const fr = num(cond.valor_frete); const ds = num(cond.valor_desconto);
         if (!itensT && !fr && !ds) return null;
         const m = (v) => fmtMoeda(v, cond.moeda);
         return (
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 18, flexWrap: 'wrap', marginTop: 14, fontSize: 14, color: COR.suave }}>
-            <span>Itens <b style={{ color: COR.texto }}>{m(itensT)}</b></span>
+            {descItens > 0 && <span>Itens cheio <b style={{ color: COR.texto }}>{m(itensT + descItens)}</b> − desconto nos itens <b style={{ color: COR.verdeForte }}>{m(descItens)}</b> =</span>}
+            <span>Itens{descItens > 0 ? ' líquido' : ''} <b style={{ color: COR.texto }}>{m(itensT)}</b></span>
             {fr > 0 && <span>+ frete <b style={{ color: COR.texto }}>{m(fr)}</b></span>}
             {ds > 0 && <span>− desconto <b style={{ color: COR.verdeForte }}>{m(ds)}</b></span>}
             <span>Total da proposta <b style={{ color: COR.texto, fontSize: 16 }}>{m(itensT + fr - ds)}</b></span>
@@ -592,7 +602,8 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
   const totalEsc = mapa.linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === esc[l.item.ordem])?.total_brl || 0), 0);
   const fatorF = (f) => (f.moeda === 'US$' ? Number(d.cotacao.dolar) || 0 : 1);
   const freteEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? (Number(f.valor_frete) || 0) * fatorF(f) : 0); }, 0);
-  const descEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? (Number(f.valor_desconto) || 0) * fatorF(f) : 0); }, 0);
+  const descEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? (Number(f.valor_desconto) || 0) * fatorF(f) : 0); }, 0)
+    + mapa.linhas.reduce((t, l) => t + (l.ofertas.find((o) => o.fornecedor_id === esc[l.item.ordem])?.desconto_brl || 0), 0); // geral + o dos itens escolhidos
   const temFrete = fs.some((f) => Number(f.valor_frete) > 0 || f.frete);
   const fretesEsc = [...new Set(Object.values(esc))].reduce((t, id) => { const f = fs.find((x) => x.id === id); return t + (f ? ((Number(f.valor_frete) || 0) - (Number(f.valor_desconto) || 0)) * (f.moeda === 'US$' ? Number(d.cotacao.dolar) || 0 : 1) : 0); }, 0); // frete − desconto
 
@@ -747,6 +758,8 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
                     <React.Fragment key={f.id}>
                       <td onClick={clicar} style={{ ...celula, ...sep, cursor }}>
                         <div style={{ fontWeight: 600, color: COR.texto }}>{fmtMoeda(o.preco, f.moeda)}</div>
+                        {o.preco_cheio && <div style={{ fontSize: 11.5, whiteSpace: 'nowrap' }} title="Preço cheio e desconto do item; a comparação é pelo líquido">
+                          <span style={{ color: COR.suave, textDecoration: 'line-through' }}>{fmtMoeda(o.preco_cheio, f.moeda)}</span> <span style={{ color: COR.verdeForte, fontWeight: 700 }}>−{fmtNum(o.desconto_pct, 1)}%</span></div>}
                         {(o.marca || o.similar) && <div style={{ fontSize: 12, color: COR.suave }}>
                           {o.similar && <span title="O fornecedor ofereceu um item similar" style={{ display: 'inline-block', padding: '0 6px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: '#fff1dc', color: '#9a5800', marginRight: 4 }}>similar</span>}
                           {o.marca}
@@ -777,16 +790,19 @@ function Mapa({ d, podeMexer, aoMudar, setErro }) {
                 })}
               </tr>
             )}
-            {fs.some((f) => Number(f.valor_desconto) > 0) && (
+            {fs.some((f) => Number(f.valor_desconto) > 0 || Number(f.desconto_itens) > 0) && (
               <tr>
-                <td style={{ ...s.td, fontWeight: 800, borderTop: '1.5px solid #3c8f25' }} colSpan={2}>Desconto <span style={{ fontWeight: 400, fontSize: 12, color: COR.suave }}>(abatido do total da proposta)</span></td>
+                <td style={{ ...s.td, fontWeight: 800, borderTop: '1.5px solid #3c8f25' }} colSpan={2}>Desconto <span style={{ fontWeight: 400, fontSize: 12, color: COR.suave }}>(nos itens e no total; já abatido do total da proposta)</span></td>
                 {fs.map((f) => {
-                  const v = Number(f.valor_desconto) || 0;
+                  const vi = Number(f.desconto_itens) || 0; const vg = Number(f.valor_desconto) || 0;
+                  const v = vi + vg;
                   const escF = Object.values(esc).includes(f.id);
                   if (!v) return <td key={f.id} colSpan={2} style={{ ...s.td, borderLeft: `1px solid ${COR.linha}`, borderTop: '1.5px solid #3c8f25', textAlign: 'center', fontSize: 12.5, color: COR.suave }}>sem desconto</td>;
                   return (
                     <td key={f.id} colSpan={2} style={{ ...s.td, textAlign: 'center', fontWeight: 800, color: '#1f5e12', background: escF ? '#c5e8b6' : '#e3f4dc', border: '1.5px solid #3c8f25' }}>
                       Desconto <span style={{ fontSize: 15 }}>− {fmtMoeda(v, f.moeda)}</span>
+                      {vi > 0 && vg > 0 && <div style={{ fontSize: 12, fontWeight: 600 }}>itens {fmtMoeda(vi, f.moeda)} · geral {fmtMoeda(vg, f.moeda)}</div>}
+                      {vi > 0 && !vg && <div style={{ fontSize: 12, fontWeight: 600 }}>nos itens</div>}
                       {f.moeda === 'US$' && <div style={{ fontSize: 12, fontWeight: 600, color: COR.suave }}>− {R(v * fatorF(f))}</div>}
                     </td>
                   );
@@ -1076,7 +1092,7 @@ function Pedido({ p, eu, aoMudar, setErro }) {
       {aberto && (
         <table style={{ ...s.tabela, marginTop: 10, fontSize: 13.5 }}>
           <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Qtd.</th><th style={{ ...s.th, textAlign: 'right' }}>Preço</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
-          <tbody>{p.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={s.td}>{i.descricao}{i.marca ? <span style={{ color: COR.suave }}> · {i.marca}</span> : null}<ObsItem t={i.observacao} /></td><td style={{ ...s.td, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, ...s.num }}>{fmtMoeda(i.preco_unitario, p.moeda)}</td><td style={{ ...s.td, ...s.num }}>{fmtMoeda(Number(i.quantidade) * Number(i.preco_unitario), p.moeda)}</td></tr>)}</tbody>
+          <tbody>{p.itens.map((i) => <tr key={i.ordem}><td style={s.td}>{i.ordem}</td><td style={s.td}>{i.descricao}{i.marca ? <span style={{ color: COR.suave }}> · {i.marca}</span> : null}<ObsItem t={i.observacao} /></td><td style={{ ...s.td, ...s.num }}>{fmtNum(i.quantidade, 2)} {i.unidade}</td><td style={{ ...s.td, ...s.num }}>{fmtMoeda(i.preco_unitario, p.moeda)}{Number(i.preco_cheio) > Number(i.preco_unitario) && <div style={{ fontSize: 11.5, color: COR.suave }}><s>{fmtMoeda(i.preco_cheio, p.moeda)}</s> <span style={{ color: COR.verdeForte, fontWeight: 700 }}>−{fmtNum((1 - i.preco_unitario / i.preco_cheio) * 100, 1)}%</span></div>}</td><td style={{ ...s.td, ...s.num }}>{fmtMoeda(Number(i.quantidade) * Number(i.preco_unitario), p.moeda)}</td></tr>)}</tbody>
         </table>
       )}
       {p.nota && (
