@@ -1248,7 +1248,8 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
           <Etiqueta texto={TIPO_NOME[sol.tipo]} cor="#2853a8" fundo="#e6efff" />
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <a style={{ ...s.botaoSec, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/solicitacoes/${id}/imprimir`)} title="Solicitação de compra para imprimir ou salvar em PDF">🖨 Imprimir</a>
-            {d.acoes.editar && <button type="button" style={s.botaoSec} onClick={() => aoEditar(d)}>Editar</button>}
+            {d.acoes.editar && <button type="button" style={s.botaoSec} onClick={() => (sol.status !== 'em_aprovacao'
+              || window.confirm('A solicitação está em aprovação. Ao salvar a edição, o link de aprovação enviado antes deixa de valer e a versão nova vai de novo para o aprovador. Editar?')) && aoEditar(d)}>Editar</button>}
             {d.acoes.enviar && <button type="button" style={s.botao} onClick={() => acao('enviar')}>Enviar para aprovação</button>}
             {d.acoes.reenviar && <button type="button" style={{ ...s.botaoSec, opacity: enviando ? 0.6 : 1 }} disabled={enviando} onClick={reenviar} title="Manda de novo o e-mail com os botões Aprovar e Reprovar para os aprovadores">{enviando ? '✉ Enviando…' : '✉ Reenviar para aprovação'}</button>}
             {d.acoes.reenviar && <CopiarLinkAprovacao caminho={`/solicitacoes/${id}/link-aprovacao`} estilo={s.botaoSec} aoErro={setErro} />}

@@ -1135,7 +1135,17 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const sv = await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708, horimetro: '1.234,5', enviar: true });
     assert.equal(sv.status, 200, JSON.stringify(sv.corpo));
     const svId = sv.corpo.id;
+    // editar até ser aprovada: em aprovação, o dono edita; o link copiado antes deixa de valer
+    assert.equal((await chamar('sol', 'GET', `/solicitacoes/${svId}`)).corpo.acoes.editar, true);
+    const linkVelho = new URL((await chamar('sol', 'POST', `/solicitacoes/${svId}/link-aprovacao`, {})).corpo.links[0].link).pathname.replace(/^.*\/sup/, '');
+    assert.equal((await chamar('apr', 'POST', '/solicitacoes', { ...baseSv, id: svId, imobilizado_id: 197708, horimetro: '1.300', observacao: 'Falha no sistema elétrico', enviar: true })).status, 403); // não é o dono
+    const ed = await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, id: svId, imobilizado_id: 197708, horimetro: '1.234,5', observacao: 'Falha no sistema elétrico', enviar: true });
+    assert.equal(ed.status, 200, JSON.stringify(ed.corpo));
     let dsv = (await chamar('sol', 'GET', `/solicitacoes/${svId}`)).corpo;
+    assert.deepEqual([dsv.solicitacao.status, dsv.solicitacao.observacao], ['em_aprovacao', 'Falha no sistema elétrico']);
+    assert.ok(dsv.historico.some((h) => /editada durante a aprovação/.test(h.acao)));
+    assert.notEqual((await chamar('x', 'POST', linkVelho, { acao: 'aprovar' })).status, 200); // a versão antiga não se aprova mais
+    dsv = (await chamar('sol', 'GET', `/solicitacoes/${svId}`)).corpo;
     assert.deepEqual([dsv.solicitacao.tipo, Number(dsv.solicitacao.horimetro), dsv.imobilizado.codigo], ['servico', 1234.5, 'IMOB0036']);
     assert.equal((await chamar('apr', 'POST', `/solicitacoes/${svId}/acao`, { acao: 'aprovar' })).status, 200);
     dsv = (await chamar('cp1', 'GET', `/solicitacoes/${svId}`)).corpo;

@@ -455,7 +455,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const etapa = F.etapaDe(s, cot, peds);
     const dono = s.solicitante_id === u.id;
     const acoes = {
-      editar: ['rascunho', 'reprovada'].includes(s.status) && (dono || F.tem(u, 'admin')) && F.pode(u, 'solicitacoes', 'editar'),
+      // até ser aprovada: rascunho, reprovada ou ainda em aprovação (os links já enviados deixam de valer ao salvar)
+      editar: ['rascunho', 'reprovada', 'em_aprovacao'].includes(s.status) && (dono || F.tem(u, 'admin')) && F.pode(u, 'solicitacoes', 'editar'),
       enviar: s.status === 'rascunho' && (dono || F.tem(u, 'admin')),
       aprovar: s.status === 'em_aprovacao' && F.podeAprovarSolicitacao(u, s.solicitante_id, aprovadorSol),
       cancelar: ['rascunho', 'em_aprovacao', 'aprovada', 'reprovada'].includes(s.status) && (dono || F.tem(u, 'admin')) && F.pode(u, 'solicitacoes', 'excluir'),
@@ -532,10 +533,13 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     if (id) {
       const s = await repo.solicitacoes.obter(id);
       if (!s) return res.status(404).json({ error: 'Solicitação não encontrada.' });
-      if (!['rascunho', 'reprovada'].includes(s.status) || (s.solicitante_id !== req.sup.id && !F.tem(req.sup, 'admin'))) return res.status(409).json({ error: 'Essa solicitação não pode mais ser editada.' });
+      if (!['rascunho', 'reprovada', 'em_aprovacao'].includes(s.status) || (s.solicitante_id !== req.sup.id && !F.tem(req.sup, 'admin'))) return res.status(409).json({ error: 'Essa solicitação não pode mais ser editada.' });
+      const emAprovacao = s.status === 'em_aprovacao';
+      // editada durante a aprovação: o aprovador não pode decidir pela versão antiga (links do e-mail/Outlook apagados)
+      if (emAprovacao) await repo.aprovacaoEmail.apagarDe('solicitacao', id);
       await repo.solicitacoes.atualizar(id, { ...cab, status: 'rascunho', motivo: null });
       await repo.solicitacoes.gravarItens(id, itens);
-      await repo.historico.add(id, 'rascunho', 'Solicitação editada', req.sup);
+      await repo.historico.add(id, 'rascunho', emAprovacao ? 'Solicitação editada durante a aprovação (o link enviado antes deixou de valer)' : 'Solicitação editada', req.sup);
     } else {
       id = await repo.solicitacoes.criar({ ...cab, status: 'rascunho', solicitante_id: req.sup.id }, itens);
       await repo.historico.add(id, 'rascunho', 'Solicitação criada', req.sup);

@@ -173,6 +173,8 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
   const horasObrig = !!imob && Number(imob.controla_horimetro) === 1;
   const ultimoHor = imob && Number(imob.ultimo_horimetro) > 0 ? Number(imob.ultimo_horimetro) : null;
 
+  const emAprovacao = inicial?.solicitacao?.status === 'em_aprovacao';
+
   const salvar = async (enviar) => {
     setErro('');
     if (!itens.length) { setErro('Inclua pelo menos um item.'); return; }
@@ -320,8 +322,10 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16, alignItems: 'center' }}>
         <span style={{ ...s.aviso, marginRight: 'auto' }}>{itens.length} {itens.length === 1 ? 'item' : 'itens'}{itens.length ? ` · ${fmtNum(itens.reduce((t, x) => t + (Number(String(x.quantidade).replace(/\./g, '').replace(',', '.')) || 0), 0), 2)} no total` : ''}</span>
         <button type="button" style={s.botaoSec} onClick={aoCancelar}>Cancelar</button>
-        <button type="button" style={s.botaoSec} disabled={salvando} onClick={() => salvar(false)}>Salvar rascunho</button>
-        <button type="button" style={s.botao} disabled={salvando} onClick={() => salvar(true)}>{salvando ? 'Enviando…' : 'Enviar para aprovação'}</button>
+        {/* editando durante a aprovação: "Salvar rascunho" tira da aprovação; reenviar manda a versão nova ao aprovador */}
+        <button type="button" style={s.botaoSec} disabled={salvando} onClick={() => salvar(false)}
+          title={emAprovacao ? 'Tira da aprovação e guarda como rascunho' : undefined}>{emAprovacao ? 'Salvar como rascunho' : 'Salvar rascunho'}</button>
+        <button type="button" style={s.botao} disabled={salvando} onClick={() => salvar(true)}>{salvando ? 'Enviando…' : emAprovacao ? 'Salvar e reenviar para aprovação' : 'Enviar para aprovação'}</button>
       </div>
     </Painel>
   );

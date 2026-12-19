@@ -113,6 +113,8 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     /** Quando foi o último envio do item por e-mail (trava o reenvio repetido; o link copiado não conta). */
     ultimoEnvio: async (tipo, alvoId) => (await um('SELECT MAX(criado_em) AS em FROM sup_aprovacao_email WHERE tipo = ? AND alvo_id = ? AND canal IS NULL', [tipo, alvoId]))?.em || null,
     apagar: (tokenHash) => q('DELETE FROM sup_aprovacao_email WHERE token_hash = ?', [tokenHash]),
+    /** Os links (e-mail, Outlook, copiado) da solicitação ou pedido deixam de valer: ex.: editada durante a aprovação. */
+    apagarDe: (tipo, alvoId) => q('DELETE FROM sup_aprovacao_email WHERE tipo = ? AND alvo_id = ?', [tipo, String(alvoId)]),
     usar: (tokenHash) => q('UPDATE sup_aprovacao_email SET usado_em = ? WHERE token_hash = ? AND usado_em IS NULL', [agora(), tokenHash]),
   };
 
