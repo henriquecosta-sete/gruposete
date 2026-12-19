@@ -778,6 +778,9 @@ ALTER TABLE sscrop_tipos_despesa ADD COLUMN IF NOT EXISTS chassi VARCHAR(80);
 ALTER TABLE sscrop_tipos_despesa ADD COLUMN IF NOT EXISTS ano_fabricacao INTEGER;
 ALTER TABLE sscrop_tipos_despesa ADD COLUMN IF NOT EXISTS marca VARCHAR(255);
 ALTER TABLE sscrop_tipos_despesa ADD COLUMN IF NOT EXISTS tipo_maquina VARCHAR(4);
+-- a máquina controla horímetro na SSCrop (validate_horimetre) e o último horímetro lançado lá
+ALTER TABLE sscrop_tipos_despesa ADD COLUMN IF NOT EXISTS controla_horimetro SMALLINT;
+ALTER TABLE sscrop_tipos_despesa ADD COLUMN IF NOT EXISTS ultimo_horimetro NUMERIC(14,1);
 -- solicitação de aplicação direta: o imobilizado (máquina) onde o material será aplicado
 ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS imobilizado_id BIGINT;
 ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS imobilizado_codigo VARCHAR(40);

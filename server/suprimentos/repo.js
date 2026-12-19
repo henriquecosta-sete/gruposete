@@ -192,7 +192,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       ORDER BY t.nome LIMIT ${Number(limite) || 40}`, [t, String(texto).trim(), t]);
   };
   /** Máquinas/imobilizado (tipos de despesa do grupo Máquinas): código, descrição, marca, chassi e ano. */
-  const COLS_MAQ = 't.id, t.nome AS descricao, t.imobilizado AS codigo, t.marca, t.chassi, t.ano_fabricacao, t.tipo_maquina, t.ativo';
+  const COLS_MAQ = 't.id, t.nome AS descricao, t.imobilizado AS codigo, t.marca, t.chassi, t.ano_fabricacao, t.tipo_maquina, t.controla_horimetro, t.ultimo_horimetro, t.ativo';
   const maquinas = (texto = '', limite = 500) => {
     const t = `%${String(texto).trim().toLowerCase()}%`;
     return q(`SELECT ${COLS_MAQ} FROM sscrop_tipos_despesa t

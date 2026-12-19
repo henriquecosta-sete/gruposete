@@ -1122,7 +1122,15 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const itServ = [{ item_id: 318408, descricao: 'SERV. MECANICOS', unidade: 'SV', quantidade: 1, observacao: 'Trocar rolamento da roda' }];
     const baseSv = { tipo: 'servico', prioridade: 'normal', itens: itServ };
     assert.equal((await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, horimetro: 1234.5 })).status, 400); // sem máquina
-    assert.equal((await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708 })).status, 400); // sem horas
+    await query('UPDATE sscrop_tipos_despesa SET controla_horimetro = 1, ultimo_horimetro = 1200 WHERE id = 197708');
+    assert.equal((await chamar('sol', 'GET', '/maquinas?q=IMOB0036')).corpo.maquinas[0].controla_horimetro, 1);
+    const semHoras = await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708 });
+    assert.deepEqual([semHoras.status, semHoras.corpo.error], [400, 'Serviço: esta máquina controla horímetro, informe as horas da máquina.']);
+    // implemento sem horímetro (plataforma, arado…): as horas ficam opcionais
+    await query(`INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema, imobilizado, tipo_maquina, controla_horimetro) VALUES (197709, 'PLATAFORMA DRAPER', 0, 1, 'M', 'IMOB0099', 'I', 0)`);
+    const plat = await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197709 });
+    assert.equal(plat.status, 200, JSON.stringify(plat.corpo));
+    assert.equal((await chamar('sol', 'GET', `/solicitacoes/${plat.corpo.id}`)).corpo.solicitacao.horimetro, null);
     assert.equal((await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708, horimetro: 1234.5, itens: [{ item_id: 501, descricao: 'FILTRO DE AR', quantidade: 1 }] })).status, 400); // não é serviço
     const sv = await chamar('sol', 'POST', '/solicitacoes', { ...baseSv, imobilizado_id: 197708, horimetro: '1.234,5', enviar: true });
     assert.equal(sv.status, 200, JSON.stringify(sv.corpo));

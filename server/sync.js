@@ -91,6 +91,7 @@ const MAPAS = {
       tipo_sistema: txt(r.system_type, 4), unidade_id: est ? int(est.unit_id) : null, fabricante: est ? txt(est.manufactor) : null,
       imobilizado: maq ? txt(maq.owner_id, 40) : null, chassi: maq ? txt(maq.document, 80) : null, ano_fabricacao: maq ? int(maq.year) : null,
       marca: maq ? txt(maq.notes) : null, tipo_maquina: maq ? txt(maq.machine_type, 4) : null,
+      controla_horimetro: maq ? (maq.validate_horimetre ? 1 : 0) : null, ultimo_horimetro: maq && maq.last_horimetre != null ? dec(maq.last_horimetre) : null,
     };
   },
   unidade: (r) => ({ id: int(r.id), nome: txt(r.unit_name, 120), sigla: txt(r.short_name, 20) }),

@@ -169,13 +169,17 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
     setTimeout(() => { const q = document.querySelectorAll('[data-qtd]'); if (q.length) q[q.length - 1].focus(); }, 30); };
   const mudarItem = (i, k, v) => setItens((l) => l.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
 
+  // horas obrigatórias só para a máquina que controla horímetro na SSCrop (implemento, plataforma, arado… não têm)
+  const horasObrig = !!imob && Number(imob.controla_horimetro) === 1;
+  const ultimoHor = imob && Number(imob.ultimo_horimetro) > 0 ? Number(imob.ultimo_horimetro) : null;
+
   const salvar = async (enviar) => {
     setErro('');
     if (!itens.length) { setErro('Inclua pelo menos um item.'); return; }
     setSalvando(true);
     try {
       if (servico && !imob) { setErro('Serviço: escolha a máquina onde o serviço será feito.'); setSalvando(false); return; }
-      if (servico && !String(cab.horimetro).trim()) { setErro('Serviço: informe as horas da máquina (horímetro).'); setSalvando(false); return; }
+      if (servico && horasObrig && !String(cab.horimetro).trim()) { setErro('Serviço: esta máquina controla horímetro, informe as horas da máquina.'); setSalvando(false); return; }
       const r = await postar('/solicitacoes', { ...cab, imobilizado_id: imob ? imob.id : null, id: inicial?.solicitacao?.id, enviar, itens });
       aoSalvar(r.id);
     } catch (e) { setErro(e.message); } finally { setSalvando(false); }
@@ -239,8 +243,9 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
           <CampoImobilizado valor={imob} aoMudar={setImob} />
         </div>
         {servico && (
-          <label style={{ ...rotulo, gap: 8 }}>Horas da máquina (obrigatório)
-            <input style={entrada} inputMode="decimal" placeholder="horímetro, ex.: 4.520" value={cab.horimetro} onChange={(e) => mudar('horimetro', e.target.value)} />
+          <label style={{ ...rotulo, gap: 8 }}>{!imob ? 'Horas da máquina' : horasObrig ? 'Horas da máquina (obrigatório)' : 'Horas da máquina (opcional)'}
+            <input style={entrada} inputMode="decimal" placeholder={imob && !horasObrig ? 'não controla horímetro' : 'horímetro, ex.: 4.520'} value={cab.horimetro} onChange={(e) => mudar('horimetro', e.target.value)} />
+            {ultimoHor != null && <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: COR.suave }}>último na SSCrop: {ultimoHor.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} h</span>}
           </label>
         )}
       </div>

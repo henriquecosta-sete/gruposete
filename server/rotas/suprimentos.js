@@ -492,7 +492,12 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const servico = b.tipo === 'servico';
     const horimetro = servico ? numBr(b.horimetro) : null;
     if (servico && !b.imobilizado_id) return res.status(400).json({ error: 'Serviço: escolha a máquina onde o serviço será feito.' });
-    if (servico && !(horimetro >= 0 && String(b.horimetro ?? '').trim() !== '')) return res.status(400).json({ error: 'Serviço: informe as horas da máquina (horímetro).' });
+    const temHoras = String(b.horimetro ?? '').trim() !== '';
+    if (servico && temHoras && !(horimetro >= 0)) return res.status(400).json({ error: 'Horas da máquina inválidas.' });
+    // horas obrigatórias só para a máquina que controla horímetro na SSCrop (implemento, plataforma, arado… não têm)
+    if (servico && !temHoras && Number((await repo.maquina(Number(b.imobilizado_id)))?.controla_horimetro) === 1) {
+      return res.status(400).json({ error: 'Serviço: esta máquina controla horímetro, informe as horas da máquina.' });
+    }
     if (b.necessidade_em && !DATA.test(b.necessidade_em)) return res.status(400).json({ error: 'Data de necessidade inválida.' });
     const itens = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ item_id: Number(i.item_id) || null, codigo: txt(i.codigo, 40), descricao: txt(i.descricao),
       unidade: txt(i.unidade, 20), quantidade: numBr(i.quantidade), observacao: txt(i.observacao, 500) })).filter((i) => i.descricao);
