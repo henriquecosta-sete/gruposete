@@ -858,9 +858,9 @@ function Cronograma({ sim, completo }) {
         {pivos.map((t) => (
           <Linha key={t.talhao_id} sub rotulo={t.talhao} nota={`${fmtNum(t.area, 0)} ha · ${fmtNum(t.rolinhos, 0)} Rolinhos`}>
             {t.apto && t.apto < t.inicio && barra(t.apto, somarDiasStr(t.inicio, -1), 'repeating-linear-gradient(45deg,#f5c77e,#f5c77e 3px,#fff1dc 3px,#fff1dc 6px)', '',
-              `Pronto em ${fmtData(t.apto)}, esperou ${t.atraso} d pela colhedora`, { color: COR.texto, top: 8, height: 10 })}
-            {barra(t.inicio, t.fim, '#b7e19f', '', `${t.talhao}: colheita ${per(t.inicio, t.fim)}${t.atraso > 0 ? ` (pronto ${t.atraso} d antes)` : ''}`, { top: 8, height: 10, border: '1px solid #6cc24a' })}
-            <div style={{ position: 'absolute', left: `calc(${pos(t.fim)} + ${(1 / total) * 100}% + 6px)`, top: 6, fontSize: 11, color: COR.suave, whiteSpace: 'nowrap' }}>{`${dataCurta(t.inicio)}–${dataCurta(t.fim)}`}</div>
+              `Pronto em ${fmtData(t.apto)}, esperou ${t.atraso} d pela colhedora`, { color: COR.texto, top: 4, height: 18 })}
+            {barra(t.inicio, t.fim, '#b7e19f', per(t.inicio, t.fim), `${t.talhao}: colheita ${per(t.inicio, t.fim)}${t.atraso > 0 ? ` (pronto ${t.atraso} d antes)` : ''}`,
+              { top: 4, height: 18, lineHeight: '16px', border: '1px solid #6cc24a', color: '#24561a', fontSize: 10, paddingLeft: 4, letterSpacing: '-0.01em' })}
             {t.apto && <div title={`Colheita prevista: ${fmtData(t.apto)}`} style={{ position: 'absolute', left: pos(t.apto), top: -1, transform: 'translateX(-50%)', color: '#b45309', fontSize: 10, zIndex: 2 }}>▼</div>}
           </Linha>
         ))}
