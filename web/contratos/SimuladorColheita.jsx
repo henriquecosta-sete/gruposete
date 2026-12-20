@@ -431,7 +431,7 @@ export default function SimuladorColheita() {
       </div>
 
       <Bloco n={5} titulo="Algodoeiras" cor="#1f6fb2"
-        nota="Capacidade de algodão em caroço por dia, em t ou em Rolinhos. A carga leva o trânsito (dias) da lavoura até a algodoeira e só sai se ela estiver recebendo na chegada; a participação reparte as cargas (cada uma vai para uma só)."
+        nota="Capacidade de algodão em caroço por dia, em t ou em Rolinhos. A algodoeira recebe a partir do início do recebimento e só começa a beneficiar quando o pátio junta o mínimo de Rolinhos (a data é calculada). A carga leva o trânsito (dias) até lá e só sai se ela estiver recebendo na chegada; a participação reparte as cargas."
         acoes={(
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             {config.algodoeiras.length > 0 && (
@@ -453,7 +453,8 @@ export default function SimuladorColheita() {
                   <th style={{ ...thT, textAlign: 'right' }}>Eficiência</th>
                   <th style={{ ...thT, textAlign: 'right' }} title="Capacidade × eficiência">Efetiva<br />(por dia)</th>
                   <th style={{ ...thT, textAlign: 'right' }} title="Dias de viagem da lavoura até a algodoeira (vazio = 1)">Trânsito<br />(dias)</th>
-                  <th style={thT} title="A partir desta data a algodoeira recebe e beneficia">Início da<br />operação</th>
+                  <th style={thT} title="A partir desta data a algodoeira recebe carga">Início do<br />recebimento</th>
+                  <th style={{ ...thT, textAlign: 'right' }} title="Rolinhos no pátio para começar a beneficiar; vazio = começa com o que chegar">Mínimo p/<br />beneficiar (Rolinhos)</th>
                   <th style={{ ...thT, textAlign: 'right' }} title="Parte dos Rolinhos que vai para esta algodoeira">Participação</th>
                   <th style={{ ...thT, textAlign: 'right' }} title="Quantos Rolinhos cabem no pátio; vazio = sem limite. Pátio cheio segura o Rolinho na lavoura">Pátio máx.<br />(Rolinhos)</th>
                   <th style={thT} />
@@ -494,8 +495,20 @@ export default function SimuladorColheita() {
                         return sug && a.inicio !== sug ? (
                           <button type="button" onClick={() => setAlg(a.id, 'inicio', sug)} title={`1ª carga sai em ${fmtData(saida)} e chega depois do trânsito`}
                             style={{ all: 'unset', cursor: 'pointer', display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: '#9a5800' }}>
-                            sugestão: {dataCurta(sug)} (chegada da 1ª carga) →
+                            sugestão: {dataCurta(sug)} (chega a 1ª carga) →
                           </button>
+                        ) : null;
+                      })()}
+                    </td>
+                    <td style={{ ...td, width: 130 }}>
+                      <Num valor={a.min_inicio ?? null} placeholder="sem mínimo" aoMudar={(v) => setAlg(a.id, 'min_inicio', v)} />
+                      {(() => {
+                        const x = sim && sim.ok ? sim.algodoeiras.find((y) => y.id === a.id) : null;
+                        return x && x.primeiro_beneficiamento ? (
+                          <span style={{ display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: COR.verdeForte, whiteSpace: 'nowrap' }}
+                            title={x.inicio_benef_motivo === 'fim' ? 'O volume desta algodoeira não chega ao mínimo: começa quando chega a última carga' : ''}>
+                            beneficia a partir de {dataCurta(x.primeiro_beneficiamento)}{x.inicio_benef_motivo === 'fim' ? ' (todo o volume)' : ''}
+                          </span>
                         ) : null;
                       })()}
                     </td>
@@ -548,7 +561,9 @@ function Fluxo({ sim }) {
     { cor: '#b45309', titulo: 'Transporte', datas: `${dataCurta(r.primeiro_transporte)} → ${dataCurta(r.fim_transporte)}`, alerta: atrasoT > 0 ? motivoT : null,
       linhas: [`${d(r.primeiro_transporte, r.fim_transporte)} dias · ${fmtNum(r.viagens, 0)} viagens`, `última carga chega em ${dataCurta(r.fim_entrega)}`, `pico de ${fmtNum(r.pico_lavoura, 0)} Rolinhos na lavoura${r.pico_lavoura_data ? ` (${dataCurta(r.pico_lavoura_data)})` : ''}`] },
     ...sim.algodoeiras.map((a, i) => ({ cor: CORES_ALG[i % CORES_ALG.length], titulo: a.nome, datas: `${dataCurta(a.primeiro_recebimento)} → ${dataCurta(a.fim)}`,
-      linhas: [`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.capacidade_efetiva_t, 0)} t/dia`, `trânsito de ${a.transito} ${a.transito === 1 ? 'dia' : 'dias'}`, a.dias_fila ? `fila no pátio em ${a.dias_fila} d (pico ${fmtNum(a.pico_patio, 0)})` : 'sem fila no pátio'] })),
+      linhas: [`recebe de ${dataCurta(a.primeiro_recebimento)} · beneficia de ${dataCurta(a.primeiro_beneficiamento)}`,
+        a.min_inicio > 0 ? `mínimo de ${fmtNum(a.min_inicio, 0)} Rolinhos para começar` : 'sem mínimo para começar',
+        `${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.capacidade_efetiva_t, 0)} t/dia · trânsito ${a.transito} d`, a.dias_fila ? `fila no pátio em ${a.dias_fila} d (pico ${fmtNum(a.pico_patio, 0)})` : 'sem fila no pátio'] })),
     { cor: COR.verdeForte, titulo: 'Pluma', datas: `até ${dataCurta(r.fim_beneficiamento)}`, linhas: [`${fmtNum(r.pluma_t, 1)} t · ${fmtNum((r.pluma_t * 1000) / 15, 0)} @`, `${r.dias} dias do início ao fim`] },
   ];
   return (
@@ -630,7 +645,7 @@ function Cronograma({ sim, completo }) {
           <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: 'repeating-linear-gradient(45deg,#f5c77e,#f5c77e 3px,#fff1dc 3px,#fff1dc 6px)' }} />pronto, esperando colhedora</span>
           <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ color: '#b45309', fontSize: 13 }}>▼</span>colheita prevista</span>
           {completo && <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#b45309' }} />transporte</span>}
-          {completo && <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#1f6fb2' }} />algodoeira: 1ª carga → fim do beneficiamento</span>}
+          {completo && <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#1f6fb2', opacity: 0.3 }} />algodoeira recebendo (juntando o mínimo) · <span style={{ width: 14, height: 10, borderRadius: 3, background: '#1f6fb2' }} />beneficiando</span>}
         </span>
       </div>
       <div style={{ minWidth: 820 }}>
@@ -666,7 +681,9 @@ function Cronograma({ sim, completo }) {
           const cor = CORES_ALG[i % CORES_ALG.length];
           return (
             <Linha key={a.id} rotulo={a.nome} cor={cor} nota={`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.pluma_t, 0)} t pluma`} forte>
-              {a.primeiro_recebimento && a.fim && barra(a.primeiro_recebimento, a.fim, cor, per(a.primeiro_recebimento, a.fim),
+              {a.primeiro_recebimento && a.primeiro_beneficiamento && a.primeiro_beneficiamento > a.primeiro_recebimento
+                && barra(a.primeiro_recebimento, somarDiasStr(a.primeiro_beneficiamento, -1), cor, '', `${a.nome}: recebendo e juntando o mínimo de ${fmtNum(a.min_inicio, 0)} Rolinhos (${per(a.primeiro_recebimento, somarDiasStr(a.primeiro_beneficiamento, -1))})`, { opacity: 0.3 })}
+              {a.primeiro_beneficiamento && a.fim && barra(a.primeiro_beneficiamento, a.fim, cor, `beneficia ${per(a.primeiro_beneficiamento, a.fim)}`,
                 `${a.nome}: recebe de ${fmtData(a.primeiro_recebimento)}, beneficia de ${fmtData(a.primeiro_beneficiamento)} a ${fmtData(a.fim)}${a.dias_fila ? ` · ${a.dias_fila} d com fila no pátio` : ''}`)}
             </Linha>
           );
@@ -734,6 +751,7 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
               <th style={{ ...thT, textAlign: 'right' }}>Caroço<br />(t)</th>
               <th style={{ ...thT, textAlign: 'right' }}>Pluma<br />(t)</th>
               <th style={thT}>1º<br />recebimento</th>
+              <th style={thT}>Início do<br />beneficiamento</th>
               <th style={thT}>Fim do<br />beneficiamento</th>
               <th style={{ ...thT, textAlign: 'right' }} title="Maior quantidade de Rolinhos esperando no pátio">Pico no<br />pátio</th>
               <th style={{ ...thT, textAlign: 'right' }} title="Dias com fila no pátio e beneficiamento no limite">Dias com<br />fila</th>
@@ -751,6 +769,7 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
                 <td style={{ ...td, ...s.num }}>{fmtNum(a.recebido_t, 1)}</td>
                 <td style={{ ...td, ...s.num, fontWeight: 700 }}>{fmtNum(a.pluma_t, 1)}</td>
                 <td style={td}>{fmtData(a.primeiro_recebimento)}</td>
+                <td style={td}>{fmtData(a.primeiro_beneficiamento)}</td>
                 <td style={td}>{fmtData(a.fim)}</td>
                 <td style={{ ...td, ...s.num }}>{ro(a.pico_patio)}{a.pico_patio_data && <span style={{ color: COR.suave }}> ({dataCurta(a.pico_patio_data)})</span>}</td>
                 <td style={{ ...td, ...s.num, color: a.dias_fila ? COR.vermelho : COR.suave }}>{a.dias_fila}</td>
@@ -764,6 +783,7 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
                 <td style={{ ...td, ...s.num }}>{fmtNum(algs.reduce((t, a) => t + a.recebido_t, 0), 1)}</td>
                 <td style={{ ...td, ...s.num }}>{fmtNum(algs.reduce((t, a) => t + a.pluma_t, 0), 1)}</td>
                 <td style={td}>{fmtData(algs.map((a) => a.primeiro_recebimento).filter(Boolean).sort()[0])}</td>
+                <td style={td}>{fmtData(algs.map((a) => a.primeiro_beneficiamento).filter(Boolean).sort()[0])}</td>
                 <td style={td}>{fmtData(r.fim_beneficiamento)}</td>
                 <td style={td} /><td style={td} /><td style={td} />
               </tr>

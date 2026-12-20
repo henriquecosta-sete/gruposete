@@ -245,3 +245,20 @@ test('simulador: trânsito até a algodoeira (padrão 1 dia): a carga chega no d
   const longe = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: base({ algodoeiras: alg({ inicio: null, transito: 2 }) }) });
   assert.equal(longe.algodoeiras[0].primeiro_recebimento, '2027-07-03');
 });
+
+test('simulador: beneficiamento só começa com o mínimo de Rolinhos no pátio (a data sai da simulação)', () => {
+  const alg = [{ id: 'a', nome: 'A', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 100, transito: 0, min_inicio: 150 }];
+  const sim = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: base({ algodoeiras: alg }) });
+  // chegam 70 por dia: 70, 140, 210 → começa no 3º dia (03/07)
+  assert.equal(sim.algodoeiras[0].primeiro_recebimento, '2027-07-01');
+  assert.equal(sim.algodoeiras[0].primeiro_beneficiamento, '2027-07-03');
+  assert.equal(sim.algodoeiras[0].inicio_benef_motivo, 'minimo');
+  assert.equal(sim.dias[0].algodoeiras.a.formando_minimo, true);
+  assert.ok(!sim.dias[0].gargalos.includes('beneficiamento'));
+  perto(sim.resumo.beneficiado_t, 1100, 1e-3);
+  // mínimo maior que o volume total: começa quando não vem mais nada
+  const grande = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: base({ algodoeiras: [{ ...alg[0], min_inicio: 9999 }] }) });
+  assert.equal(grande.algodoeiras[0].inicio_benef_motivo, 'fim');
+  assert.equal(grande.algodoeiras[0].primeiro_beneficiamento, grande.resumo.fim_entrega);
+  perto(grande.resumo.beneficiado_t, 1100, 1e-3);
+});

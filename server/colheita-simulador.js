@@ -88,7 +88,8 @@ function capacidades(config) {
  *   é colhido a partir da data de colheita dele (datasPivo); os prontos são colhidos pela data e, no empate, nesta ordem;
  * rendimentoPluma: % da safra; pesoRolinho: kg de caroço por Rolinho; config: { colheita, transporte, algodoeiras }.
  * algodoeiras: [{ id, nome, capacidade_t (algodão em caroço/dia, em t ou, com capacidade_unidade 'rolinhos', em Rolinhos), eficiencia (%), inicio (data), participacao (%),
- *   patio_max (Rolinhos no pátio; vazio = sem limite) }].
+ *   patio_max (Rolinhos no pátio; vazio = sem limite), transito (dias até lá; vazio = 1), min_inicio (Rolinhos no pátio para
+ *   começar a beneficiar) }]. inicio = início do recebimento.
  */
 function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null, config = CONFIG_PADRAO, maxDias = MAX_DIAS } = {}) {
   const peso = num(pesoRolinho) > 0 ? num(pesoRolinho) : PESO_ROLINHO_PADRAO;
@@ -118,6 +119,8 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     // dias de viagem da lavoura até a algodoeira (vazio = 1): a carga que sai hoje chega depois disso
     transito: a.transito === '' || a.transito == null || !Number.isFinite(Number(a.transito)) ? 1 : Math.max(Math.round(num(a.transito)), 0),
     em_transito: 0, ultima_chegada: null,
+    // Rolinhos no pátio para começar a beneficiar (vazio = começa com o que tiver); depois de começar, não para
+    min_inicio: !(num(a.min_inicio) > 0) ? 0 : num(a.min_inicio), benef_iniciado: false, inicio_benef_motivo: null,
     patio_kg: 0, enviado: 0, recebido_kg: 0, beneficiado_kg: 0, pluma_kg: 0,
     primeiro_recebimento: null, primeiro_beneficiamento: null, fim: null,
     pico_patio: 0, pico_patio_data: null, dias_fila: 0, dias_ocioso: 0, ociosa_kg: 0, cap_total_kg: 0,
@@ -255,19 +258,26 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
       a.recebido_kg += kg; a.patio_kg += kg;
       if (chegou > 0 && !a.primeiro_recebimento) a.primeiro_recebimento = data;
       const aberta = !a.inicio || data >= a.inicio;
-      const capDia = aberta ? a.cap_kg : 0;
+      // começa a beneficiar quando o pátio junta o mínimo, ou quando não vem mais nada para ela
+      if (aberta && !a.benef_iniciado && a.patio_kg > EPS) {
+        const naoVemMais = colheitaAcabou && lavoura <= EPS && a.em_transito <= EPS;
+        if (a.patio_kg / peso >= a.min_inicio - EPS) { a.benef_iniciado = true; a.inicio_benef_motivo = a.min_inicio > 0 ? 'minimo' : 'chegada'; }
+        else if (naoVemMais) { a.benef_iniciado = true; a.inicio_benef_motivo = 'fim'; }
+      }
+      const capDia = aberta && a.benef_iniciado ? a.cap_kg : 0;
+      const formandoMinimo = aberta && !a.benef_iniciado && a.patio_kg > EPS;
       const proc = Math.min(a.patio_kg, capDia);
       a.patio_kg -= proc; if (a.patio_kg < EPS) a.patio_kg = 0;
       a.beneficiado_kg += proc; a.pluma_kg += proc * rp;
       if (proc > 0 && !a.primeiro_beneficiamento) a.primeiro_beneficiamento = data;
       if (proc > 0) a.fim = data;
       // a algodoeira está "na operação" do primeiro recebimento até acabar o volume dela
-      const naOperacao = aberta && a.primeiro_recebimento && (a.patio_kg > EPS || a.beneficiado_kg < a.cota * totalKg - 1);
+      const naOperacao = aberta && a.benef_iniciado && (a.patio_kg > EPS || a.beneficiado_kg < a.cota * totalKg - 1);
       if (naOperacao) { a.cap_total_kg += capDia; a.ociosa_kg += capDia - proc; if (capDia - proc > 1) a.dias_ocioso += 1; }
-      const naFila = a.patio_kg > EPS && proc >= capDia - EPS;
+      const naFila = a.benef_iniciado && a.patio_kg > EPS && proc >= capDia - EPS;
       if (naFila) { a.dias_fila += 1; filaAlg = true; }
       if (a.patio_kg / peso > a.pico_patio + EPS) { a.pico_patio = a.patio_kg / peso; a.pico_patio_data = data; }
-      dia.algodoeiras[a.id] = { recebidos: chegou, enviados: enviados.get(a.id), em_transito: a.em_transito, recebido_kg: kg, beneficiado_kg: proc, pluma_kg: proc * rp, patio: a.patio_kg / peso, patio_kg: a.patio_kg, ociosa_kg: naOperacao ? capDia - proc : 0, fila: naFila, aberta };
+      dia.algodoeiras[a.id] = { recebidos: chegou, enviados: enviados.get(a.id), em_transito: a.em_transito, recebido_kg: kg, beneficiado_kg: proc, pluma_kg: proc * rp, patio: a.patio_kg / peso, patio_kg: a.patio_kg, ociosa_kg: naOperacao ? capDia - proc : 0, fila: naFila, aberta, formando_minimo: formandoMinimo };
       dia.pluma_kg += proc * rp; dia.beneficiado_kg += proc;
     }
     if (filaAlg) { dia.gargalos.push('beneficiamento'); cont.beneficiamento += 1; }
@@ -308,6 +318,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
       rolinhos: Math.ceil((t.area * t.kg_ha) / peso - 1e-9) })),
     algodoeiras: algs.map((a) => ({
       id: a.id, nome: a.nome, cota: a.cota, capacidade_efetiva_t: a.cap_kg / 1000, inicio: a.inicio, transito: a.transito, ultima_chegada: a.ultima_chegada,
+      min_inicio: a.min_inicio, inicio_benef_motivo: a.inicio_benef_motivo,
       rolinhos: a.enviado, recebido_t: a.recebido_kg / 1000, beneficiado_t: a.beneficiado_kg / 1000, pluma_t: a.pluma_kg / 1000,
       primeiro_recebimento: a.primeiro_recebimento, primeiro_beneficiamento: a.primeiro_beneficiamento, fim: a.fim,
       pico_patio: a.pico_patio, pico_patio_data: a.pico_patio_data, dias_fila: a.dias_fila, dias_ocioso: a.dias_ocioso,
@@ -426,7 +437,7 @@ function validarConfig(b) {
     id: String((a && a.id) || `a${i + 1}`).slice(0, 40), nome: String((a && a.nome) || '').trim().slice(0, 120),
     capacidade_t: n(a && a.capacidade_t, 0, 100000), capacidade_unidade: a && a.capacidade_unidade === 'rolinhos' ? 'rolinhos' : 't', eficiencia: n(a && a.eficiencia, 0, 100),
     inicio: a && a.inicio && DATA.test(a.inicio) ? a.inicio : null, participacao: n(a && a.participacao, 0, 100),
-    patio_max: n(a && a.patio_max, 0, 1000000), transito: n(a && a.transito, 0, 30),
+    patio_max: n(a && a.patio_max, 0, 1000000), transito: n(a && a.transito, 0, 30), min_inicio: n(a && a.min_inicio, 0, 1000000),
   }));
   const ruins = [...Object.values(colheita), ...Object.values(transporte), ...algodoeiras.flatMap((a) => Object.values(a))].some((v) => Number.isNaN(v));
   if (ruins) return { erro: 'Valores fora do intervalo (eficiência e participação: 0 a 100%).' };
