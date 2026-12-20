@@ -330,3 +330,13 @@ test('simulador: fechamento por carregamento: lotes de 130 fardos × 200 kg, cam
 });
 
 function somar(d, n) { return new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10); }
+
+test('simulador: fechamento usa a fixação em R$ do contrato em US$ (parte fixada recebe em R$ × câmbio fixado)', () => {
+  const { fecharContratos } = require('../server/colheita-simulador');
+  const dias = [{ data: '2027-07-01', pluma_ac_kg: 1e9 }];
+  const c = { id: 1, documento: 'F', produto: 'Algodão Pluma', unidade: 'kg', a_entregar: 52000, a_receber: 1000, moeda: 'US$', mes: '2027-08',
+    prazo: { de: '2027-08-01', ate: '2027-08-31' }, fixacao_brl: { quantidade: 39000, cambio: 6, fracao: 0.75 } };
+  const f = fecharContratos({ sim: { ok: true, dias, resumo: { pluma_t: 1e6 } }, contratos: [c], config: { fechamento: { caminhoes_dia: 0 } } });
+  assert.deepEqual(f.linhas[0].valores, { 'US$': 250, 'R$': 4500 });
+  assert.deepEqual(f.meses, [{ mes: '2027-08', simulado: { 'US$': 250, 'R$': 4500 }, casamento: { 'US$': 250, 'R$': 4500 } }]);
+});

@@ -475,8 +475,12 @@ function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
       // fim: o do prazo do contrato; parte num mês depois dele (dividida na Gestão do algodão) vai até o fim do mês dela
       let fim = prazo.ate || (mes ? ultimoDiaMes(mes) : null);
       if (fim && inicio && fim < inicio) fim = ultimoDiaMes(inicio.slice(0, 7));
+      // parte do contrato em US$ fixada em R$ (fixacao_brl da Gestão do algodão): entra em R$ (US$ × câmbio fixado)
+      const valor = num(c.a_receber) * fr;
+      const fxb = c.moeda === 'US$' && c.fixacao_brl && num(c.fixacao_brl.fracao) > 0 && num(c.fixacao_brl.cambio) > 0 ? c.fixacao_brl : null;
+      const valores = fxb ? { 'US$': valor * (1 - Math.min(1, num(fxb.fracao))), 'R$': valor * Math.min(1, num(fxb.fracao)) * num(fxb.cambio) } : { [c.moeda || '']: valor };
       linhas.push({ contrato_id: Number(c.id), parte: i, partes: partes.length, documento: c.documento || '', cliente: c.cliente || '',
-        kg: kg * fr, valor: num(c.a_receber) * fr, moeda: c.moeda || '', mes_casamento: mes, embarque_inicio: inicio, embarque_fim: fim,
+        kg: kg * fr, valor, valores, fixado_brl: fxb ? { fracao: Math.min(1, num(fxb.fracao)), cambio: num(fxb.cambio) } : null, moeda: c.moeda || '', mes_casamento: mes, embarque_inicio: inicio, embarque_fim: fim,
         sem_prazo: !prazo.de, pagamento: prazo.pagamento || null,
         regra: regraInformada || regraPadrao(prazo.pagamento), regra_informada: Boolean(regraInformada) });
     });
@@ -533,7 +537,13 @@ function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
     l.faturamento_ultimo = l.embarque_ultimo ? somarDias(l.embarque_ultimo, f.fatura_dias) : null;
     // recebimentos: por caminhão (cada faturamento) ou tudo depois do último caminhão
     const rec = new Map();
-    const somarRec = (data, kg) => { const r = rec.get(data) || { data, kg: 0, valor: 0 }; r.kg += kg; r.valor += l.kg > 0 ? (l.valor * kg) / l.kg : 0; rec.set(data, r); };
+    const somarRec = (data, kg) => {
+      const r = rec.get(data) || { data, kg: 0, valor: 0, valores: {} };
+      const fr = l.kg > 0 ? kg / l.kg : 0;
+      r.kg += kg; r.valor += l.valor * fr;
+      for (const [m, v] of Object.entries(l.valores)) r.valores[m] = (r.valores[m] || 0) + v * fr;
+      rec.set(data, r);
+    };
     if (l.regra === 'total') { if (l.faturamento_ultimo) somarRec(somarDias(l.faturamento_ultimo, f.receb_dias), l.kg); }
     else for (const x of emb) somarRec(somarDias(somarDias(x.embarque, f.fatura_dias), f.receb_dias), x.kg);
     l.recebimentos = [...rec.values()].sort((a, b) => a.data.localeCompare(b.data)).map((r) => ({ ...r, mes: r.data.slice(0, 7) }));
@@ -546,7 +556,10 @@ function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
   // recebimentos por mês (pela simulação e pelo casamento), por moeda
   const meses = {};
   const somar = (mes, moeda, v, campo) => { if (!mes) return; meses[mes] = meses[mes] || { mes, simulado: {}, casamento: {} }; meses[mes][campo][moeda] = (meses[mes][campo][moeda] || 0) + v; };
-  for (const l of linhas) { for (const r of l.recebimentos) somar(r.mes, l.moeda, r.valor, 'simulado'); somar(l.mes_casamento, l.moeda, l.valor, 'casamento'); }
+  for (const l of linhas) {
+    for (const r of l.recebimentos) for (const [m, v] of Object.entries(r.valores)) somar(r.mes, m, v, 'simulado');
+    for (const [m, v] of Object.entries(l.valores)) somar(l.mes_casamento, m, v, 'casamento');
+  }
   const vendidoKg = ac; const plumaKg = sim && sim.ok ? sim.resumo.pluma_t * 1000 : 0;
   return { parametros: { ...f, lote_kg: loteKg }, linhas, sem_unidade: semUnidade, meses: Object.values(meses).sort((a, b) => a.mes.localeCompare(b.mes)),
     resumo: { vendido_t: vendidoKg / 1000, pluma_t: plumaKg / 1000, sobra_t: (plumaKg - vendidoKg) / 1000, contratos: linhas.length,

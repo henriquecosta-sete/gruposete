@@ -55,7 +55,7 @@ function Num({ valor, aoMudar, casas = 0, placeholder = '', sufixo = null, largu
 
 function Linha({ rotulo, children, nota }) {
   return (
-    <label style={{ display: 'grid', gridTemplateColumns: '1fr 120px', alignItems: 'center', gap: 10, marginBottom: 8, fontSize: 13 }}>
+    <label style={{ display: 'grid', gridTemplateColumns: '1fr 150px', alignItems: 'center', gap: 10, marginBottom: 8, fontSize: 13 }}>
       <span>{rotulo}{nota && <span style={{ display: 'block', fontSize: 11, color: COR.suave }}>{nota}</span>}</span>
       {children}
     </label>
@@ -598,7 +598,7 @@ function Fechamento({ fech, config, setFech, setRegra }) {
   const f = config.fechamento || {};
   const r = fech.resumo;
   if (!fech.linhas.length) return <div style={s.aviso}>Nenhum contrato de pluma ativo na safra.</div>;
-  const corFolga = (l) => (!l.pronto ? COR.vermelho : l.ok ? COR.verdeForte : COR.vermelho);
+  const corFolga = (l) => (l.ok ? COR.verdeForte : COR.vermelho);
   return (
     <>
       <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
@@ -682,7 +682,10 @@ function Fechamento({ fech, config, setFech, setRegra }) {
                   </div>
                   {l.mes_diferente && <div style={{ fontSize: 11.5, color: COR.amareloTexto }}>casamento: {mesTxt(l.mes_casamento)}</div>}
                 </td>
-                <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtMoeda(l.valor, l.moeda, { compacto: true })}</td>
+                <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  {moedas(l.valores)}
+                  {l.fixado_brl && <div style={{ fontSize: 11.5, color: '#2853a8', fontWeight: 700 }}>R$ fixado {fmtNum(l.fixado_brl.fracao * 100, 0)}% a {fmtNum(l.fixado_brl.cambio, 2)}</div>}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -706,7 +709,11 @@ function Fechamento({ fech, config, setFech, setRegra }) {
           })}
           {fech.linhas.some((l) => l.recebido_kg < l.kg - 1) && (
             <tr><td style={{ ...td, fontWeight: 700, color: COR.vermelho }}>sem data</td>
-              <td style={{ ...td, textAlign: 'right', color: COR.vermelho, fontWeight: 700 }}>{moedas(fech.linhas.filter((l) => l.recebido_kg < l.kg - 1).reduce((o, l) => ({ ...o, [l.moeda]: (o[l.moeda] || 0) + l.valor * (1 - l.recebido_kg / l.kg) }), {}))}</td>
+              <td style={{ ...td, textAlign: 'right', color: COR.vermelho, fontWeight: 700 }}>{moedas(fech.linhas.filter((l) => l.recebido_kg < l.kg - 1).reduce((o, l) => {
+                const resta = 1 - l.recebido_kg / l.kg; const n = { ...o };
+                for (const [m, v] of Object.entries(l.valores)) n[m] = (n[m] || 0) + v * resta;
+                return n;
+              }, {}))}</td>
               <td style={td} /></tr>
           )}
         </tbody>
@@ -802,9 +809,12 @@ function Cronograma({ sim, completo }) {
   const Linha = ({ rotulo, nota, children, forte, sub, cor, fundo, separa }) => (
     <div style={{ ...linhaBase, minHeight: sub ? 26 : 34, background: fundo || (forte ? '#fafbfa' : undefined),
       borderTop: separa ? `2px solid ${COR.borda}` : undefined, borderLeft: forte ? `4px solid ${cor || COR.borda}` : '4px solid transparent' }}>
-      <div style={{ width: ROT, flex: 'none', padding: sub ? '0 10px 0 22px' : '0 10px 0 8px', fontSize: sub ? 12 : 13.5, fontWeight: forte ? 800 : 600, lineHeight: 1.2,
+      <div style={{ width: ROT, flex: 'none', boxSizing: 'border-box', padding: sub ? '0 10px 0 22px' : '0 10px 0 8px', fontSize: sub ? 12 : 13.5, fontWeight: forte ? 800 : 600, lineHeight: 1.2,
         color: sub ? COR.suave : COR.texto }}>
-        {sub && <span style={{ marginRight: 4, color: COR.borda }}>└</span>}{rotulo}{nota && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>{nota}</span>}
+        <span style={{ position: 'relative', display: 'block' }}>
+          {sub && <span style={{ position: 'absolute', left: -12, top: 0, color: COR.borda }}>└</span>}
+          {rotulo}{nota && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>{nota}</span>}
+        </span>
       </div>
       <div style={{ ...trilho, height: sub ? 26 : 34 }}>{grade}{children}</div>
     </div>
@@ -824,7 +834,7 @@ function Cronograma({ sim, completo }) {
       </div>
       <div style={{ minWidth: 820 }}>
         {/* meses */}
-        <div style={{ display: 'flex', borderBottom: `2px solid ${COR.borda}` }}>
+        <div style={{ display: 'flex', borderBottom: `2px solid ${COR.borda}`, borderLeft: '4px solid transparent' }}>
           <div style={{ width: ROT, flex: 'none' }} />
           <div style={{ ...trilho, height: 24 }}>
             {meses.map((x) => (
