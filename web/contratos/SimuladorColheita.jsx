@@ -226,7 +226,7 @@ export default function SimuladorColheita() {
     pedir(`/contratos/algodao${id ? `?safra_id=${id}` : ''}`)
       .then((d) => {
         setDados(d); setParams(d.volume.parametros); setErro('');
-        const ids = d.volume.talhoes.filter((t) => t.incluido).map((t) => t.talhao_id).join(',');
+        const ids = d.volume.talhoes.map((t) => t.talhao_id).join(',');
         return pedir(`/contratos/algodao/simulador?safra_id=${d.safra.id}&talhoes=${ids}`);
       })
       .then((r) => {
@@ -242,10 +242,12 @@ export default function SimuladorColheita() {
 
   const safraId = dados && dados.safra.id;
   // talhões marcados no cálculo da Gestão do algodão, com o plantio da SSCrop
-  const todos = useMemo(() => (dados ? dados.volume.talhoes.filter((t) => t.incluido)
+  // todos os pivôs da safra; os desmarcados na Gestão do algodão começam fora da simulação, mas podem ser marcados aqui
+  const todos = useMemo(() => (dados ? dados.volume.talhoes
     .map((t) => ({ ...t, plantio_sscrop: plantios[String(t.talhao_id)] ? plantios[String(t.talhao_id)].data : null })) : []), [dados, plantios]);
   // pivôs selecionados para a simulação (desmarcar aqui não muda a Gestão do algodão)
-  const talhoes = useMemo(() => (config ? todos.filter((t) => !(config.pivos[String(t.talhao_id)] || {}).fora) : []), [todos, config]);
+  const naSim = (t, c) => { const p = (c.pivos[String(t.talhao_id)] || {}); return t.incluido ? !p.fora : p.dentro === true; };
+  const talhoes = useMemo(() => (config ? todos.filter((t) => naSim(t, config)) : []), [todos, config]);
   const peso = params && Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
   const sim = useMemo(() => (config && params ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
     [config, talhoes, params, peso]);
@@ -283,8 +285,9 @@ export default function SimuladorColheita() {
   const setPivo = (id, k, v) => mudar((c) => {
     const p = { ...(c.pivos[String(id)] || {}), [k]: v };
     if (!p.fora) delete p.fora;
+    if (!p.dentro) delete p.dentro;
     const pivos = { ...c.pivos };
-    if (p.plantio || p.colheita || p.fora) pivos[String(id)] = p; else delete pivos[String(id)];
+    if (p.plantio || p.colheita || p.fora || p.dentro) pivos[String(id)] = p; else delete pivos[String(id)];
     return { ...c, pivos };
   });
   // marca/desmarca pivôs na simulação (um ou todos)
@@ -292,8 +295,11 @@ export default function SimuladorColheita() {
     const pivos = { ...c.pivos };
     for (const id of ids) {
       const p = { ...(pivos[String(id)] || {}) };
-      if (marcado) delete p.fora; else p.fora = true;
-      if (p.plantio || p.colheita || p.fora) pivos[String(id)] = p; else delete pivos[String(id)];
+      const t = todos.find((x) => x.talhao_id === id);
+      delete p.fora; delete p.dentro;
+      // na Gestão: marcado é o normal (guarda só "fora"); fora da Gestão: desmarcado é o normal (guarda só "dentro")
+      if (t && t.incluido) { if (!marcado) p.fora = true; } else if (marcado) p.dentro = true;
+      if (p.plantio || p.colheita || p.fora || p.dentro) pivos[String(id)] = p; else delete pivos[String(id)];
     }
     return { ...c, pivos };
   });
@@ -338,7 +344,7 @@ export default function SimuladorColheita() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', marginTop: 12, fontSize: 13.5, alignItems: 'center' }}>
-          <span><b>{fmtNum(caroco / 1000, 1)} t</b> de algodão em caroço <span style={{ color: COR.suave }}>({talhoes.length} {talhoes.length === 1 ? 'pivô' : 'pivôs'} · {fmtNum(talhoes.reduce((t, l) => t + l.area, 0), 0)} ha na simulação{talhoes.length < todos.length ? ` de ${todos.length} marcados na Gestão do algodão` : ''})</span></span>
+          <span><b>{fmtNum(caroco / 1000, 1)} t</b> de algodão em caroço <span style={{ color: COR.suave }}>({talhoes.length} {talhoes.length === 1 ? 'pivô' : 'pivôs'} · {fmtNum(talhoes.reduce((t, l) => t + l.area, 0), 0)} ha na simulação{talhoes.length < todos.length ? ` de ${todos.length} pivôs da safra` : ''})</span></span>
           <span><b>{ro(talhoes.reduce((t, l) => t + rolinhosDoPivo(l, peso), 0))}</b> Rolinhos</span>
           <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Peso do Rolinho
             <Num valor={Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : null} placeholder="2200" sufixo="kg" largura={120} aoMudar={(v) => v > 0 && salvarPeso(v)} />
@@ -348,7 +354,7 @@ export default function SimuladorColheita() {
       </section>
 
       <Bloco n={1} titulo="Pivôs" cor="#3c8f25"
-        nota="Marque os pivôs que entram na simulação (só nesta tela; a Gestão do algodão não muda). Plantio: o da SSCrop, ou o informado aqui. Colheita prevista: a informada, ou plantio + ciclo, ou a data geral. Cada pivô só é colhido a partir dela; os prontos vão pela data e, no empate, pela ordem da lista."
+        nota="Marque os pivôs que entram na simulação (só nesta tela; a Gestão do algodão não muda). Os desmarcados na Gestão do algodão aparecem aqui desmarcados, mas podem entrar. Plantio: o da SSCrop, ou o informado aqui. Colheita prevista: a informada, ou plantio + ciclo, ou a data geral. Cada pivô só é colhido a partir dela; os prontos vão pela data e, no empate, pela ordem da lista."
         acoes={(
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
             <button type="button" onClick={() => setSoSelecionados((v) => !v)} disabled={!soSelecionados && talhoes.length === todos.length}
@@ -385,7 +391,7 @@ export default function SimuladorColheita() {
             <tbody>
               {visiveis.map((t) => {
                 const p = config.pivos[String(t.talhao_id)] || {};
-                const dentro = !p.fora;
+                const dentro = naSim(t, config);
                 const dp = datasPivo(t, config);
                 const r = porTalhao.get(t.talhao_id);
                 const pl = plantios[String(t.talhao_id)];
@@ -394,7 +400,8 @@ export default function SimuladorColheita() {
                     <td style={{ ...td, paddingTop: 12 }}>
                       <input type="checkbox" checked={dentro} title={dentro ? 'Na simulação' : 'Fora da simulação'} onChange={(e) => selecionar([t.talhao_id], e.target.checked)} />
                     </td>
-                    <td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{t.talhao}{!dentro && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>fora da simulação</span>}</td>
+                    <td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{t.talhao}{!dentro && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>fora da simulação</span>}
+                      {!t.incluido && <span style={{ display: 'block', fontWeight: 600, fontSize: 11, color: '#9a5800' }} title="Desmarcado na Produtividade estimada da Gestão do algodão (não entra na produção de lá); aqui pode entrar na simulação">desmarcado na Gestão</span>}</td>
                     <td style={{ ...td, color: COR.suave, maxWidth: 160 }}>{(pl && pl.variedade) || '–'}</td>
                     <td style={{ ...td, ...s.num }}>{fmtNum(t.area, 1)}</td>
                     <td style={{ ...td, ...s.num }}>{fmtNum(t.produtividade, 0)}</td>

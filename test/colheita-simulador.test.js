@@ -145,8 +145,8 @@ test('simulador: cada pivô só é colhido a partir da sua data (informada, plan
   assert.equal(t.T2.atraso, 1);
   perto(sim.resumo.rolinhos, 600);
   // pivôs gravados: só datas válidas
-  assert.deepEqual(validarConfig({ ...cfg, pivos: { 1: { colheita: '2027-07-10', plantio: 'x' }, abc: { colheita: '2027-01-01' }, 5: {}, 6: { fora: true }, 7: { fora: 'sim' } } }).config.pivos,
-    { 1: { plantio: null, colheita: '2027-07-10' }, 6: { plantio: null, colheita: null, fora: true } });
+  assert.deepEqual(validarConfig({ ...cfg, pivos: { 1: { colheita: '2027-07-10', plantio: 'x' }, abc: { colheita: '2027-01-01' }, 5: {}, 6: { fora: true }, 7: { fora: 'sim' }, 8: { dentro: true } } }).config.pivos,
+    { 1: { plantio: null, colheita: '2027-07-10' }, 6: { plantio: null, colheita: null, fora: true }, 8: { plantio: null, colheita: null, dentro: true } });
 });
 
 test('simulador: plantio de cada talhão na SSCrop (primeira data, variedades)', async () => {

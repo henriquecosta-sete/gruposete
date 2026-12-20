@@ -437,7 +437,8 @@ function validarConfig(b) {
     // fora: pivô desmarcado só na simulação (a Gestão do algodão não muda)
     const p = { plantio: DATA.test(v.plantio || '') ? v.plantio : null, colheita: DATA.test(v.colheita || '') ? v.colheita : null };
     if (v.fora === true) p.fora = true;
-    if (p.plantio || p.colheita || p.fora) pivos[id] = p;
+    if (v.dentro === true) p.dentro = true; // desmarcado na Gestão do algodão, mas na simulação
+    if (p.plantio || p.colheita || p.fora || p.dentro) pivos[id] = p;
   }
   if (Array.isArray(x.metas) && x.metas.length > 20) return { erro: 'No máximo 20 metas.' };
   const metas = (Array.isArray(x.metas) ? x.metas : []).map((m) => ({ data: m && DATA.test(m.data || '') ? m.data : null, pluma_t: n(m && m.pluma_t, 0, 1000000) }));
