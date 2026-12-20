@@ -1015,31 +1015,42 @@ function agruparSemanas(sim) {
 }
 
 function Tabela({ linhas, algs, semanal }) {
-  const thC = { ...thT, textAlign: 'right' };
-  const grupo = { ...thT, textAlign: 'center', borderBottom: `2px solid ${COR.borda}` };
+  // cada etapa com a sua cor: título do grupo, cabeçalho e fundo claro das colunas; divisória no início de cada grupo
+  const CORES = { colheita: '#3c8f25', transporte: '#b45309', pluma: '#0f766e' };
+  const fundo = (cor, forte = false) => `${cor}${forte ? '24' : '0f'}`; // hex + transparência
+  const fundoFixo = (cor) => `linear-gradient(${fundo(cor, true)}, ${fundo(cor, true)}), #fff`; // cabeçalho fixo: opaco ao rolar
+  const divisa = (cor) => `2px solid ${cor}66`;
+  const cab = (cor, primeira = false) => ({ ...thT, textAlign: 'right', background: fundoFixo(cor), color: cor, ...(primeira ? { borderLeft: divisa(cor) } : {}) });
+  const cel = (cor, primeira = false, extra = {}) => ({ ...td, ...s.num, background: fundo(cor), ...(primeira ? { borderLeft: divisa(cor) } : {}), ...extra });
+  const grupo = (cor) => ({ ...thT, textAlign: 'center', background: fundoFixo(cor), color: cor, borderLeft: divisa(cor), borderBottom: `2px solid ${cor}66` });
+  const corAlg = (i) => CORES_ALG[i % CORES_ALG.length];
   return (
     <div style={{ overflow: 'auto', maxHeight: 520, border: `1px solid ${COR.borda}`, borderRadius: 10 }}>
       <table style={{ ...s.tabela, fontSize: 12.5 }}>
         <thead style={{ position: 'sticky', top: 0, background: '#fff', zIndex: 1 }}>
           <tr>
-            <th style={thT} rowSpan={2}>{semanal ? 'Semana' : 'Dia'}</th>
-            <th style={{ ...grupo, color: '#3c8f25' }} colSpan={2}>Colheita</th>
-            <th style={{ ...grupo, color: '#b45309' }} colSpan={2}>Transporte</th>
-            {algs.map((a, i) => <th key={a.id} style={{ ...grupo, color: CORES_ALG[i % CORES_ALG.length] }} colSpan={4}>{a.nome}</th>)}
-            <th style={{ ...grupo, color: COR.verdeForte }} colSpan={2}>Pluma (t)</th>
-            <th style={thT} rowSpan={2}>Gargalo</th>
+            <th style={{ ...thT, background: '#fff' }} rowSpan={2}>{semanal ? 'Semana' : 'Dia'}</th>
+            <th style={grupo(CORES.colheita)} colSpan={2}>Colheita</th>
+            <th style={grupo(CORES.transporte)} colSpan={2}>Transporte</th>
+            {algs.map((a, i) => <th key={a.id} style={grupo(corAlg(i))} colSpan={4}>{a.nome}</th>)}
+            <th style={grupo(CORES.pluma)} colSpan={2}>Pluma beneficiada (t)</th>
+            <th style={{ ...thT, background: '#fff', borderLeft: divisa(COR.borda) }} rowSpan={2}>Gargalo</th>
           </tr>
           <tr>
-            <th style={thC}>Colhidos</th><th style={thC} title="Rolinhos esperando transporte no fim do período">Na lavoura</th>
-            <th style={thC}>Rolinhos</th><th style={thC}>Viagens</th>
-            {algs.map((a) => (
+            <th style={cab(CORES.colheita, true)} title="Rolinhos colhidos no período">Colhidos</th>
+            <th style={cab(CORES.colheita)} title="Rolinhos esperando transporte no fim do período">Na lavoura</th>
+            <th style={cab(CORES.transporte, true)} title="Rolinhos que saíram da lavoura no período">Rolinhos</th>
+            <th style={cab(CORES.transporte)}>Viagens</th>
+            {algs.map((a, i) => (
               <React.Fragment key={a.id}>
-                <th style={thC}>Recebidos</th><th style={thC} title="Rolinhos esperando no pátio no fim do período">No pátio</th>
-                <th style={thC} title="Algodão em caroço esperando no pátio no fim do período, em toneladas">No pátio (t)</th>
-                <th style={thC} title="Algodão em caroço beneficiado no período, em toneladas">Benef. (t)</th>
+                <th style={cab(corAlg(i), true)} title="Rolinhos que chegaram à algodoeira no período">Recebidos</th>
+                <th style={cab(corAlg(i))} title="Rolinhos esperando no pátio no fim do período">No pátio (Rolinhos)</th>
+                <th style={cab(corAlg(i))} title="Algodão em caroço esperando no pátio no fim do período, em toneladas">No pátio (t)</th>
+                <th style={cab(corAlg(i))} title="Algodão em caroço beneficiado no período, em toneladas">Benef. (t)</th>
               </React.Fragment>
             ))}
-            <th style={thC}>{semanal ? 'Semana' : 'Dia'}</th><th style={thC}>Acum.</th>
+            <th style={cab(CORES.pluma, true)}>{semanal ? 'Semana' : 'Dia'}</th>
+            <th style={cab(CORES.pluma)}>Acum.</th>
           </tr>
         </thead>
         <tbody>
@@ -1049,24 +1060,25 @@ function Tabela({ linhas, algs, semanal }) {
                 {semanal ? `${dataCurta(l.data)} – ${dataCurta(l.ate)}` : <>{dataCurta(l.data)} <span style={{ color: COR.suave }}>{diaSemana(l.data)}</span></>}
                 {l.talhoes.length > 0 && <div style={{ fontSize: 11, color: COR.suave, maxWidth: 160, whiteSpace: 'normal' }}>{l.talhoes.join(', ')}</div>}
               </td>
-              <td style={{ ...td, ...s.num }}>{l.colhidos > 0 ? ro(l.colhidos) : '–'}</td>
-              <td style={{ ...td, ...s.num, fontWeight: 700, color: l.lavoura >= 1 ? '#b45309' : COR.suave }}>{ro(l.lavoura)}</td>
-              <td style={{ ...td, ...s.num }}>{l.transportados > 0 ? ro(l.transportados) : '–'}</td>
-              <td style={{ ...td, ...s.num, color: COR.suave }}>{l.viagens > 0 ? ro(l.viagens) : '–'}</td>
-              {algs.map((a) => {
+              <td style={cel(CORES.colheita, true)}>{l.colhidos > 0 ? ro(l.colhidos) : '–'}</td>
+              <td style={cel(CORES.colheita, false, { fontWeight: 700, color: l.lavoura >= 1 ? '#b45309' : COR.suave })}>{ro(l.lavoura)}</td>
+              <td style={cel(CORES.transporte, true)}>{l.transportados > 0 ? ro(l.transportados) : '–'}</td>
+              <td style={cel(CORES.transporte, false, { color: COR.suave })}>{l.viagens > 0 ? ro(l.viagens) : '–'}</td>
+              {algs.map((a, i) => {
                 const x = l.algodoeiras[a.id];
+                const c = corAlg(i);
                 return (
                   <React.Fragment key={a.id}>
-                    <td style={{ ...td, ...s.num }}>{x.recebidos > 0 ? ro(x.recebidos) : '–'}</td>
-                    <td style={{ ...td, ...s.num, fontWeight: 700, color: x.fila ? COR.vermelho : COR.suave }}>{ro(x.patio)}</td>
-                    <td style={{ ...td, ...s.num, color: x.fila ? COR.vermelho : COR.suave }}>{x.patio_kg > 0.5 ? fmtNum(x.patio_kg / 1000, 1) : '0'}</td>
-                    <td style={{ ...td, ...s.num }}>{x.beneficiado_kg > 0 ? fmtNum(x.beneficiado_kg / 1000, 0) : '–'}</td>
+                    <td style={cel(c, true)}>{x.recebidos > 0 ? ro(x.recebidos) : '–'}</td>
+                    <td style={cel(c, false, { fontWeight: 700, color: x.fila ? COR.vermelho : COR.texto })}>{ro(x.patio)}</td>
+                    <td style={cel(c, false, { color: x.fila ? COR.vermelho : COR.suave })}>{x.patio_kg > 0.5 ? fmtNum(x.patio_kg / 1000, 1) : '0'}</td>
+                    <td style={cel(c)}>{x.beneficiado_kg > 0 ? fmtNum(x.beneficiado_kg / 1000, 0) : '–'}</td>
                   </React.Fragment>
                 );
               })}
-              <td style={{ ...td, ...s.num }}>{l.pluma_kg > 0 ? fmtNum(l.pluma_kg / 1000, 1) : '–'}</td>
-              <td style={{ ...td, ...s.num, fontWeight: 700 }}>{fmtNum(l.pluma_ac_kg / 1000, 1)}</td>
-              <td style={td}>
+              <td style={cel(CORES.pluma, true)}>{l.pluma_kg > 0 ? fmtNum(l.pluma_kg / 1000, 1) : '–'}</td>
+              <td style={cel(CORES.pluma, false, { fontWeight: 800, color: CORES.pluma })}>{fmtNum(l.pluma_ac_kg / 1000, 1)}</td>
+              <td style={{ ...td, borderLeft: divisa(COR.borda) }}>
                 {semanal
                   ? Object.entries(l.contagem).map(([g, n]) => <span key={g}><EtiquetaGargalo g={g} /><span style={{ fontSize: 11, color: COR.suave, marginRight: 6 }}>{n} d</span></span>)
                   : l.gargalos.map((g) => <EtiquetaGargalo key={g} g={g} />)}
