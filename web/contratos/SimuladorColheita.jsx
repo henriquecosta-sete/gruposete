@@ -806,7 +806,9 @@ function Cronograma({ sim, completo }) {
   const trilho = { position: 'relative', flex: 1, height: 30 };
   const barra = (de, ate, cor, texto, dica, extra = {}) => (
     <div title={dica} style={{ position: 'absolute', top: 6, height: 18, zIndex: 1, left: pos(de), width: larg(de, ate), background: cor, borderRadius: 5, color: '#fff',
-      fontSize: 11, fontWeight: 700, lineHeight: '18px', paddingLeft: 5, whiteSpace: 'nowrap', overflow: 'visible', boxSizing: 'border-box', ...extra }}>{texto}</div>
+      fontSize: 11, fontWeight: 700, lineHeight: '18px', paddingLeft: 5, whiteSpace: 'nowrap', overflow: 'visible', boxSizing: 'border-box',
+      // com texto, a barra cresce até caber o texto inteiro (em tela estreita fica um pouco mais longa que o período)
+      ...(texto ? { minWidth: 'max-content', paddingRight: 6 } : {}), ...extra }}>{texto}</div>
   );
   const grade = (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
@@ -860,7 +862,7 @@ function Cronograma({ sim, completo }) {
             {t.apto && t.apto < t.inicio && barra(t.apto, somarDiasStr(t.inicio, -1), 'repeating-linear-gradient(45deg,#f5c77e,#f5c77e 3px,#fff1dc 3px,#fff1dc 6px)', '',
               `Pronto em ${fmtData(t.apto)}, esperou ${t.atraso} d pela colhedora`, { color: COR.texto, top: 4, height: 18 })}
             {barra(t.inicio, t.fim, '#b7e19f', per(t.inicio, t.fim), `${t.talhao}: colheita ${per(t.inicio, t.fim)}${t.atraso > 0 ? ` (pronto ${t.atraso} d antes)` : ''}`,
-              { top: 4, height: 18, lineHeight: '16px', border: '1px solid #6cc24a', color: '#24561a', fontSize: 10, paddingLeft: 4, letterSpacing: '-0.01em' })}
+              { top: 4, height: 18, lineHeight: '16px', border: '1px solid #6cc24a', color: '#24561a', fontSize: 10.5, paddingLeft: 5 })}
             {t.apto && <div title={`Colheita prevista: ${fmtData(t.apto)}`} style={{ position: 'absolute', left: pos(t.apto), top: -1, transform: 'translateX(-50%)', color: '#b45309', fontSize: 10, zIndex: 2 }}>▼</div>}
           </Linha>
         ))}
