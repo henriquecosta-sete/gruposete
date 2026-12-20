@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { pedir, fmtNum, fmtData, s, estiloAba, COR } from '../comum';
-import { simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
+import { pedir, fmtNum, fmtData, fmtMoeda, s, estiloAba, COR } from '../comum';
+import { fecharContratos, metasDosContratos, FECHAMENTO_PADRAO, simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
 
 /**
  * Simulação da colheita (aba de Contratos, ao lado da Gestão do algodão), em blocos: 1 pivôs (plantio e colheita
- * prevista), 2 máquinas de colheita, 3 transporte, 4 algodoeiras, 5 resultado. Linha do tempo diária, de segunda a
+ * prevista), 2 metas, 3 máquinas de colheita, 4 transporte, 5 algodoeiras, 6 resultado, 7 fechamento com os contratos. Linha do tempo diária, de segunda a
  * domingo, com estoque em cada etapa (lavoura, pátio de cada algodoeira). Usa a produção estimada dos talhões marcados,
  * o rendimento de pluma e o peso do Rolinho da Gestão do algodão (nada se repete aqui). A configuração fica gravada
  * no portal, por safra.
@@ -232,7 +232,7 @@ export default function SimuladorColheita() {
       .then((r) => {
         const c = r.config || CONFIG_PADRAO;
         setConfig({ colheita: { ...CONFIG_PADRAO.colheita, ...(c.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(c.transporte || {}) },
-          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {}, metas: c.metas || [] });
+          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {}, metas: c.metas || [], fechamento: c.fechamento || {} });
         setDestinos(r.destinos || []); setPlantios(r.plantios || {});
         setSalvo(r.atualizado_em ? { em: r.atualizado_em, por: r.atualizado_por } : null);
       })
@@ -254,6 +254,8 @@ export default function SimuladorColheita() {
   // metas de pluma beneficiada: o que falta (colhedoras, caminhões, algodoeira) para cumprir
   const dim = useMemo(() => (config && params && config.metas.some((m) => m.data && m.pluma_t > 0)
     ? dimensionarMetas({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null), [config, talhoes, params, peso]);
+  // fechamento com os contratos de pluma da Gestão do algodão (HVI antes do embarque, faturamento, recebimento)
+  const fech = useMemo(() => (config && dados ? fecharContratos({ sim, contratos: dados.contratos || [], config }) : null), [sim, dados, config]);
   // só a colheita (cronograma e datas dos pivôs mesmo sem transporte e algodoeiras preenchidos)
   const simCol = useMemo(() => (sim && sim.ok ? sim : config ? simularSoColheita({ talhoes, pesoRolinho: peso, config }) : null), [sim, config, talhoes, peso]);
 
@@ -277,6 +279,8 @@ export default function SimuladorColheita() {
   const setTransporte = (k, v) => mudar((c) => ({ ...c, transporte: { ...c.transporte, [k]: v } }));
   const setMeta = (i, k, v) => mudar((c) => ({ ...c, metas: c.metas.map((m, j) => (j === i ? { ...m, [k]: v } : m)) }));
   const novaMeta = () => mudar((c) => ({ ...c, metas: [...c.metas, { data: null, pluma_t: null }] }));
+  const setFech = (k, v) => mudar((c) => ({ ...c, fechamento: { ...(c.fechamento || {}), [k]: v } }));
+  const metasDeContratos = () => mudar((c) => ({ ...c, metas: metasDosContratos(fech) }));
   const tirarMeta = (i) => mudar((c) => ({ ...c, metas: c.metas.filter((_, j) => j !== i) }));
   const aplicarDim = () => mudar((c) => ({ ...c,
     colheita: { ...c.colheita, colhedoras: dim.colhedoras.n },
@@ -562,6 +566,128 @@ export default function SimuladorColheita() {
           <Resultados sim={sim} dataPluma={dataPluma} setDataPluma={setDataPluma} visao={visao} setVisao={setVisao} />
         )}
       </Bloco>
+
+      <Bloco n={7} titulo="Fechamento com os contratos" cor="#0f766e"
+        nota="Cada contrato de pluma (da Gestão do algodão) precisa da pluma beneficiada e dos HVI entregues antes do início do embarque (para o take-up e a aprovação). Os contratos são atendidos em ordem de embarque, pela pluma acumulada da simulação; o recebimento vem depois do faturamento."
+        acoes={fech && fech.linhas.some((l) => l.hvi_ate) && (
+          <button type="button" style={{ ...s.botaoSec, padding: '6px 14px', fontSize: 13 }} onClick={metasDeContratos}
+            title="Troca as metas do bloco 2 pela pluma acumulada de cada contrato até o prazo dos HVI (o bloco 2 mostra o mínimo de máquinas, caminhões e algodoeira para cumprir)">Usar como metas (bloco 2)</button>
+        )}>
+        <Fechamento fech={fech} config={config} setFech={setFech} />
+      </Bloco>
+    </>
+  );
+}
+
+const mesTxt = (m) => (m ? `${['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}` : '–');
+const moedas = (o) => Object.entries(o || {}).filter(([, v]) => v > 0.005).map(([m, v]) => fmtMoeda(v, m, { compacto: true })).join(' + ') || '–';
+
+/**
+ * Fechamento: prazos (HVI antes do embarque, faturamento, recebimento), resumo, uma linha por contrato (ou parte) com
+ * a data em que a pluma fica pronta, o prazo dos HVI, a folga, o embarque, o faturamento e o recebimento, e os
+ * recebimentos por mês (pela simulação × o casamento da Gestão do algodão).
+ */
+function Fechamento({ fech, config, setFech }) {
+  if (!fech) return null;
+  const f = config.fechamento || {};
+  const r = fech.resumo;
+  if (!fech.linhas.length) return <div style={s.aviso}>Nenhum contrato de pluma ativo na safra.</div>;
+  const corFolga = (l) => (!l.pronto ? COR.vermelho : l.ok ? COR.verdeForte : COR.vermelho);
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
+        {[['hvi_dias', 'HVI antes do início do embarque'], ['fatura_dias', 'Faturamento após o início do embarque'], ['receb_dias', 'Recebimento após o faturamento']].map(([k, rot]) => (
+          <label key={k} style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 700, color: COR.suave }}>
+            {rot}
+            <div style={{ width: 130 }}><Num valor={f[k]} placeholder={String(FECHAMENTO_PADRAO[k])} sufixo="dias" aoMudar={(v) => setFech(k, v)} /></div>
+          </label>
+        ))}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
+        <Resultado rotulo="Pluma vendida" valor={`${fmtNum(r.vendido_t, 1)} t`} nota={`${r.contratos} contrato(s)/parte(s)`} />
+        <Resultado rotulo="Pluma da simulação" valor={`${fmtNum(r.pluma_t, 1)} t`} cor={r.sobra_t < -0.05 ? COR.vermelho : COR.verdeForte}
+          nota={r.sobra_t < -0.05 ? `faltam ${fmtNum(-r.sobra_t, 1)} t (pivôs selecionados)` : `sobram ${fmtNum(r.sobra_t, 1)} t para vender`} />
+        <Resultado rotulo="HVI no prazo" valor={`${r.no_prazo} de ${r.contratos}`} cor={r.no_prazo === r.contratos ? COR.verdeForte : COR.vermelho}
+          nota={[r.atrasados && `${r.atrasados} atrasado(s)`, r.sem_pluma && `${r.sem_pluma} sem pluma na simulação`].filter(Boolean).join(' · ') || 'todos em dia'} />
+        <Resultado rotulo="Recebimento fora do mês do casamento" valor={String(r.mes_diferente)} cor={r.mes_diferente ? COR.amareloTexto : COR.verdeForte}
+          nota={r.fora_do_prazo ? `${r.fora_do_prazo} embarque(s) depois do fim do prazo do contrato` : 'meses da Gestão do algodão'} />
+      </div>
+
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ ...s.tabela, fontSize: 13 }}>
+          <thead>
+            <tr>
+              <th style={thT}>Contrato</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Pluma (t)</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Acumulado (t)</th>
+              <th style={thT}>Embarque (prazo)</th>
+              <th style={thT}>HVI até</th>
+              <th style={thT}>Pluma pronta</th>
+              <th style={thT}>Folga</th>
+              <th style={thT}>Embarque</th>
+              <th style={thT}>Faturamento</th>
+              <th style={thT}>Recebimento</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Valor</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fech.linhas.map((l) => (
+              <tr key={`${l.contrato_id}-${l.parte}`}>
+                <td style={td}>
+                  <div style={{ fontWeight: 700 }}>{l.documento}{l.partes > 1 && <span style={{ color: COR.suave, fontWeight: 600 }}> · parte {l.parte + 1}/{l.partes}</span>}</div>
+                  <div style={{ fontSize: 12, color: COR.suave }}>{l.cliente}</div>
+                  {l.pagamento && <div style={{ fontSize: 11.5, color: COR.suave }} title="Condição de pagamento (Gestão do algodão)">{l.pagamento}</div>}
+                </td>
+                <td style={{ ...td, textAlign: 'right' }}>{fmtNum(l.kg / 1000, 1)}</td>
+                <td style={{ ...td, textAlign: 'right', color: COR.suave }}>{fmtNum(l.acumulado_kg / 1000, 1)}</td>
+                <td style={td}>
+                  {dataCurta(l.embarque_inicio)} a {dataCurta(l.embarque_fim)}
+                  {l.sem_prazo && <div style={{ fontSize: 11.5, color: COR.amareloTexto }}>sem prazo: mês do casamento</div>}
+                </td>
+                <td style={{ ...td, fontWeight: 700 }}>{dataCurta(l.hvi_ate)}</td>
+                <td style={td}>{l.pronto ? dataCurta(l.pronto) : <span style={{ color: COR.vermelho, fontWeight: 600 }}>não chega</span>}</td>
+                <td style={{ ...td, fontWeight: 800, color: corFolga(l), whiteSpace: 'nowrap' }}>
+                  {l.folga == null ? '–' : l.ok ? `✓ ${l.folga} d` : `✗ ${-l.folga} d atraso`}
+                </td>
+                <td style={td}>
+                  {dataCurta(l.embarque)}
+                  {l.embarque && l.embarque !== l.embarque_inicio && <div style={{ fontSize: 11.5, color: COR.vermelho }}>{l.fora_do_prazo ? 'depois do prazo do contrato' : 'adiado pelos HVI'}</div>}
+                </td>
+                <td style={td}>{dataCurta(l.faturamento)}</td>
+                <td style={{ ...td, fontWeight: 700 }}>
+                  {dataCurta(l.recebimento)}
+                  {l.mes_diferente && <div style={{ fontSize: 11.5, color: COR.amareloTexto }}>casamento: {mesTxt(l.mes_casamento)}</div>}
+                </td>
+                <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtMoeda(l.valor, l.moeda, { compacto: true })}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {fech.sem_unidade.length > 0 && <div style={{ ...s.aviso, marginTop: 8 }}>Sem unidade conhecida (fora do fechamento): {fech.sem_unidade.join(', ')}.</div>}
+
+      <div style={{ ...rotCaixa, marginTop: 18 }}>Recebimentos por mês</div>
+      <table style={{ ...s.tabela, fontSize: 13, maxWidth: 720 }}>
+        <thead><tr><th style={thT}>Mês</th><th style={{ ...thT, textAlign: 'right' }}>Pela simulação</th><th style={{ ...thT, textAlign: 'right' }}>No casamento (Gestão do algodão)</th></tr></thead>
+        <tbody>
+          {fech.meses.map((m) => {
+            const dif = moedas(m.simulado) !== moedas(m.casamento);
+            return (
+              <tr key={m.mes}>
+                <td style={{ ...td, fontWeight: 700 }}>{mesTxt(m.mes)}</td>
+                <td style={{ ...td, textAlign: 'right', fontWeight: 700, color: dif ? COR.amareloTexto : COR.texto }}>{moedas(m.simulado)}</td>
+                <td style={{ ...td, textAlign: 'right', color: COR.suave }}>{moedas(m.casamento)}</td>
+              </tr>
+            );
+          })}
+          {fech.linhas.some((l) => !l.recebimento) && (
+            <tr><td style={{ ...td, fontWeight: 700, color: COR.vermelho }}>sem data</td>
+              <td style={{ ...td, textAlign: 'right', color: COR.vermelho, fontWeight: 700 }}>{moedas(fech.linhas.filter((l) => !l.recebimento).reduce((o, l) => ({ ...o, [l.moeda]: (o[l.moeda] || 0) + l.valor }), {}))}</td>
+              <td style={td} /></tr>
+          )}
+        </tbody>
+      </table>
     </>
   );
 }
@@ -965,4 +1091,4 @@ function Grafico({ sim }) {
   );
 }
 
-export { Cronograma, RitmoColheita, Fluxo };
+export { Cronograma, RitmoColheita, Fluxo, Fechamento };

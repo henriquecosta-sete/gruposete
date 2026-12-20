@@ -267,3 +267,37 @@ test('simulador: metas de pluma beneficiada até a data → colhedoras, caminhõ
   assert.ok(peq.com_sugestao[0].pluma_t >= 300);
   assert.deepEqual(validarConfig({ metas: [{ data: '2027-07-05', pluma_t: 300 }, { data: 'x', pluma_t: '' }] }).config.metas, [{ data: '2027-07-05', pluma_t: 300 }, { data: null, pluma_t: null }]);
 });
+
+test('simulador: fechamento com os contratos (HVI antes do embarque, faturamento, recebimento, partes, metas)', () => {
+  const { fecharContratos, metasDosContratos } = require('../server/colheita-simulador');
+  // pluma acumulada fictícia: 10 t por dia a partir de 01/07
+  const dias = Array.from({ length: 60 }, (_, i) => ({ data: `2027-${i < 31 ? '07' : '08'}-${String((i % 31) + 1).padStart(2, '0')}`, pluma_ac_kg: (i + 1) * 10000 }));
+  const sim = { ok: true, dias, resumo: { pluma_t: 600 } };
+  const contratos = [
+    { id: 2, documento: 'B', produto: 'Algodão Pluma', unidade: '@', a_entregar: 200000 / 15, a_receber: 2000, moeda: 'US$', mes: '2027-09', prazo: { de: '2027-08-01', ate: '2027-09-30' } },
+    { id: 1, documento: 'A', produto: 'Algodão Pluma', unidade: '@', a_entregar: 100000 / 15, a_receber: 1000, moeda: 'US$', mes: '2027-07', prazo: { de: '2027-07-20', ate: '2027-08-31' } },
+    { id: 3, documento: 'C', produto: 'Algodão Pluma', unidade: '@', a_entregar: 1000000 / 15, a_receber: 5000, moeda: 'R$', mes: '2027-10', partes: [{ mes: '2027-10', fracao: 0.1 }, { mes: '2027-11', fracao: 0.9 }], prazo: { de: '2027-09-01', ate: '2027-10-31' } },
+    { id: 4, documento: 'Caroço', produto: 'Algodão em caroço', unidade: '@', a_entregar: 1000, a_receber: 1, moeda: 'R$', mes: '2027-08' },
+  ];
+  const f = fecharContratos({ sim, contratos, config: { fechamento: {} } });
+  assert.deepEqual(f.linhas.map((l) => `${l.documento}${l.parte}`), ['A0', 'B0', 'C0', 'C1']); // ordem de embarque; caroço fora
+  const [a, b, c0, c1] = f.linhas;
+  // A: 100 t prontas em 10/07; HVI até 05/07 (20/07 − 15) → 5 dias de atraso; embarque 25/07; receb. 02/08 (8 dias)
+  assert.equal(a.pronto, '2027-07-10'); assert.equal(a.hvi_ate, '2027-07-05'); assert.equal(a.folga, -5); assert.equal(a.ok, false);
+  assert.equal(a.embarque, '2027-07-25'); assert.equal(a.faturamento, '2027-07-25'); assert.equal(a.recebimento, '2027-08-02');
+  assert.equal(a.mes_diferente, true);
+  // B: acumulado 300 t em 30/07; HVI até 17/07 → atraso; embarque 14/08
+  assert.equal(b.pronto, '2027-07-30'); assert.equal(b.embarque, '2027-08-14'); assert.equal(b.recebimento, '2027-08-22');
+  // C: parte de outubro começa em 01/10; 100 t → acumulado 400 t em 09/08, folga até 16/09; a de novembro não chega (sem pluma)
+  assert.equal(c0.embarque_inicio, '2027-10-01'); assert.equal(c0.ok, true); assert.equal(c0.embarque, '2027-10-01'); assert.equal(c0.valor, 500);
+  assert.equal(c1.pronto, null); assert.equal(c1.recebimento, null); assert.equal(c1.embarque_fim, '2027-11-30');
+  assert.equal(f.resumo.no_prazo, 1); assert.equal(f.resumo.atrasados, 2); assert.equal(f.resumo.sem_pluma, 1);
+  // prazos editáveis
+  const g = fecharContratos({ sim, contratos: [contratos[1]], config: { fechamento: { hvi_dias: 5, fatura_dias: 2, receb_dias: 10 } } });
+  assert.equal(g.linhas[0].ok, true); assert.equal(g.linhas[0].embarque, '2027-07-20'); assert.equal(g.linhas[0].recebimento, '2027-08-01');
+  // metas: pluma acumulada até o prazo dos HVI
+  assert.deepEqual(metasDosContratos(f), [{ data: '2027-07-05', pluma_t: 100 }, { data: '2027-07-17', pluma_t: 300 }, { data: '2027-09-16', pluma_t: 400 }, { data: '2027-10-17', pluma_t: 1300 }]);
+  // validação
+  assert.deepEqual(validarConfig({ fechamento: { hvi_dias: 15, receb_dias: '8' } }).config.fechamento, { hvi_dias: 15, fatura_dias: null, receb_dias: 8 });
+  assert.ok(validarConfig({ fechamento: { hvi_dias: 500 } }).erro);
+});

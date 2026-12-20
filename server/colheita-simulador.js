@@ -28,6 +28,7 @@ const CONFIG_PADRAO = {
   transporte: { inicio: null, caminhoes: 2, viagens_semana: 14, rolinhos_viagem: 20, eficiencia: 90 },
   algodoeiras: [],
   metas: [], // [{ data, pluma_t }]: pluma beneficiada acumulada até a data (dimensionamento)
+  fechamento: {}, // { hvi_dias, fatura_dias, receb_dias }: prazos do fechamento com os contratos (vazio = padrão)
   pivos: {}, // talhao_id → { plantio, colheita, fora } informados no portal (fora: fora da simulação)
 };
 
@@ -403,6 +404,92 @@ function dimensionarMetas({ talhoes = [], rendimentoPluma = 0, pesoRolinho = nul
     com_sugestao: atingido(sim) };
 }
 
+/** Prazos do fechamento com os contratos: HVI antes do embarque, faturamento após o início do embarque, recebimento após o faturamento. */
+const FECHAMENTO_PADRAO = { hvi_dias: 15, fatura_dias: 0, receb_dias: 8 };
+
+/** Pluma do contrato em kg (unidade da SSCrop: @, kg ou t); outra unidade: null. */
+function kgDoContrato(c) {
+  const q = num(c.a_entregar);
+  const u = String(c.unidade || '').trim().toLowerCase();
+  if (u === '@' || /arroba/.test(u)) return q * KG_ARROBA;
+  if (u === 'kg' || /quilo/.test(u)) return q;
+  if (u === 't' || /^ton/.test(u)) return q * 1000;
+  return null;
+}
+
+const ultimoDiaMes = (mes) => { const [a, m] = mes.split('-').map(Number); return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10); };
+const diasEntre = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
+
+/**
+ * Fechamento da simulação com os contratos de pluma: cada contrato (ou parte, quando dividido por mês na Gestão do
+ * algodão) precisa da pluma beneficiada e dos HVI entregues `hvi_dias` antes do início do embarque. Os contratos são
+ * atendidos em ordem de embarque, pela pluma acumulada da simulação: o contrato fica pronto no dia em que a pluma
+ * acumulada cobre ele e os anteriores. Embarque possível = o maior entre o início do embarque e pronto + hvi_dias;
+ * faturamento = embarque + fatura_dias; recebimento = faturamento + receb_dias.
+ * contratos: os da Gestão do algodão ({ id, documento, cliente, produto, unidade, a_entregar, a_receber, moeda, mes,
+ * partes, prazo: { de, ate, pagamento } }). Produto de caroço fica fora.
+ */
+function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
+  const f = { ...FECHAMENTO_PADRAO };
+  for (const [k, v] of Object.entries((config && config.fechamento) || {})) if (v != null && v !== '' && Number.isFinite(Number(v))) f[k] = Number(v);
+  const linhas = []; const semUnidade = [];
+  for (const c of contratos) {
+    if (/caro/i.test(String(c.produto || '')) && !/pluma/i.test(String(c.produto || ''))) continue;
+    const kg = kgDoContrato(c);
+    if (kg == null) { semUnidade.push(c.documento || String(c.id)); continue; }
+    if (!(kg > 0)) continue;
+    const prazo = c.prazo || {};
+    const partes = Array.isArray(c.partes) && c.partes.length ? c.partes : [{ mes: c.mes, fracao: 1 }];
+    partes.forEach((p, i) => {
+      const fr = num(p.fracao, 1);
+      const mes = p.mes || c.mes || null;
+      const dividido = partes.length > 1;
+      // início do embarque: o do prazo do contrato; parte de outro mês começa no 1º dia do mês dela
+      let inicio = prazo.de || (mes ? `${mes}-01` : null);
+      if (dividido && mes && (!inicio || `${mes}-01` > inicio)) inicio = `${mes}-01`;
+      // fim: o do prazo do contrato; parte num mês depois dele (dividida na Gestão do algodão) vai até o fim do mês dela
+      let fim = prazo.ate || (mes ? ultimoDiaMes(mes) : null);
+      if (fim && inicio && fim < inicio) fim = ultimoDiaMes(inicio.slice(0, 7));
+      linhas.push({ contrato_id: Number(c.id), parte: i, partes: partes.length, documento: c.documento || '', cliente: c.cliente || '',
+        kg: kg * fr, valor: num(c.a_receber) * fr, moeda: c.moeda || '', mes_casamento: mes, embarque_inicio: inicio, embarque_fim: fim,
+        sem_prazo: !prazo.de, pagamento: prazo.pagamento || null });
+    });
+  }
+  linhas.sort((a, b) => String(a.embarque_inicio || '9999').localeCompare(String(b.embarque_inicio || '9999')) || a.contrato_id - b.contrato_id || a.parte - b.parte);
+  const dias = sim && sim.ok ? sim.dias : [];
+  const pronto = (kgAc) => { const d = dias.find((x) => x.pluma_ac_kg >= kgAc - 1e-3); return d ? d.data : null; };
+  let ac = 0;
+  for (const l of linhas) {
+    ac += l.kg; l.acumulado_kg = ac;
+    l.pronto = pronto(ac);
+    l.hvi_ate = l.embarque_inicio ? somarDias(l.embarque_inicio, -f.hvi_dias) : null;
+    l.folga = l.pronto && l.hvi_ate ? diasEntre(l.pronto, l.hvi_ate) : null; // dias de sobra (negativo: atraso)
+    l.ok = l.folga != null && l.folga >= 0;
+    l.embarque = l.pronto && l.embarque_inicio ? (l.folga >= 0 ? l.embarque_inicio : somarDias(l.pronto, f.hvi_dias)) : null;
+    l.fora_do_prazo = Boolean(l.embarque && l.embarque_fim && l.embarque > l.embarque_fim);
+    l.faturamento = l.embarque ? somarDias(l.embarque, f.fatura_dias) : null;
+    l.recebimento = l.faturamento ? somarDias(l.faturamento, f.receb_dias) : null;
+    l.mes_recebimento = l.recebimento ? l.recebimento.slice(0, 7) : null;
+    l.mes_diferente = Boolean(l.mes_recebimento && l.mes_casamento && l.mes_recebimento !== l.mes_casamento);
+  }
+  // recebimentos por mês (pela simulação e pelo casamento), por moeda
+  const meses = {};
+  const somar = (mes, moeda, v, k) => { if (!mes) return; meses[mes] = meses[mes] || { mes, simulado: {}, casamento: {} }; meses[mes][k][moeda] = (meses[mes][k][moeda] || 0) + v; };
+  for (const l of linhas) { somar(l.mes_recebimento, l.moeda, l.valor, 'simulado'); somar(l.mes_casamento, l.moeda, l.valor, 'casamento'); }
+  const vendidoKg = ac; const plumaKg = sim && sim.ok ? sim.resumo.pluma_t * 1000 : 0;
+  return { parametros: f, linhas, sem_unidade: semUnidade, meses: Object.values(meses).sort((a, b) => a.mes.localeCompare(b.mes)),
+    resumo: { vendido_t: vendidoKg / 1000, pluma_t: plumaKg / 1000, sobra_t: (plumaKg - vendidoKg) / 1000, contratos: linhas.length,
+      no_prazo: linhas.filter((l) => l.ok).length, atrasados: linhas.filter((l) => l.pronto && !l.ok).length, sem_pluma: linhas.filter((l) => !l.pronto).length,
+      fora_do_prazo: linhas.filter((l) => l.fora_do_prazo).length, mes_diferente: linhas.filter((l) => l.mes_diferente).length } };
+}
+
+/** Metas de pluma a partir do fechamento: a pluma acumulada de cada contrato até o prazo dos HVI (no máximo 20). */
+function metasDosContratos(fech) {
+  const porData = new Map();
+  for (const l of (fech && fech.linhas) || []) if (l.hvi_ate) porData.set(l.hvi_ate, Math.max(porData.get(l.hvi_ate) || 0, l.acumulado_kg));
+  return [...porData.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(0, 20).map(([data, kg]) => ({ data, pluma_t: Math.round(kg / 100) / 10 }));
+}
+
 /** Pluma beneficiada acumulada até a data (inclusive), em kg; antes do início, 0. */
 function plumaAte(sim, data) {
   if (!sim || !sim.ok || !data) return 0;
@@ -443,7 +530,10 @@ function validarConfig(b) {
   if (Array.isArray(x.metas) && x.metas.length > 20) return { erro: 'No máximo 20 metas.' };
   const metas = (Array.isArray(x.metas) ? x.metas : []).map((m) => ({ data: m && DATA.test(m.data || '') ? m.data : null, pluma_t: n(m && m.pluma_t, 0, 1000000) }));
   if (metas.some((m) => Number.isNaN(m.pluma_t))) return { erro: 'Meta de pluma inválida.' };
-  return { config: { colheita, transporte, algodoeiras, pivos, metas } };
+  const fx = x.fechamento && typeof x.fechamento === 'object' ? x.fechamento : {};
+  const fechamento = { hvi_dias: n(fx.hvi_dias, 0, 180), fatura_dias: n(fx.fatura_dias, 0, 365), receb_dias: n(fx.receb_dias, 0, 365) };
+  if (Object.values(fechamento).some((v) => Number.isNaN(v))) return { erro: 'Prazos do fechamento inválidos (HVI: 0 a 180 dias; faturamento e recebimento: 0 a 365).' };
+  return { config: { colheita, transporte, algodoeiras, pivos, metas, fechamento } };
 }
 
-module.exports = { simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };
+module.exports = { fecharContratos, metasDosContratos, FECHAMENTO_PADRAO, simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };
