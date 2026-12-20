@@ -994,6 +994,9 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
 }
 
 /** Semanas de 7 dias a partir do início da colheita: fluxos somados, estoques no fim da semana, gargalos contados. */
+/** Rolinhos na estrada no fim do dia (saíram da lavoura e ainda não chegaram a nenhuma algodoeira). */
+const emTransito = (d) => Object.values(d.algodoeiras || {}).reduce((t, x) => t + (Number(x.em_transito) || 0), 0);
+
 function agruparSemanas(sim) {
   const r = [];
   for (let i = 0; i < sim.dias.length; i += 7) {
@@ -1008,7 +1011,7 @@ function agruparSemanas(sim) {
         patio: fim.algodoeiras[id].patio, patio_kg: fim.algodoeiras[id].patio_kg, fila: bloco.some((d) => d.algodoeiras[id].fila) };
     }
     r.push({ data: bloco[0].data, ate: fim.data, talhoes: [...new Set(bloco.flatMap((d) => d.talhoes))], colhidos: soma((d) => d.colhidos), transportados: soma((d) => d.transportados),
-      viagens: soma((d) => d.viagens), lavoura: fim.lavoura, algodoeiras, pluma_kg: soma((d) => d.pluma_kg), pluma_ac_kg: fim.pluma_ac_kg,
+      viagens: soma((d) => d.viagens), lavoura: fim.lavoura, em_transito: emTransito(fim), algodoeiras, pluma_kg: soma((d) => d.pluma_kg), pluma_ac_kg: fim.pluma_ac_kg,
       transporte_ocioso: soma((d) => d.transporte_ocioso), gargalos: Object.keys(contagem), contagem });
   }
   return r;
@@ -1031,7 +1034,7 @@ function Tabela({ linhas, algs, semanal }) {
           <tr>
             <th style={{ ...thT, background: '#fff' }} rowSpan={2}>{semanal ? 'Semana' : 'Dia'}</th>
             <th style={grupo(CORES.colheita)} colSpan={2}>Colheita</th>
-            <th style={grupo(CORES.transporte)} colSpan={2}>Transporte</th>
+            <th style={grupo(CORES.transporte)} colSpan={3}>Transporte</th>
             {algs.map((a, i) => <th key={a.id} style={grupo(corAlg(i))} colSpan={4}>{a.nome}</th>)}
             <th style={grupo(CORES.pluma)} colSpan={2}>Pluma beneficiada (t)</th>
             <th style={{ ...thT, background: '#fff', borderLeft: divisa(COR.borda) }} rowSpan={2}>Gargalo</th>
@@ -1041,9 +1044,12 @@ function Tabela({ linhas, algs, semanal }) {
             <th style={cab(CORES.colheita)} title="Rolinhos esperando transporte no fim do período">Na lavoura</th>
             <th style={cab(CORES.transporte, true)} title="Rolinhos que saíram da lavoura no período">Rolinhos</th>
             <th style={cab(CORES.transporte)}>Viagens</th>
+            <th style={cab(CORES.transporte)} title="Rolinhos na estrada no fim do período: já saíram da lavoura e chegam à algodoeira depois do trânsito">Em trânsito</th>
             {algs.map((a, i) => (
               <React.Fragment key={a.id}>
-                <th style={cab(corAlg(i), true)} title="Rolinhos que chegaram à algodoeira no período">Recebidos</th>
+                <th style={cab(corAlg(i), true)} title={`Rolinhos que chegaram à algodoeira no período: saíram da lavoura ${a.transito || 0} ${a.transito === 1 ? 'dia' : 'dias'} antes (trânsito)`}>
+                  Recebidos{a.transito > 0 && <span style={{ display: 'block', fontSize: 10, fontWeight: 600, textTransform: 'none', letterSpacing: 0 }}>saíram {a.transito} d antes</span>}
+                </th>
                 <th style={cab(corAlg(i))} title="Rolinhos esperando no pátio no fim do período">No pátio (Rolinhos)</th>
                 <th style={cab(corAlg(i))} title="Algodão em caroço esperando no pátio no fim do período, em toneladas">No pátio (t)</th>
                 <th style={cab(corAlg(i))} title="Algodão em caroço beneficiado no período, em toneladas">Benef. (t)</th>
@@ -1064,6 +1070,7 @@ function Tabela({ linhas, algs, semanal }) {
               <td style={cel(CORES.colheita, false, { fontWeight: 700, color: l.lavoura >= 1 ? '#b45309' : COR.suave })}>{ro(l.lavoura)}</td>
               <td style={cel(CORES.transporte, true)}>{l.transportados > 0 ? ro(l.transportados) : '–'}</td>
               <td style={cel(CORES.transporte, false, { color: COR.suave })}>{l.viagens > 0 ? ro(l.viagens) : '–'}</td>
+              <td style={cel(CORES.transporte, false, { color: COR.suave })}>{(l.em_transito ?? emTransito(l)) > 0 ? ro(l.em_transito ?? emTransito(l)) : '–'}</td>
               {algs.map((a, i) => {
                 const x = l.algodoeiras[a.id];
                 const c = corAlg(i);
