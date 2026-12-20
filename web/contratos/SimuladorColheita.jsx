@@ -86,7 +86,7 @@ function RitmoColheita({ haDia, talhoes, peso, rendimento, sim }) {
   const rolinhos = talhoes.reduce((t, l) => t + rolinhosDoPivo(l, peso), 0);
   const area = talhoes.reduce((t, l) => t + (Number(l.area) || 0), 0);
   const arrobas = talhoes.reduce((t, l) => t + (Number(l.producao_caroco) || 0), 0);
-  const prod = area > 0 ? arrobas / area : 0; // @/ha de caroço, média ponderada pela área
+  const prod = area > 0 ? arrobas / area : 0; // @/ha de algodão em caroço, média ponderada pela área
   const kgDia = haDia * prod * 15;
   const totalKg = arrobas * 15;
   const dias = haDia > 0 && area > 0 ? Math.ceil(area / haDia - 1e-9) : null;
@@ -102,7 +102,7 @@ function RitmoColheita({ haDia, talhoes, peso, rendimento, sim }) {
       <div style={linha}><span>Algodão em caroço por dia</span><span style={val}>{fmtNum(kgDia / 1000, 1)} t/dia</span></div>
       <div style={linha}><span>Rolinhos por dia <span style={{ color: COR.suave }}>({fmtNum(peso, 0)} kg)</span></span><span style={val}>{fmtNum(kgDia / peso, 1)} Rolinhos/dia</span></div>
       <div style={linha}><span>Pluma por dia <span style={{ color: COR.suave }}>({fmtNum(rendimento, 1)}%)</span></span><span style={val}>{fmtNum((kgDia * (Number(rendimento) || 0)) / 100 / 1000, 1)} t/dia</span></div>
-      <div style={linha}><span>Volume a colher</span><span style={val}>{fmtNum(totalKg / 1000, 1)} t caroço · {ro(rolinhos)} Rolinhos</span></div>
+      <div style={linha}><span>Volume a colher</span><span style={val}>{fmtNum(totalKg / 1000, 1)} t de algodão em caroço · {ro(rolinhos)} Rolinhos</span></div>
       <div style={{ ...linha, borderBottom: 'none', fontSize: 15 }}>
         <span><b>Dias de colheita</b> <span style={{ color: COR.suave, fontSize: 12.5 }}>({fmtNum(area, 0)} ha ÷ {fmtNum(haDia, 1)} ha/dia)</span></span>
         <span style={{ ...val, color: COR.verdeForte }}>{dias == null ? '–' : `${dias} dias`}</span>
@@ -728,7 +728,7 @@ function Fluxo({ sim }) {
   const motivoT = r.inicio_transporte_informado && r.inicio_transporte_informado >= r.primeiro_transporte
     ? `começa ${atrasoT} d depois da 1ª carga (início informado)` : `começa ${atrasoT} d depois da 1ª carga: nenhuma algodoeira recebendo antes`;
   const etapas = [
-    { cor: '#3c8f25', titulo: 'Colheita', datas: `${dataCurta(r.inicio)} → ${dataCurta(r.fim_colheita)}`, linhas: [`${d(r.inicio, r.fim_colheita)} dias`, `${fmtNum(r.rolinhos, 0)} Rolinhos · ${fmtNum(r.caroco_t, 0)} t caroço`] },
+    { cor: '#3c8f25', titulo: 'Colheita', datas: `${dataCurta(r.inicio)} → ${dataCurta(r.fim_colheita)}`, linhas: [`${d(r.inicio, r.fim_colheita)} dias`, `${fmtNum(r.rolinhos, 0)} Rolinhos · ${fmtNum(r.caroco_t, 0)} t de algodão em caroço`] },
     { cor: '#9a5800', titulo: '1ª carga cheia', datas: dataCurta(r.sugestao_inicio_transporte),
       linhas: [`${fmtNum(r.rolinhos_viagem, 0)} Rolinhos colhidos = 1 caminhão`,
         espera ? `${diasEntre(r.inicio, r.sugestao_inicio_transporte)} d depois do início da colheita` : 'no 1º dia da colheita'] },
@@ -897,7 +897,7 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
       {sim.avisos.map((a) => <div key={a} style={{ ...s.erro, background: COR.amareloFundo, color: COR.amareloTexto, marginBottom: 10 }}>{a}</div>)}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
-        <Resultado rotulo="Colheita" valor={`${dataCurta(r.inicio)} → ${dataCurta(r.fim_colheita)}`} nota={`${dias(r.inicio, r.fim_colheita)} dias · ${ro(r.rolinhos)} Rolinhos · ${fmtNum(r.caroco_t, 0)} t caroço`} />
+        <Resultado rotulo="Colheita" valor={`${dataCurta(r.inicio)} → ${dataCurta(r.fim_colheita)}`} nota={`${dias(r.inicio, r.fim_colheita)} dias · ${ro(r.rolinhos)} Rolinhos · ${fmtNum(r.caroco_t, 0)} t de algodão em caroço`} />
         <Resultado rotulo="Transporte" valor={`${dataCurta(r.primeiro_transporte)} → ${dataCurta(r.fim_transporte)}`}
           nota={`${dias(r.primeiro_transporte, r.fim_transporte)} dias · ocupação ${pctTxt(r.ocupacao_transporte)} da frota`} />
         <Resultado rotulo="Beneficiamento termina" valor={fmtData(r.fim_beneficiamento)} nota={`${r.dias} dias do início da colheita ao fim`} />
@@ -922,7 +922,7 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
             <tr>
               <th style={thT}>Algodoeira</th>
               <th style={{ ...thT, textAlign: 'right' }}>Rolinhos<br />recebidos</th>
-              <th style={{ ...thT, textAlign: 'right' }}>Caroço<br />(t)</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Algodão em caroço<br />(t)</th>
               <th style={{ ...thT, textAlign: 'right' }}>Pluma<br />(t)</th>
               <th style={thT}>1º<br />recebimento</th>
               <th style={thT}>Início do<br />beneficiamento</th>
