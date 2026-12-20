@@ -394,6 +394,7 @@ export default function SimuladorColheita() {
                 <th style={{ ...thT, textAlign: 'right' }}>Área<br />(ha)</th>
                 <th style={{ ...thT, textAlign: 'right' }}>Produtiv.<br />(@/ha)</th>
                 <th style={{ ...thT, textAlign: 'right' }}>Rolinhos</th>
+                <th style={{ ...thT, textAlign: 'right' }} title="Área × produtividade × 15 kg">Algodão em<br />caroço (t)</th>
                 <th style={thT}>Plantio</th>
                 <th style={thT}>Colheita prevista</th>
                 <th style={thT} title="Resultado da simulação: quando as colhedoras entram e saem do pivô">Colheita simulada</th>
@@ -417,6 +418,7 @@ export default function SimuladorColheita() {
                     <td style={{ ...tdM, ...s.num }}>{fmtNum(t.area, 1)}</td>
                     <td style={{ ...tdM, ...s.num }}>{fmtNum(t.produtividade, 0)}</td>
                     <td style={{ ...tdM, ...s.num }} title={`${fmtNum(t.area, 1)} ha × ${fmtNum(t.produtividade, 0)} @/ha × 15 kg = ${fmtNum(t.producao_caroco * 15, 0)} kg ÷ ${fmtNum(peso, 0)} kg`}>{ro(rolinhosDoPivo(t, peso))}</td>
+                    <td style={{ ...tdM, ...s.num }}>{fmtNum((t.producao_caroco * 15) / 1000, 1)}</td>
                     <td style={tdM}><CampoData informada={p.plantio} calculada={t.plantio_sscrop} origem={!p.plantio && t.plantio_sscrop ? 'SSCrop' : ''} aoMudar={(v) => setPivo(t.talhao_id, 'plantio', v)} /></td>
                     <td style={tdM}><CampoData informada={p.colheita} calculada={dp.colheita_origem === 'informada' ? null : dp.colheita} origem={ORIGEM[dp.colheita_origem] || (dp.colheita ? '' : 'sem data')} aoMudar={(v) => setPivo(t.talhao_id, 'colheita', v)} /></td>
                     <td style={{ ...tdM, whiteSpace: 'nowrap' }}>
@@ -426,6 +428,24 @@ export default function SimuladorColheita() {
                 );
               })}
             </tbody>
+            <tfoot>
+              {(() => {
+                const area = talhoes.reduce((a, t) => a + (Number(t.area) || 0), 0);
+                const rol = talhoes.reduce((a, t) => a + rolinhosDoPivo(t, peso), 0);
+                const tot = { ...tdM, ...s.num, fontWeight: 800, borderTop: `2px solid ${COR.borda}`, background: '#f4f8f2' };
+                return (
+                  <tr>
+                    <td style={{ ...tot, textAlign: 'left' }} />
+                    <td style={{ ...tot, textAlign: 'left' }} colSpan={2}>Total na simulação <span style={{ fontWeight: 400, color: COR.suave }}>({talhoes.length} {talhoes.length === 1 ? 'pivô' : 'pivôs'})</span></td>
+                    <td style={tot}>{fmtNum(area, 1)}</td>
+                    <td style={{ ...tot, fontWeight: 600 }} title="Média ponderada pela área">{area > 0 ? fmtNum(talhoes.reduce((a, t) => a + t.producao_caroco, 0) / area, 0) : '–'}</td>
+                    <td style={tot}>{ro(rol)}</td>
+                    <td style={tot}>{fmtNum(caroco / 1000, 1)}</td>
+                    <td style={tot} colSpan={3} />
+                  </tr>
+                );
+              })()}
+            </tfoot>
           </table>
         </div>
       </Bloco>
