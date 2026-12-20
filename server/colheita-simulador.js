@@ -22,9 +22,11 @@ const EPS = 1e-6;
 
 /** Configuração inicial (sem nada gravado na safra). */
 const CONFIG_PADRAO = {
-  colheita: { inicio: null, colhedoras: 1, ha_dia: 40, eficiencia: 85 },
+  // inicio: data geral para os pivôs sem data; ciclo: dias do plantio à colheita (sugere a colheita do pivô)
+  colheita: { inicio: null, ciclo: 180, colhedoras: 1, ha_dia: 40, eficiencia: 85 },
   transporte: { caminhoes: 2, viagens_dia: 3, rolinhos_viagem: 8, eficiencia: 90 },
   algodoeiras: [],
+  pivos: {}, // talhao_id → { plantio, colheita } informados no portal
 };
 
 const num = (v, padrao = 0) => (Number.isFinite(Number(v)) ? Number(v) : padrao);
@@ -39,6 +41,22 @@ function somarDias(data, n) {
   return x.toISOString().slice(0, 10);
 }
 
+/**
+ * Datas do pivô (talhão): plantio informado no portal ou o da SSCrop; colheita informada, ou plantio + ciclo, ou a
+ * data geral. → { plantio, plantio_origem: 'portal'|'sscrop'|null, colheita, colheita_origem: 'informada'|'ciclo'|'geral'|null }
+ */
+function datasPivo(t, config) {
+  const p = ((config && config.pivos) || {})[String(t.talhao_id)] || {};
+  const c = (config && config.colheita) || {};
+  const plantio = DATA.test(p.plantio || '') ? p.plantio : DATA.test(t.plantio_sscrop || '') ? t.plantio_sscrop : null;
+  const plantioOrigem = DATA.test(p.plantio || '') ? 'portal' : plantio ? 'sscrop' : null;
+  const ciclo = num(c.ciclo);
+  if (DATA.test(p.colheita || '')) return { plantio, plantio_origem: plantioOrigem, colheita: p.colheita, colheita_origem: 'informada' };
+  if (plantio && ciclo > 0) return { plantio, plantio_origem: plantioOrigem, colheita: somarDias(plantio, Math.round(ciclo)), colheita_origem: 'ciclo' };
+  if (DATA.test(c.inicio || '')) return { plantio, plantio_origem: plantioOrigem, colheita: c.inicio, colheita_origem: 'geral' };
+  return { plantio, plantio_origem: plantioOrigem, colheita: null, colheita_origem: null };
+}
+
 /** Capacidades efetivas por dia (já com a eficiência). */
 function capacidades(config) {
   const c = config.colheita || {};
@@ -51,7 +69,8 @@ function capacidades(config) {
 
 /**
  * Simula dia a dia até tudo estar beneficiado (ou MAX_DIAS).
- * talhoes: [{ talhao_id, talhao, area, producao_caroco (@) }] na ordem de colheita (só os marcados no cálculo);
+ * talhoes: [{ talhao_id, talhao, area, producao_caroco (@), plantio_sscrop }] (só os marcados no cálculo); cada pivô só
+ *   é colhido a partir da data de colheita dele (datasPivo); os prontos são colhidos pela data e, no empate, nesta ordem;
  * rendimentoPluma: % da safra; pesoRolinho: kg de caroço por Rolinho; config: { colheita, transporte, algodoeiras }.
  * algodoeiras: [{ id, nome, capacidade_t (t de caroço/dia), eficiencia (%), inicio (data), participacao (%),
  *   patio_max (Rolinhos no pátio; vazio = sem limite) }].
@@ -60,14 +79,17 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
   const peso = num(pesoRolinho) > 0 ? num(pesoRolinho) : PESO_ROLINHO_PADRAO;
   const rp = Math.max(num(rendimentoPluma), 0) / 100;
   const cap = capacidades(config);
-  const inicio = config.colheita && DATA.test(config.colheita.inicio || '') ? config.colheita.inicio : null;
   const avisos = [];
 
-  // fila de colheita: kg de caroço por ha de cada talhão
-  const fila = talhoes.filter((t) => num(t.area) > 0 && num(t.producao_caroco) > 0).map((t) => ({
-    talhao_id: t.talhao_id, talhao: t.talhao, area: num(t.area), resta: num(t.area),
-    kg_ha: (num(t.producao_caroco) * KG_ARROBA) / num(t.area), inicio: null, fim: null,
-  }));
+  // fila de colheita: kg de caroço por ha de cada talhão, liberado a partir da data de colheita do pivô
+  const fila = talhoes.filter((t) => num(t.area) > 0 && num(t.producao_caroco) > 0).map((t, i) => {
+    const dp = datasPivo(t, config);
+    return { talhao_id: t.talhao_id, talhao: t.talhao, area: num(t.area), resta: num(t.area), ordem: i,
+      kg_ha: (num(t.producao_caroco) * KG_ARROBA) / num(t.area), apto: dp.colheita, plantio: dp.plantio, inicio: null, fim: null };
+  });
+  const semData = fila.filter((t) => !t.apto);
+  fila.sort((a, b) => String(a.apto || '9999').localeCompare(String(b.apto || '9999')) || a.ordem - b.ordem);
+  const inicio = fila.length && fila[0].apto ? fila[0].apto : null;
   const totalKg = fila.reduce((s, t) => s + t.area * t.kg_ha, 0);
 
   // algodoeiras válidas; a participação vira peso relativo (soma 100%)
@@ -86,7 +108,8 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
 
   const vazio = (motivo) => ({ ok: false, motivo, capacidades: cap, peso_rolinho: peso, dias: [], resumo: null, algodoeiras: [], talhoes: [], avisos });
   if (!fila.length) return vazio('Nenhum talhão com produção estimada no cálculo.');
-  if (!inicio) return vazio('Informe a data de início da colheita.');
+  if (semData.length) return vazio(`Sem data de colheita: ${semData.map((t) => t.talhao).join(', ')}. Informe a colheita do pivô, o plantio (com o ciclo) ou a data geral.`);
+  if (!inicio) return vazio('Informe a data de colheita dos pivôs.');
   if (!(cap.colheita_ha > 0)) return vazio('Capacidade de colheita zerada: informe colhedoras, ha por dia e eficiência.');
   if (!(cap.transporte_rolinhos > 0)) return vazio('Capacidade de transporte zerada: informe caminhões, viagens, Rolinhos por viagem e eficiência.');
   if (!algs.length) return vazio('Cadastre ao menos uma algodoeira.');
@@ -98,7 +121,6 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
   let lavoura = 0; // Rolinhos na lavoura (fracionário: o último Rolinho de um talhão pode sair menor)
   let colhidoKg = 0;
   let transportadoTotal = 0;
-  let iTalhao = 0;
   let fimColheita = null;
   let fimTransporte = null;
   let primeiroTransporte = null;
@@ -111,21 +133,23 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     const dia = { data, talhoes: [], colhido_ha: 0, colhido_kg: 0, colhidos: 0, transportados: 0, viagens: 0,
       transporte_ocioso: 0, lavoura: 0, algodoeiras: {}, pluma_kg: 0, beneficiado_kg: 0, gargalos: [] };
 
-    // 1. colheita: a capacidade do dia vai consumindo os talhões na ordem
+    // 1. colheita: a capacidade do dia vai consumindo os pivôs já liberados (pela data de colheita, depois a ordem)
     let haLivre = cap.colheita_ha;
-    while (haLivre > EPS && iTalhao < fila.length) {
-      const t = fila[iTalhao];
+    for (const t of fila) {
+      if (haLivre <= EPS) break;
+      if (t.resta <= EPS || t.apto > data) continue;
       const ha = Math.min(haLivre, t.resta);
       t.resta -= ha; haLivre -= ha;
       dia.colhido_ha += ha; dia.colhido_kg += ha * t.kg_ha;
       if (!t.inicio) t.inicio = data;
       dia.talhoes.push(t.talhao);
-      if (t.resta <= EPS) { t.fim = data; iTalhao += 1; }
+      if (t.resta <= EPS) { t.resta = 0; t.fim = data; }
     }
+    dia.aguardando_pivo = haLivre > EPS && fila.some((t) => t.resta > EPS && t.apto > data);
     colhidoKg += dia.colhido_kg;
     dia.colhidos = dia.colhido_kg / peso;
     lavoura += dia.colhidos;
-    const colheitaAcabou = iTalhao >= fila.length;
+    const colheitaAcabou = fila.every((t) => t.resta <= EPS);
     if (colheitaAcabou && !fimColheita) fimColheita = data;
 
     // 2. transporte: Rolinhos inteiros; quando a colheita acabou, o resto (último Rolinho menor) também vai
@@ -230,7 +254,8 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
       beneficiamento_t: algs.reduce((s, a) => s + a.cap_kg, 0) / 1000 },
     avisos,
     dias,
-    talhoes: fila.map((t) => ({ talhao_id: t.talhao_id, talhao: t.talhao, area: t.area, inicio: t.inicio, fim: t.fim, rolinhos: (t.area * t.kg_ha) / peso })),
+    talhoes: fila.map((t) => ({ talhao_id: t.talhao_id, talhao: t.talhao, area: t.area, apto: t.apto, plantio: t.plantio, inicio: t.inicio, fim: t.fim,
+      atraso: t.inicio && t.apto ? Math.round((Date.parse(t.inicio) - Date.parse(t.apto)) / 864e5) : null, rolinhos: (t.area * t.kg_ha) / peso })),
     algodoeiras: algs.map((a) => ({
       id: a.id, nome: a.nome, cota: a.cota, capacidade_efetiva_t: a.cap_kg / 1000, inicio: a.inicio,
       rolinhos: a.enviado, recebido_t: a.recebido_kg / 1000, beneficiado_t: a.beneficiado_kg / 1000, pluma_t: a.pluma_kg / 1000,
@@ -262,7 +287,7 @@ function validarConfig(b) {
   const x = b && typeof b === 'object' ? b : {};
   const n = (v, min, max) => (v == null || v === '' ? null : Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : NaN);
   const c = x.colheita || {}; const t = x.transporte || {};
-  const colheita = { inicio: c.inicio && DATA.test(c.inicio) ? c.inicio : null, colhedoras: n(c.colhedoras, 0, 100), ha_dia: n(c.ha_dia, 0, 2000), eficiencia: n(c.eficiencia, 0, 100) };
+  const colheita = { inicio: c.inicio && DATA.test(c.inicio) ? c.inicio : null, ciclo: n(c.ciclo, 0, 400), colhedoras: n(c.colhedoras, 0, 100), ha_dia: n(c.ha_dia, 0, 2000), eficiencia: n(c.eficiencia, 0, 100) };
   const transporte = { caminhoes: n(t.caminhoes, 0, 500), viagens_dia: n(t.viagens_dia, 0, 100), rolinhos_viagem: n(t.rolinhos_viagem, 0, 100), eficiencia: n(t.eficiencia, 0, 100) };
   if (!Array.isArray(x.algodoeiras || []) || (x.algodoeiras || []).length > 20) return { erro: 'Algodoeiras inválidas (no máximo 20).' };
   const algodoeiras = (x.algodoeiras || []).map((a, i) => ({
@@ -274,7 +299,15 @@ function validarConfig(b) {
   const ruins = [...Object.values(colheita), ...Object.values(transporte), ...algodoeiras.flatMap((a) => Object.values(a))].some((v) => Number.isNaN(v));
   if (ruins) return { erro: 'Valores fora do intervalo (eficiência e participação: 0 a 100%).' };
   if (algodoeiras.some((a) => !a.nome)) return { erro: 'Informe o nome de cada algodoeira.' };
-  return { config: { colheita, transporte, algodoeiras } };
+  const pivos = {};
+  const entradas = Object.entries(x.pivos && typeof x.pivos === 'object' ? x.pivos : {});
+  if (entradas.length > 3000) return { erro: 'Pivôs demais.' };
+  for (const [id, v] of entradas) {
+    if (!/^\d+$/.test(id) || !v || typeof v !== 'object') continue;
+    const p = { plantio: DATA.test(v.plantio || '') ? v.plantio : null, colheita: DATA.test(v.colheita || '') ? v.colheita : null };
+    if (p.plantio || p.colheita) pivos[id] = p;
+  }
+  return { config: { colheita, transporte, algodoeiras, pivos } };
 }
 
-module.exports = { simularColheita, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };
+module.exports = { simularColheita, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };

@@ -569,6 +569,26 @@ function criarRepo({ query, dialeto = 'postgres' }) {
       ${upsertSql('safra_id', ['config', 'atualizado_em', 'atualizado_por'])}`, [Number(safraId), JSON.stringify(config), agoraISO(), quemDe(usuario)]);
   }
 
+  /**
+   * Plantio do algodão de cada talhão na SSCrop (primeira data e variedades) → { talhao_id: { data, variedade } }. Só os
+   * plantios de variedade de algodão: o milheto, a crotalária e o capim plantados no mesmo talhão não contam.
+   */
+  async function algodaoPlantios(talhaoIds) {
+    const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
+    if (!ids.length) return {};
+    const r = await q(`SELECT talhao_id, data_inicial, variedade FROM sscrop_plantios WHERE excluido_em IS NULL AND data_inicial IS NOT NULL AND LOWER(variedade) LIKE '%algod%'
+      AND talhao_id IN (${ids.map(() => '?').join(', ')}) ORDER BY data_inicial`, ids);
+    const m = {};
+    for (const x of r) {
+      const k = String(Number(x.talhao_id));
+      if (!/^\d{4}-\d{2}-\d{2}/.test(String(x.data_inicial)) || String(x.data_inicial) < '1990') continue;
+      if (!m[k]) m[k] = { data: String(x.data_inicial).slice(0, 10), variedades: [] };
+      if (x.variedade && !m[k].variedades.includes(x.variedade)) m[k].variedades.push(x.variedade);
+    }
+    for (const v of Object.values(m)) { v.variedade = v.variedades.join(', ') || null; delete v.variedades; }
+    return m;
+  }
+
   /** Destinos das cargas de algodão já lançadas na SSCrop (sugestão de nome de algodoeira). */
   async function algodaoDestinos(talhaoIds) {
     const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
@@ -970,7 +990,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
     financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,
     reclassificacoes, parcelasDosLancamentos, confirmarSafra, desfazerConfirmacao, desfazerPorAutor,
-    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoSimulador, salvarAlgodaoSimulador, algodaoDestinos, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
+    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoSimulador, salvarAlgodaoSimulador, algodaoDestinos, algodaoPlantios, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
     desfazerContratosMes, contratosDistribuicao, salvarContratoDistribuicao, comprasFixadas, salvarCompraFixada, excluirCompraFixada,
   };
 }

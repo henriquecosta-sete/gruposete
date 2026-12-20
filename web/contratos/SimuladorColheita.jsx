@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { pedir, fmtNum, fmtData, s, COR } from '../comum';
-import { Painel } from '../ui';
-import { simularColheita, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
+import { pedir, fmtNum, fmtData, s, estiloAba, COR } from '../comum';
+import { simularColheita, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
 
 /**
- * Simulador de planejamento operacional da colheita (dentro da Gestão do algodão). Linha do tempo diária, de segunda a
- * domingo: colheita → estoque na lavoura → transporte → pátio de cada algodoeira → beneficiamento → pluma. Usa a
- * produção estimada dos talhões marcados, o rendimento de pluma e o peso do Rolinho da própria Gestão do algodão
- * (nada se repete aqui). A configuração (colheita, transporte e algodoeiras) fica gravada no portal, por safra.
+ * Simulação da colheita (aba de Contratos, ao lado da Gestão do algodão), em blocos: 1 pivôs (plantio e colheita
+ * prevista), 2 máquinas de colheita, 3 transporte, 4 algodoeiras, 5 resultado. Linha do tempo diária, de segunda a
+ * domingo, com estoque em cada etapa (lavoura, pátio de cada algodoeira). Usa a produção estimada dos talhões marcados,
+ * o rendimento de pluma e o peso do Rolinho da Gestão do algodão (nada se repete aqui). A configuração fica gravada
+ * no portal, por safra.
  */
 
 const GARGALO = {
@@ -78,31 +78,85 @@ function EtiquetaGargalo({ g }) {
   return <span title={x.dica} style={{ display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: x.cor, background: x.fundo, marginRight: 4, whiteSpace: 'nowrap' }}>{x.nome}</span>;
 }
 
-export default function SimuladorColheita({ safraId, volume, params, aoPesoRolinho }) {
+/** Bloco numerado da simulação. */
+function Bloco({ n, titulo, cor, nota, acoes, children }) {
+  return (
+    <section style={{ ...s.painel, padding: '18px 22px', marginBottom: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+          <span style={{ flex: 'none', width: 30, height: 30, borderRadius: 999, background: cor, color: '#fff', fontWeight: 800, fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{n}</span>
+          <div>
+            <div style={{ fontSize: 17, fontWeight: 800 }}>{titulo}</div>
+            {nota && <div style={{ ...s.aviso, marginTop: 2 }}>{nota}</div>}
+          </div>
+        </div>
+        {acoes}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Data de um pivô: a informada (preta) ou a calculada (cinza, com a origem); ✕ volta à calculada. */
+function CampoData({ informada, calculada, origem, aoMudar }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      <input type="date" style={{ ...campo, width: 150, color: informada ? COR.texto : COR.suave, fontStyle: informada ? 'normal' : 'italic' }}
+        value={informada || calculada || ''} onChange={(e) => aoMudar(e.target.value || null)} />
+      {informada
+        ? <button type="button" title="Voltar ao valor calculado" onClick={() => aoMudar(null)} style={{ all: 'unset', cursor: 'pointer', color: COR.suave, fontSize: 13, padding: '0 4px' }}>✕</button>
+        : <span style={{ width: 17 }} />}
+      {origem && <span style={{ fontSize: 11, color: COR.suave, whiteSpace: 'nowrap' }}>{origem}</span>}
+    </div>
+  );
+}
+
+/**
+ * Aba "Simulação da colheita" (Contratos): carrega a Gestão do algodão da safra (produção dos talhões marcados,
+ * rendimento de pluma e peso do Rolinho) e monta os blocos: 1 pivôs, 2 máquinas, 3 transporte, 4 algodoeiras,
+ * 5 resultado.
+ */
+export default function SimuladorColheita() {
+  const [dados, setDados] = useState(null); // GET /contratos/algodao
+  const [params, setParams] = useState(null);
   const [config, setConfig] = useState(null);
   const [destinos, setDestinos] = useState([]);
+  const [plantios, setPlantios] = useState({});
   const [salvo, setSalvo] = useState(null); // { em, por }
   const [erro, setErro] = useState('');
   const [visao, setVisao] = useState('semanal');
   const [dataPluma, setDataPluma] = useState('');
   const timer = useRef(null);
 
-  // talhões marcados no cálculo, na ordem da tabela: é a ordem de colheita
-  const talhoes = useMemo(() => volume.talhoes.filter((t) => t.incluido), [volume]);
-  const idsTalhoes = talhoes.map((t) => t.talhao_id).join(',');
-
-  useEffect(() => {
-    if (!safraId) return;
-    setConfig(null); setErro('');
-    pedir(`/contratos/algodao/simulador?safra_id=${safraId}&talhoes=${idsTalhoes}`)
+  const carregar = (id) => {
+    setConfig(null);
+    pedir(`/contratos/algodao${id ? `?safra_id=${id}` : ''}`)
+      .then((d) => {
+        setDados(d); setParams(d.volume.parametros); setErro('');
+        const ids = d.volume.talhoes.filter((t) => t.incluido).map((t) => t.talhao_id).join(',');
+        return pedir(`/contratos/algodao/simulador?safra_id=${d.safra.id}&talhoes=${ids}`);
+      })
       .then((r) => {
         const c = r.config || CONFIG_PADRAO;
-        setConfig({ colheita: { ...CONFIG_PADRAO.colheita, ...(c.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(c.transporte || {}) }, algodoeiras: c.algodoeiras || [] });
-        setDestinos(r.destinos || []);
+        setConfig({ colheita: { ...CONFIG_PADRAO.colheita, ...(c.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(c.transporte || {}) },
+          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {} });
+        setDestinos(r.destinos || []); setPlantios(r.plantios || {});
         setSalvo(r.atualizado_em ? { em: r.atualizado_em, por: r.atualizado_por } : null);
       })
-      .catch((e) => { setErro(e.message); setConfig({ ...CONFIG_PADRAO }); });
-  }, [safraId]); // eslint-disable-line react-hooks/exhaustive-deps
+      .catch((e) => setErro(e.message));
+  };
+  useEffect(() => { carregar(null); }, []);
+
+  const safraId = dados && dados.safra.id;
+  // talhões marcados no cálculo da Gestão do algodão, com o plantio da SSCrop
+  const talhoes = useMemo(() => (dados ? dados.volume.talhoes.filter((t) => t.incluido)
+    .map((t) => ({ ...t, plantio_sscrop: plantios[String(t.talhao_id)] ? plantios[String(t.talhao_id)].data : null })) : []), [dados, plantios]);
+  const peso = params && Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
+  const sim = useMemo(() => (config && params ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
+    [config, talhoes, params, peso]);
+
+  if (erro && !dados) return <div style={s.erro}>{erro}</div>;
+  if (!dados || !config) return <div style={s.aviso}>Carregando a simulação…</div>;
 
   // grava em segundo plano (um pouco depois da última mudança)
   const mudar = (fn) => {
@@ -119,90 +173,146 @@ export default function SimuladorColheita({ safraId, volume, params, aoPesoRolin
   };
   const setColheita = (k, v) => mudar((c) => ({ ...c, colheita: { ...c.colheita, [k]: v } }));
   const setTransporte = (k, v) => mudar((c) => ({ ...c, transporte: { ...c.transporte, [k]: v } }));
+  const setPivo = (id, k, v) => mudar((c) => {
+    const p = { ...(c.pivos[String(id)] || {}), [k]: v };
+    const pivos = { ...c.pivos };
+    if (p.plantio || p.colheita) pivos[String(id)] = p; else delete pivos[String(id)];
+    return { ...c, pivos };
+  });
   const setAlg = (id, k, v) => mudar((c) => ({ ...c, algodoeiras: c.algodoeiras.map((a) => (a.id === id ? { ...a, [k]: v } : a)) }));
   const novaAlg = () => mudar((c) => {
     const usados = new Set(c.algodoeiras.map((a) => a.nome));
     const nome = destinos.find((d) => !usados.has(d)) || `Algodoeira ${c.algodoeiras.length + 1}`;
     const resto = Math.max(100 - c.algodoeiras.reduce((t, a) => t + (Number(a.participacao) || 0), 0), 0);
-    return { ...c, algodoeiras: [...c.algodoeiras, { id: novaId(), nome, capacidade_t: 500, eficiencia: 85, inicio: c.colheita.inicio || null, participacao: resto, patio_max: null }] };
+    const inicio = sim && sim.ok ? sim.resumo.inicio : null;
+    return { ...c, algodoeiras: [...c.algodoeiras, { id: novaId(), nome, capacidade_t: 500, eficiencia: 85, inicio, participacao: resto, patio_max: null }] };
   });
   const tirarAlg = (id) => mudar((c) => ({ ...c, algodoeiras: c.algodoeiras.filter((a) => a.id !== id) }));
-
-  const peso = Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
-  const sim = useMemo(() => (config ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
-    [config, talhoes, params.rendimento_pluma, peso]);
-
-  if (!config) {
-    return <Painel titulo="Simulador da colheita"><div style={s.aviso}>{erro || 'Carregando o simulador…'}</div></Painel>;
-  }
+  const salvarPeso = (v) => {
+    const novo = { ...params, peso_rolinho: v };
+    setParams(novo);
+    pedir('/contratos/algodao/parametros', { method: 'POST', body: JSON.stringify({ safra_id: safraId, ...novo }) }).catch((e) => setErro(e.message));
+  };
 
   const cap = capacidades(config);
   const somaPart = config.algodoeiras.reduce((t, a) => t + (Number(a.participacao) || 0), 0);
-  const caroco = volume.producao.caroco * 15; // kg
-  const rolinhosTotal = caroco / peso;
+  const volume = dados.volume;
+  const caroco = talhoes.reduce((t, l) => t + l.producao_caroco, 0) * 15; // kg
+  const porTalhao = new Map(sim && sim.ok ? sim.talhoes.map((t) => [t.talhao_id, t]) : []);
+  const ORIGEM = { informada: '', ciclo: `plantio + ${fmtNum(config.colheita.ciclo, 0)} d`, geral: 'data geral' };
 
   return (
-    <Painel titulo="Simulador da colheita: colheita → transporte → algodoeira" semRolagem
-      subtitulo="Linha do tempo diária, de segunda a domingo. Cada etapa tem o seu estoque: o que a etapa seguinte não absorve no dia fica parado (na lavoura ou no pátio da algodoeira), e é aí que aparece o gargalo. Usa a produção estimada dos talhões marcados (na ordem da tabela), o rendimento de pluma e o peso do Rolinho desta tela. Só simulação: nada muda nos dados da produção nem na SSCrop."
-      acoes={salvo && <span style={{ fontSize: 12, color: COR.suave }}>gravado {salvo.por === 'você' ? 'agora' : `em ${fmtData(salvo.em)}${salvo.por ? ` por ${salvo.por}` : ''}`}</span>}>
+    <>
       {erro && <div style={s.erro}>{erro}</div>}
+      <section style={{ ...s.painel, padding: '16px 22px', marginBottom: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div>
+            <div style={{ fontSize: 18, fontWeight: 800 }}>Simulação da colheita · {dados.safra.nome}</div>
+            <div style={{ ...s.aviso, marginTop: 2, maxWidth: 900 }}>
+              Linha do tempo diária, de segunda a domingo: pivôs → colheita → lavoura → transporte → pátio da algodoeira → beneficiamento. Cada etapa tem o seu estoque; onde ele cresce está o gargalo. Só simulação: a produção estimada e a SSCrop não mudam.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {dados.safras.length > 1 && dados.safras.map((x) => <button key={x.id} type="button" style={estiloAba(x.id === safraId)} onClick={() => carregar(x.id)}>{x.nome}</button>)}
+            {salvo && <span style={{ fontSize: 12, color: COR.suave }}>gravado {salvo.por === 'você' ? 'agora' : `em ${fmtData(salvo.em)}${salvo.por ? ` por ${salvo.por}` : ''}`}</span>}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', marginTop: 12, fontSize: 13.5, alignItems: 'center' }}>
+          <span><b>{fmtNum(caroco / 1000, 1)} t</b> de algodão em caroço <span style={{ color: COR.suave }}>({talhoes.length} pivôs · {fmtNum(volume.area, 0)} ha marcados na Gestão do algodão)</span></span>
+          <span><b>{ro(Math.ceil(caroco / peso - 1e-9))}</b> Rolinhos</span>
+          <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Peso do Rolinho
+            <Num valor={Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : null} placeholder="2200" sufixo="kg" largura={120} aoMudar={(v) => v > 0 && salvarPeso(v)} />
+          </span>
+          <span>Rendimento de pluma <b>{fmtNum(params.rendimento_pluma, 1)}%</b> <span style={{ color: COR.suave }}>(da Gestão do algodão)</span></span>
+        </div>
+      </section>
 
-      {/* parâmetros */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14, marginBottom: 14 }}>
-        <div style={caixa}>
-          <div style={{ ...rotCaixa, color: '#3c8f25' }}>1 · Colheita</div>
-          <Linha rotulo="Início da colheita">
-            <input type="date" style={campo} value={config.colheita.inicio || ''} onChange={(e) => setColheita('inicio', e.target.value || null)} />
-          </Linha>
+      <Bloco n={1} titulo="Pivôs" cor="#3c8f25"
+        nota="Plantio: o da SSCrop, ou o informado aqui. Colheita prevista: a informada, ou plantio + ciclo, ou a data geral. Cada pivô só é colhido a partir dela; os prontos vão pela data e, no empate, pela ordem da lista."
+        acoes={(
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Ciclo (plantio → colheita)
+              <Num valor={config.colheita.ciclo} sufixo="d" largura={90} aoMudar={(v) => setColheita('ciclo', v)} />
+            </label>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }} title="Para os pivôs sem plantio nem colheita informada">Data geral
+              <input type="date" style={{ ...campo, width: 150 }} value={config.colheita.inicio || ''} onChange={(e) => setColheita('inicio', e.target.value || null)} />
+            </label>
+          </div>
+        )}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ ...s.tabela, fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th style={thT}>Pivô</th>
+                <th style={thT}>Variedade<br />(SSCrop)</th>
+                <th style={{ ...thT, textAlign: 'right' }}>Área<br />(ha)</th>
+                <th style={{ ...thT, textAlign: 'right' }}>Produtiv.<br />(@/ha)</th>
+                <th style={{ ...thT, textAlign: 'right' }}>Rolinhos</th>
+                <th style={thT}>Plantio</th>
+                <th style={thT}>Colheita prevista</th>
+                <th style={thT} title="Resultado da simulação: quando as colhedoras entram e saem do pivô">Colheita simulada</th>
+              </tr>
+            </thead>
+            <tbody>
+              {talhoes.map((t) => {
+                const p = config.pivos[String(t.talhao_id)] || {};
+                const dp = datasPivo(t, config);
+                const r = porTalhao.get(t.talhao_id);
+                const pl = plantios[String(t.talhao_id)];
+                return (
+                  <tr key={t.talhao_id}>
+                    <td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{t.talhao}</td>
+                    <td style={{ ...td, color: COR.suave, maxWidth: 160 }}>{(pl && pl.variedade) || '–'}</td>
+                    <td style={{ ...td, ...s.num }}>{fmtNum(t.area, 1)}</td>
+                    <td style={{ ...td, ...s.num }}>{fmtNum(t.produtividade, 0)}</td>
+                    <td style={{ ...td, ...s.num }}>{ro((t.producao_caroco * 15) / peso)}</td>
+                    <td style={td}><CampoData informada={p.plantio} calculada={t.plantio_sscrop} origem={!p.plantio && t.plantio_sscrop ? 'SSCrop' : ''} aoMudar={(v) => setPivo(t.talhao_id, 'plantio', v)} /></td>
+                    <td style={td}><CampoData informada={p.colheita} calculada={dp.colheita_origem === 'informada' ? null : dp.colheita} origem={ORIGEM[dp.colheita_origem] || (dp.colheita ? '' : 'sem data')} aoMudar={(v) => setPivo(t.talhao_id, 'colheita', v)} /></td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                      {r && r.inicio ? <>{dataCurta(r.inicio)} → {dataCurta(r.fim)}{r.atraso > 0 && <span style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#b45309' }}>{r.atraso} d depois de pronto (colhedoras ocupadas)</span>}</> : '–'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Bloco>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14 }}>
+        <Bloco n={2} titulo="Máquinas de colheita" cor="#3c8f25">
           <Linha rotulo="Colhedoras"><Num valor={config.colheita.colhedoras} aoMudar={(v) => setColheita('colhedoras', v)} /></Linha>
           <Linha rotulo="Área por colhedora por dia"><Num valor={config.colheita.ha_dia} casas={1} sufixo="ha" aoMudar={(v) => setColheita('ha_dia', v)} /></Linha>
           <Linha rotulo="Eficiência operacional"><Num valor={config.colheita.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setColheita('eficiencia', v)} /></Linha>
-          <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 800, marginTop: 8 }}>
             = {fmtNum(cap.colheita_ha, 1)} ha/dia{sim && sim.ok ? ` · ≈ ${ro(sim.capacidades.colheita_rolinhos)} Rolinhos/dia` : ''}
           </div>
-        </div>
-
-        <div style={caixa}>
-          <div style={{ ...rotCaixa, color: '#b45309' }}>2 · Transporte</div>
+        </Bloco>
+        <Bloco n={3} titulo="Transporte" cor="#b45309">
           <Linha rotulo="Caminhões"><Num valor={config.transporte.caminhoes} aoMudar={(v) => setTransporte('caminhoes', v)} /></Linha>
           <Linha rotulo="Viagens por caminhão por dia"><Num valor={config.transporte.viagens_dia} casas={1} aoMudar={(v) => setTransporte('viagens_dia', v)} /></Linha>
           <Linha rotulo="Rolinhos por viagem"><Num valor={config.transporte.rolinhos_viagem} aoMudar={(v) => setTransporte('rolinhos_viagem', v)} /></Linha>
           <Linha rotulo="Eficiência operacional"><Num valor={config.transporte.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setTransporte('eficiencia', v)} /></Linha>
-          <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 800, marginTop: 8 }}>
             = {ro(cap.transporte_rolinhos)} Rolinhos/dia · {fmtNum((cap.transporte_rolinhos * peso) / 1000, 1)} t/dia
           </div>
-        </div>
-
-        <div style={caixa}>
-          <div style={{ ...rotCaixa, color: COR.suave }}>Dados da Gestão do algodão</div>
-          <Linha rotulo="Algodão em caroço (estimado)" nota={`${volume.talhoes_incluidos} talhões marcados · ${fmtNum(volume.area, 0)} ha`}>
-            <span style={{ textAlign: 'right', fontWeight: 700 }}>{t1(caroco)}</span>
-          </Linha>
-          <Linha rotulo="Peso estimado do Rolinho" nota={Number(params.peso_rolinho) > 0 ? 'o mesmo da Produtividade estimada' : 'vazio na safra: usando 2.200 kg'}>
-            <Num valor={Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : null} placeholder="2200" sufixo="kg" aoMudar={(v) => v > 0 && aoPesoRolinho(v)} />
-          </Linha>
-          <Linha rotulo="Rolinhos estimados"><span style={{ textAlign: 'right', fontWeight: 700 }}>{ro(Math.ceil(rolinhosTotal - 1e-9))}</span></Linha>
-          <Linha rotulo="Rendimento de pluma" nota="edite na Produtividade estimada">
-            <span style={{ textAlign: 'right', fontWeight: 700 }}>{fmtNum(params.rendimento_pluma, 1)}%</span>
-          </Linha>
-        </div>
+        </Bloco>
       </div>
 
-      {/* algodoeiras */}
-      <div style={{ ...caixa, marginBottom: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ ...rotCaixa, color: '#1f6fb2', marginBottom: 0 }}>3 · Algodoeiras</div>
+      <Bloco n={4} titulo="Algodoeiras" cor="#1f6fb2"
+        nota="Capacidade em t de algodão em caroço por dia. A algodoeira recebe e beneficia a partir do início da operação; a participação reparte os Rolinhos (cada um vai para uma só)."
+        acoes={(
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             {config.algodoeiras.length > 0 && (
               <span style={{ fontSize: 12.5, fontWeight: 700, color: Math.abs(somaPart - 100) < 0.01 ? COR.verdeForte : '#b45309' }}>participação: {fmtNum(somaPart, 0)}%</span>
             )}
             <button type="button" style={{ ...s.botaoSec, padding: '6px 14px', fontSize: 13 }} onClick={novaAlg}>+ Algodoeira</button>
           </div>
-        </div>
+        )}>
         {config.algodoeiras.length === 0 ? (
-          <div style={{ ...s.aviso, marginTop: 10 }}>Nenhuma algodoeira. Clique em “+ Algodoeira”{destinos.length ? ` (sugestões pelos destinos das cargas na SSCrop: ${destinos.join(', ')})` : ''}.</div>
+          <div style={s.aviso}>Nenhuma algodoeira. Clique em “+ Algodoeira”{destinos.length ? ` (sugestões pelos destinos das cargas na SSCrop: ${destinos.join(', ')})` : ''}.</div>
         ) : (
-          <div style={{ overflowX: 'auto', marginTop: 10 }}>
+          <div style={{ overflowX: 'auto' }}>
             <datalist id="sim-destinos">{destinos.map((d) => <option key={d} value={d} />)}</datalist>
             <table style={{ ...s.tabela, fontSize: 13 }}>
               <thead>
@@ -242,17 +352,18 @@ export default function SimuladorColheita({ safraId, volume, params, aoPesoRolin
             </table>
           </div>
         )}
-      </div>
+      </Bloco>
 
-      {/* resultado */}
-      {!sim || !sim.ok ? (
-        <div style={{ ...s.aviso, padding: '12px 16px', borderRadius: 10, background: COR.amareloFundo, color: COR.amareloTexto, fontWeight: 600 }}>
-          {sim ? sim.motivo : 'Preencha os parâmetros.'}
-        </div>
-      ) : (
-        <Resultados sim={sim} dataPluma={dataPluma} setDataPluma={setDataPluma} visao={visao} setVisao={setVisao} />
-      )}
-    </Painel>
+      <Bloco n={5} titulo="Resultado" cor={COR.texto}>
+        {!sim || !sim.ok ? (
+          <div style={{ ...s.aviso, padding: '12px 16px', borderRadius: 10, background: COR.amareloFundo, color: COR.amareloTexto, fontWeight: 600 }}>
+            {sim ? sim.motivo : 'Preencha os parâmetros.'}
+          </div>
+        ) : (
+          <Resultados sim={sim} dataPluma={dataPluma} setDataPluma={setDataPluma} visao={visao} setVisao={setVisao} />
+        )}
+      </Bloco>
+    </>
   );
 }
 
@@ -350,20 +461,6 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
       </div>
       <Tabela linhas={linhas} algs={algs} semanal={visao === 'semanal'} />
 
-      <details style={{ marginTop: 14 }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 14 }}>Talhões na ordem de colheita ({sim.talhoes.length})</summary>
-        <table style={{ ...s.tabela, fontSize: 13, marginTop: 8, maxWidth: 640 }}>
-          <thead><tr><th style={thT}>Talhão</th><th style={{ ...thT, textAlign: 'right' }}>Área (ha)</th><th style={{ ...thT, textAlign: 'right' }}>Rolinhos</th><th style={thT}>Início</th><th style={thT}>Fim</th></tr></thead>
-          <tbody>
-            {sim.talhoes.map((t) => (
-              <tr key={t.talhao_id}>
-                <td style={{ ...td, fontWeight: 600 }}>{t.talhao}</td><td style={{ ...td, ...s.num }}>{fmtNum(t.area, 1)}</td>
-                <td style={{ ...td, ...s.num }}>{ro(t.rolinhos)}</td><td style={td}>{fmtData(t.inicio)}</td><td style={td}>{fmtData(t.fim)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
     </>
   );
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { pedir, fmtData, fmtNum, fmtMoeda, s, estiloAba, COR } from '../comum';
 import { Kpi, Painel, TopoTela, SeletorMultiplo, BarraAndamento, useSincronizacao, naUrl, Filtravel, FaixaFiltro } from '../ui';
 import GestaoAlgodao from './GestaoAlgodao';
+import SimuladorColheita from './SimuladorColheita';
 
 /**
  * Contratos de venda (SSCrop): quanto foi vendido, entregue e falta entregar, por produto e por contrato, e como
@@ -27,31 +28,33 @@ const qtd = (v, unidade) => (v != null && unidade === 't' ? (
   </span>
 ) : qtdTexto(v, unidade));
 
-/** Abas da tela: os contratos de venda e a gestão do algodão (?aba=algodao). */
+/** Abas da tela: os contratos de venda, a gestão do algodão (?aba=algodao) e a simulação da colheita (?aba=simulacao). */
 export default function Contratos() {
-  const [aba, setAba] = useState(() => (naUrl().get('aba') === 'algodao' ? 'algodao' : 'contratos'));
+  const [aba, setAba] = useState(() => (['algodao', 'simulacao'].includes(naUrl().get('aba')) ? naUrl().get('aba') : 'contratos'));
   const trocar = (nova) => {
     setAba(nova);
     const u = new URL(window.location.href);
-    if (nova === 'algodao') u.searchParams.set('aba', 'algodao'); else u.searchParams.delete('aba');
+    if (nova !== 'contratos') u.searchParams.set('aba', nova); else u.searchParams.delete('aba');
     window.history.replaceState(null, '', u);
   };
   const abas = (
     <div style={{ display: 'flex', gap: 8, margin: '0 0 18px' }}>
       <button type="button" style={estiloAba(aba === 'contratos')} onClick={() => trocar('contratos')}>Contratos de venda</button>
       <button type="button" style={estiloAba(aba === 'algodao')} onClick={() => trocar('algodao')}>Gestão do algodão</button>
+      <button type="button" style={estiloAba(aba === 'simulacao')} onClick={() => trocar('simulacao')}>Simulação da colheita</button>
     </div>
   );
+  if (aba === 'simulacao') return <PaginaAlgodao abas={abas} simulacao />;
   return aba === 'algodao' ? <PaginaAlgodao abas={abas} /> : <ContratosVenda abas={abas} />;
 }
 
-function PaginaAlgodao({ abas }) {
+function PaginaAlgodao({ abas, simulacao = false }) {
   const sync = useSincronizacao();
   return (
     <div style={s.pagina}>
       <TopoTela titulo="Contratos de venda" descricao="Contratos × área × produtividade e o casamento das entregas com as compras" sync={sync} />
       {abas}
-      <GestaoAlgodao />
+      {simulacao ? <SimuladorColheita /> : <GestaoAlgodao />}
     </div>
   );
 }

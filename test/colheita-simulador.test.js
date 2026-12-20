@@ -3,7 +3,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { simularColheita, plumaAte, validarConfig, capacidades } = require('../server/colheita-simulador');
+const { simularColheita, datasPivo, plumaAte, validarConfig, capacidades } = require('../server/colheita-simulador');
 
 // 100 Rolinhos de 2.200 kg por dia: 10 ha/dia × 22.000 kg/ha (50 ha = 500 Rolinhos, 5 dias de colheita)
 const talhao = (id, area, rolinhosHa = 10) => ({ talhao_id: id, talhao: `T${id}`, area, producao_caroco: (area * rolinhosHa * 2200) / 15 });
@@ -86,7 +86,7 @@ test('simulador: último Rolinho incompleto também é transportado e a massa fe
 });
 
 test('simulador: sem dados mínimos explica o que falta; capacidade de transporte em Rolinhos inteiros', () => {
-  assert.match(simularColheita({ talhoes: [talhao(1, 50)], config: { ...base(), colheita: { ...base().colheita, inicio: null } } }).motivo, /início da colheita/);
+  assert.match(simularColheita({ talhoes: [talhao(1, 50)], config: { ...base(), colheita: { ...base().colheita, inicio: null } } }).motivo, /Sem data de colheita: T1/);
   assert.match(simularColheita({ talhoes: [talhao(1, 50)], config: { ...base(), algodoeiras: [] } }).motivo, /algodoeira/);
   assert.equal(capacidades({ colheita: {}, transporte: { caminhoes: 3, viagens_dia: 2, rolinhos_viagem: 9, eficiencia: 85 } }).transporte_rolinhos, 45); // 54 × 0,85 = 45,9
   // peso do Rolinho vazio: 2.200 kg
@@ -120,5 +120,47 @@ test('simulador: configuração gravada por safra (sscrop_algodao_simulador) e d
   assert.equal(lido.atualizado_por, 'Ana');
   await query("INSERT INTO sscrop_colheitas (id, talhao_id, destino) VALUES (1, 10, 'Delta'), (2, 10, 'Ciaseeds'), (3, 11, 'Outra'), (4, 10, 'Delta')");
   assert.deepEqual(await repo.algodaoDestinos([10]), ['Ciaseeds', 'Delta']);
+  await db.close();
+});
+
+test('simulador: cada pivô só é colhido a partir da sua data (informada, plantio + ciclo ou geral), colhedora espera se nenhum está pronto', () => {
+  // T1 informado 10/07; T2 pelo plantio da SSCrop (01/02) + 160 dias = 10/07... T3 sem nada: data geral 01/07
+  const cfg = base({ colheita: { inicio: '2027-07-01', ciclo: 160, colhedoras: 1, ha_dia: 10, eficiencia: 100 },
+    pivos: { 1: { colheita: '2027-07-10' } } });
+  assert.deepEqual(datasPivo({ talhao_id: 1 }, cfg), { plantio: null, plantio_origem: null, colheita: '2027-07-10', colheita_origem: 'informada' });
+  assert.equal(datasPivo({ talhao_id: 2, plantio_sscrop: '2027-02-01' }, cfg).colheita, '2027-07-11');
+  assert.equal(datasPivo({ talhao_id: 2, plantio_sscrop: '2027-02-01' }, cfg).colheita_origem, 'ciclo');
+  assert.equal(datasPivo({ talhao_id: 3 }, cfg).colheita_origem, 'geral');
+  // plantio informado no portal vale mais que o da SSCrop
+  assert.equal(datasPivo({ talhao_id: 4, plantio_sscrop: '2027-02-01' }, { ...cfg, pivos: { 4: { plantio: '2027-02-11' } } }).colheita, '2027-07-21');
+
+  const ts = [{ ...talhao(1, 20) }, { ...talhao(2, 20), plantio_sscrop: '2027-02-01' }, { ...talhao(3, 20) }];
+  const sim = simularColheita({ talhoes: ts, rendimentoPluma: 40, pesoRolinho: 2200, config: cfg });
+  assert.equal(sim.ok, true);
+  const t = Object.fromEntries(sim.talhoes.map((x) => [x.talhao, x]));
+  assert.equal(t.T3.inicio, '2027-07-01'); assert.equal(t.T3.fim, '2027-07-02');
+  // 03/07 a 09/07: ninguém pronto, colhedora parada
+  assert.ok(sim.dias[2].aguardando_pivo && sim.dias[2].colhido_ha === 0);
+  assert.equal(t.T1.inicio, '2027-07-10'); assert.equal(t.T2.inicio, '2027-07-12'); // T2 pronto em 11/07, mas a colhedora está no T1
+  assert.equal(t.T2.atraso, 1);
+  perto(sim.resumo.rolinhos, 600);
+  // pivôs gravados: só datas válidas
+  assert.deepEqual(validarConfig({ ...cfg, pivos: { 1: { colheita: '2027-07-10', plantio: 'x' }, abc: { colheita: '2027-01-01' }, 5: {} } }).config.pivos, { 1: { plantio: null, colheita: '2027-07-10' } });
+});
+
+test('simulador: plantio de cada talhão na SSCrop (primeira data, variedades)', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { criarRepo } = require('../server/repo');
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  await query(`INSERT INTO sscrop_plantios (chave, talhao_id, data_inicial, variedade) VALUES
+    ('1-10', 10, '2027-01-20', 'Algodão - TMG44'), ('2-10', 10, '2027-01-15', 'SEMENTE ALGODAO FM 985'), ('5-10', 10, '2026-10-10', 'Milheto'),
+    ('3-11', 11, '0006-01-01', 'Algodão X'), ('4-12', 12, '2027-02-01', NULL), ('6-13', 13, '2027-02-03', 'ALGODAO TAURA')`);
+  const r = await criarRepo({ query }).algodaoPlantios([10, 11, 12, 13]);
+  // a cobertura (milheto) e o plantio sem variedade não contam
+  assert.deepEqual(r, { 10: { data: '2027-01-15', variedade: 'SEMENTE ALGODAO FM 985, Algodão - TMG44' }, 13: { data: '2027-02-03', variedade: 'ALGODAO TAURA' } });
   await db.close();
 });

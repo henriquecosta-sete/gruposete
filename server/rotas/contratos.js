@@ -127,7 +127,7 @@ function rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos
     const ids = String(req.query.talhoes || '').split(',').map(Number).filter(Number.isInteger).slice(0, 2000);
     const salvo = await repo.algodaoSimulador(safraId);
     return res.json({ config: salvo ? salvo.config : null, atualizado_em: salvo ? salvo.atualizado_em : null, atualizado_por: salvo ? salvo.atualizado_por : null,
-      destinos: await repo.algodaoDestinos(ids) });
+      destinos: await repo.algodaoDestinos(ids), plantios: await repo.algodaoPlantios(ids) });
   }));
 
   // { safra_id, config: { colheita, transporte, algodoeiras } }
