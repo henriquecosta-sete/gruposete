@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pedir, fmtNum, fmtMoeda, s, estiloAba, COR } from '../comum';
 import { Kpi, Painel } from '../ui';
+import { simularColheita, fecharContratos, naSimulacao, completarConfig, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
 import { montarVolume, montarCasamento, somarMes, sugerirMeses, producaoPorMes, mesRecebimentoTalhao, sugerirEntregaTalhoes, partesDosContratos, valorDoContrato, dolarPorMes, formarPreco, valorNoCasamento, iceBase, mesDoIce, limitarCessao, fixacaoBrl } from '../../server/algodao';
 
 /**
@@ -78,6 +79,9 @@ export default function GestaoAlgodao() {
   // cruzamento: contratos e pagamentos desmarcados (fora do cálculo); ids em texto
   const [foraContratos, setForaContratos] = useState(new Set());
   const [foraCompras, setForaCompras] = useState(new Set());
+  // casamento pelos meses planejados (arrastáveis) ou pelos recebimentos da Simulação da colheita (só para ver)
+  const [visaoMeses, setVisaoMeses] = useState('planejado');
+  const [simGravada, setSimGravada] = useState(null); // { safra_id, config, plantios }
 
   const carregar = (id) => pedir(`/contratos/algodao${id ? `?safra_id=${id}` : ''}`)
     .then((d) => {
@@ -123,7 +127,30 @@ export default function GestaoAlgodao() {
   // só os contratos marcados no cruzamento
   const contratos = useMemo(() => todosContratos.filter((c) => !foraContratos.has(String(c.id))), [todosContratos, foraContratos]);
   // uma peça por mês de entrega (contrato inteiro ou parte da divisão): é o que vai para a grade e o casamento
-  const pecas = useMemo(() => partesDosContratos(contratos), [contratos]);
+  const pecasPlanejadas = useMemo(() => partesDosContratos(contratos), [contratos]);
+  // Simulação da colheita (configuração gravada na aba ao lado) com a produção e os contratos desta tela: cada peça vai
+  // para o mês do recebimento simulado (HVI antes do embarque, faturamento, recebimento); sem pluma, fica sem mês
+  useEffect(() => {
+    if (visaoMeses !== 'simulacao' || !dados || (simGravada && simGravada.safra_id === dados.safra.id)) return;
+    const ids = dados.volume.talhoes.map((t) => t.talhao_id).join(',');
+    pedir(`/contratos/algodao/simulador?safra_id=${dados.safra.id}&talhoes=${ids}`)
+      .then((r) => setSimGravada({ safra_id: dados.safra.id, config: completarConfig(r.config), plantios: r.plantios || {} }))
+      .catch((e) => setErro(e.message));
+  }, [visaoMeses, dados, simGravada]);
+  const fechSim = useMemo(() => {
+    if (visaoMeses !== 'simulacao' || !simGravada || !volume || !params) return null;
+    const { config, plantios } = simGravada;
+    const talhoes = volume.talhoes.filter((t) => naSimulacao(t, config))
+      .map((t) => ({ ...t, plantio_sscrop: plantios[String(t.talhao_id)] ? plantios[String(t.talhao_id)].data : null }));
+    const peso = Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
+    const sim = simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config });
+    return { sim, fech: fecharContratos({ sim, contratos, config }) };
+  }, [visaoMeses, simGravada, volume, params, contratos]);
+  const pecas = useMemo(() => {
+    if (!fechSim) return pecasPlanejadas;
+    const porPeca = new Map(fechSim.fech.linhas.map((l) => [`${l.contrato_id}-${l.parte}`, l]));
+    return pecasPlanejadas.map((p) => { const l = porPeca.get(`${p.contrato_id}-${p.parte}`) || null; return { ...p, mes: l ? l.mes_recebimento : null, mes_planejado: p.mes, simulado: l }; });
+  }, [fechSim, pecasPlanejadas]);
   // o casamento do algodão só conta as compras de algodão (as de outras culturas, ex.: pagas com soja, ficam fora)
   const todasAlgodao = useMemo(() => compras.filter((c) => /algod/i.test(c.cultura || 'Algodão')), [compras]);
   const comprasAlgodao = useMemo(() => todasAlgodao.filter((c) => !foraCompras.has(String(c.id))), [todasAlgodao, foraCompras]);
@@ -372,6 +399,13 @@ export default function GestaoAlgodao() {
         subtitulo="Arraste o contrato para o mês de entrega/recebimento (ou use ‹ ›). A etiqueta laranja no cartão é a sugestão pelos pagamentos programados. Embaixo: compras em US$ e em pluma, saldo do mês e acumulado. Os meses só ficam gravados no portal."
         acoes={(
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 13 }} title="Simulação: cada contrato no mês do recebimento pela Simulação da colheita (pluma pronta, HVI antes do embarque, faturamento e recebimento). Só para ver: não muda os meses planejados.">
+              Meses:
+              {[['planejado', 'Planejados'], ['simulacao', 'Simulação da colheita']].map(([v, r]) => (
+                <button key={v} type="button" onClick={() => setVisaoMeses(v)}
+                  style={{ ...(visaoMeses === v ? s.botao : s.botaoSec), padding: '5px 12px', fontSize: 13 }}>{r}</button>
+              ))}
+            </div>
             <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
               <input type="checkbox" checked={converterReais} onChange={(e) => setConverterReais(e.target.checked)} />
               Usar contratos em R$ na sugestão de meses e no preço médio
@@ -380,12 +414,12 @@ export default function GestaoAlgodao() {
               Entregas a partir de
               <input type="month" style={{ ...campoNum, width: 170, textAlign: 'left' }} value={inicioEf || ''} onChange={(e) => setInicio(e.target.value || null)} />
             </label>
-            {mudancasSugeridas.length > 0 && (
+            {visaoMeses === 'planejado' && mudancasSugeridas.length > 0 && (
               <button type="button" style={s.botao} onClick={aplicarSugestao} title="Move os contratos para que cada pagamento programado tenha recebimento até o mês dele">
                 Aplicar sugestão ({mudancasSugeridas.length} {mudancasSugeridas.length === 1 ? 'contrato' : 'contratos'})
               </button>
             )}
-            {movidos.length > 0 && <button type="button" style={s.botaoSec} onClick={voltarTodos}>↺ Voltar todos ao original ({movidos.length})</button>}
+            {visaoMeses === 'planejado' && movidos.length > 0 && <button type="button" style={s.botaoSec} onClick={voltarTodos}>↺ Voltar todos ao original ({movidos.length})</button>}
           </div>
         )}>
         {(ctrFora.length > 0 || cmpFora.length > 0) && (
@@ -418,7 +452,11 @@ export default function GestaoAlgodao() {
               : t.dolar_medio_base === 'ponderado' ? 'dólar futuro B3, ponderado pelos R$ convertidos'
                 : 'dólar futuro B3, média dos meses com recebimento ou pagamento'} />
         </div>
-        <Grade casamento={casamento} pecas={pecas} aoMover={moverPeca} aoAbrir={(p) => setAbrir(p.contrato_id)} converterReais={converterReais} sugestao={sugestao} />
+        {visaoMeses === 'simulacao' && (
+          <AvisoSimulacao fechSim={fechSim} carregando={!simGravada} />
+        )}
+        <Grade casamento={casamento} pecas={pecas} aoMover={moverPeca} aoAbrir={(p) => setAbrir(p.contrato_id)} converterReais={converterReais}
+          sugestao={visaoMeses === 'simulacao' ? new Map() : sugestao} simulacao={visaoMeses === 'simulacao'} />
         {abrir != null && (
           <DividirEntrega c={contratos.find((x) => x.id === abrir)} inicio={inicioEf} aoFechar={() => setAbrir(null)} senarPct={dados.senar_pct}
             outros={todosContratos.filter((x) => x.id !== abrir).map((x) => {
@@ -715,7 +753,7 @@ function Comparativo({ necessaria, estimada }) {
 }
 
 /** Colunas por mês: os contratos (arrastáveis) e, embaixo, entregas, recebimentos, compras, saldo e acumulado. */
-function Grade({ casamento, pecas: contratos, aoMover, aoAbrir, converterReais, sugestao = new Map() }) {
+function Grade({ casamento, pecas: contratos, aoMover, aoAbrir, converterReais, sugestao = new Map(), simulacao = false }) {
   const [sobre, setSobre] = useState(null);
   const arrastando = useRef(null);
   const { meses, linhas } = casamento;
@@ -756,10 +794,10 @@ function Grade({ casamento, pecas: contratos, aoMover, aoAbrir, converterReais, 
         <div />
         {meses.map((m) => <div key={m} style={{ ...s.th, textAlign: 'center', borderBottom: 'none' }}>{rotuloMes(m)}</div>)}
         <div style={{ ...s.th, textAlign: 'right', borderBottom: 'none', paddingRight: 10 }}>Total</div>
-        <div style={{ ...rot, borderTop: 'none' }}>Contratos<div style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, marginTop: 4 }}>arraste para mudar o mês</div></div>
+        <div style={{ ...rot, borderTop: 'none' }}>Contratos<div style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, marginTop: 4 }}>{simulacao ? 'mês do recebimento simulado' : 'arraste para mudar o mês'}</div></div>
         {meses.map((m) => (
           <div key={m}
-            onDragOver={(e) => { e.preventDefault(); setSobre(m); }}
+            onDragOver={(e) => { if (simulacao) return; e.preventDefault(); setSobre(m); }}
             onDragLeave={() => setSobre((x) => (x === m ? null : x))}
             onDrop={(e) => { e.preventDefault(); setSobre(null); if (arrastando.current) aoMover(arrastando.current, m); arrastando.current = null; }}
             style={{ minHeight: 120, padding: 6, margin: '0 3px', borderRadius: 12, background: sobre === m ? COR.verdeClaro : '#f8faf8',
@@ -767,7 +805,7 @@ function Grade({ casamento, pecas: contratos, aoMover, aoAbrir, converterReais, 
             {porMes.get(m).map((c) => <CartaoContrato key={`${c.contrato_id}-${c.parte}`} c={c} aoArrastar={() => { arrastando.current = c; }}
               aoMover={(n) => aoMover(c, somarMes(c.mes, n))} incluido={c.moeda === 'US$' || converterReais} aoAbrir={() => aoAbrir(c)}
               sugerido={!c.dividido && sugestao.get(c.contrato_id) && sugestao.get(c.contrato_id) !== c.mes ? sugestao.get(c.contrato_id) : null}
-              aoUsar={(mes) => aoMover(c, mes)} />)}
+              aoUsar={(mes) => aoMover(c, mes)} simulacao={simulacao} />)}
           </div>
         ))}
         <div />
@@ -796,7 +834,9 @@ function Grade({ casamento, pecas: contratos, aoMover, aoAbrir, converterReais, 
         {linhas.some((l) => l.dolar) && linha('Dólar do mês', 'dolar', (v) => `R$ ${fmtNum(v, 4)}`, () => ({ color: COR.suave }), (l) => (l.dolar_codigo ? `${l.dolar_tipo === 'ptax' ? 'PTAX' : 'Dólar futuro B3'} ${l.dolar_codigo}` : ''),
           false, Number((casamento.totais && casamento.totais.dolar_medio) || 0))}
       </div>
-      {fora.length > 0 && <div style={{ ...s.aviso, marginTop: 8 }}>{fora.length} contratos sem mês.</div>}
+      {fora.length > 0 && <div style={{ ...s.aviso, marginTop: 8, ...(simulacao ? { color: COR.vermelho, fontWeight: 600 } : {}) }}>
+        {simulacao ? `Sem recebimento na simulação (a pluma simulada não chega a eles): ${fora.map((c) => `${curto(c.cliente)} ${c.documento}${c.dividido ? ` parte ${c.parte + 1}` : ''}`).join(' · ')}.` : `${fora.length} contratos sem mês.`}
+      </div>}
     </div>
   );
 }
@@ -1234,11 +1274,29 @@ function Cedido({ itens, moeda = 'US$' }) {
   );
 }
 
-function CartaoContrato({ c, aoArrastar, aoMover, incluido, sugerido, aoUsar, aoAbrir }) {
-  const seta = { all: 'unset', cursor: 'pointer', padding: '0 6px', fontSize: 16, color: COR.suave, lineHeight: 1 };
+/** Faixa da visão "Simulação da colheita" no casamento: de onde vêm os meses e o que muda em relação aos planejados. */
+function AvisoSimulacao({ fechSim, carregando }) {
+  const caixa = { marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: '#e6f4f1', color: '#0f5f59', fontSize: 13, lineHeight: 1.45 };
+  if (carregando || !fechSim) return <div style={caixa}>Carregando a Simulação da colheita…</div>;
+  if (!fechSim.sim.ok) return <div style={{ ...caixa, background: '#fff1dc', color: '#9a5800', fontWeight: 600 }}>A Simulação da colheita não roda: {fechSim.sim.motivo} Preencha na aba “Simulação da colheita”.</div>;
+  const r = fechSim.fech.resumo; const p = fechSim.fech.parametros;
   return (
-    <div draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(c.contrato_id)); aoArrastar(); }}
-      onClick={(e) => { if (!e.target.closest('button')) aoAbrir(); }}
+    <div style={caixa}>
+      <b>Recebimentos pela Simulação da colheita</b> (só para ver; os meses planejados não mudam):
+      pluma pronta pela simulação ({fmtNum(r.pluma_t, 0)} t de {fmtNum(r.vendido_t, 0)} t vendidas), HVI {p.hvi_dias} dias antes do início do embarque,
+      faturamento {p.fatura_dias ? `${p.fatura_dias} dias após o início do embarque` : 'no início do embarque'} e recebimento {p.receb_dias} dias depois.
+      {' '}HVI no prazo: <b>{r.no_prazo} de {r.contratos}</b>{r.mes_diferente ? <> · <b>{r.mes_diferente}</b> com recebimento em outro mês que o planejado</> : ''}.
+      {' '}Os parâmetros ficam na aba “Simulação da colheita” (blocos 1 a 7).
+    </div>
+  );
+}
+
+function CartaoContrato({ c, aoArrastar, aoMover, incluido, sugerido, aoUsar, aoAbrir, simulacao = false }) {
+  const seta = { all: 'unset', cursor: 'pointer', padding: '0 6px', fontSize: 16, color: COR.suave, lineHeight: 1 };
+  const sm = simulacao ? c.simulado : null;
+  return (
+    <div draggable={!simulacao} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(c.contrato_id)); aoArrastar(); }}
+      onClick={(e) => { if (!simulacao && !e.target.closest('button')) aoAbrir(); }}
       title={`${c.cliente} · ${c.documento}${c.corretora ? ` · ${c.corretora}` : ''}\nOriginal: ${rotuloMes(c.mes_original)}${c.valor_liquido ? '\nValor líquido informado no portal' : `\nQuantidade × preço: ${fmtMoeda(c.valor_bruto, c.moeda, { casas: 0 })}`}${c.baixado ? `\nSSCrop: ${fmtMoeda(c.baixado, c.moeda, { casas: 0 })} já baixado` : ''}${c.prazo ? `\n${textoPrazo(c.prazo)}` : ''}${ehSimulado(c) ? '\nPreço simulado (CTZ + basis)' : ''}\nClique para dividir a entrega em meses`}
       style={{ background: ehSimulado(c) ? VERDE_SIMULADO : '#fff', border: `1px solid ${c.dividido ? '#6b3fa0' : c.movido ? '#2853a8' : COR.borda}`, borderRadius: 10, padding: '7px 8px', cursor: 'pointer',
         boxShadow: '0 1px 2px rgba(20,40,20,0.06)', opacity: incluido ? 1 : 0.75 }}>
@@ -1266,7 +1324,17 @@ function CartaoContrato({ c, aoArrastar, aoMover, incluido, sugerido, aoUsar, ao
       <div style={{ fontSize: 13, fontWeight: 700, color: c.moeda === 'US$' ? COR.verdeForte : COR.texto, fontVariantNumeric: 'tabular-nums' }}>
         {fmtMoeda(c.a_receber, c.moeda, { casas: 0 })}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
+      {sm && (
+        <div style={{ marginTop: 3, fontSize: 10.5, lineHeight: 1.35, fontVariantNumeric: 'tabular-nums' }}
+          title={`Pluma pronta: ${dataBr(sm.pronto)}\nHVI até: ${dataBr(sm.hvi_ate)}\nEmbarque: ${dataBr(sm.embarque)}\nFaturamento: ${dataBr(sm.faturamento)}\nRecebimento: ${dataBr(sm.recebimento)}`}>
+          <div style={{ fontWeight: 700, color: sm.ok ? COR.verdeForte : COR.vermelho }}>
+            HVI {sm.ok ? `✓ ${sm.folga} d de folga` : `✗ ${-sm.folga} d atrasado`}
+          </div>
+          <div style={{ color: COR.suave }}>embarque {dataBr(sm.embarque).slice(0, 5)} · receb. <b style={{ color: COR.texto }}>{dataBr(sm.recebimento).slice(0, 5)}</b></div>
+          {c.mes_planejado && c.mes_planejado !== c.mes && <div style={{ color: '#9a5800', fontWeight: 700 }}>planejado: {rotuloMes(c.mes_planejado)}</div>}
+        </div>
+      )}
+      {!simulacao && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
         <button type="button" style={seta} onClick={() => aoMover(-1)} aria-label="Mês anterior">‹</button>
         {c.dividido
           ? <span style={{ fontSize: 10, color: '#6b3fa0', fontWeight: 700 }}>parte {c.parte + 1} · {fmtNum(c.fracao * 100, 0)}%</span>
@@ -1274,7 +1342,7 @@ function CartaoContrato({ c, aoArrastar, aoMover, incluido, sugerido, aoUsar, ao
             ? <span style={{ fontSize: 10, color: '#2853a8', fontWeight: 700 }} title={`Original: ${rotuloMes(c.mes_original)}`}>movido · era {rotuloMes(c.mes_original)}</span>
             : <span style={{ fontSize: 10, color: COR.suave }}>original</span>}
         <button type="button" style={seta} onClick={() => aoMover(1)} aria-label="Próximo mês">›</button>
-      </div>
+      </div>}
       {sugerido && (
         <button type="button" onClick={() => aoUsar(sugerido)} title="Sugestão pelos pagamentos programados"
           style={{ all: 'unset', cursor: 'pointer', display: 'block', textAlign: 'center', marginTop: 4, fontSize: 11, fontWeight: 700, color: '#9a5800', background: '#fff1dc', borderRadius: 6, padding: '2px 4px' }}>

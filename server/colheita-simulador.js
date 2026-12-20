@@ -404,6 +404,19 @@ function dimensionarMetas({ talhoes = [], rendimentoPluma = 0, pesoRolinho = nul
     com_sugestao: atingido(sim) };
 }
 
+/** O pivô está na simulação? Marcado na Gestão do algodão: sim, salvo "fora"; desmarcado lá: só com "dentro". */
+function naSimulacao(t, config) {
+  const p = ((config && config.pivos) || {})[String(t.talhao_id)] || {};
+  return t.incluido === false ? p.dentro === true : !p.fora;
+}
+
+/** Configuração gravada completada com o padrão (o que falta fica como no CONFIG_PADRAO). */
+function completarConfig(c) {
+  const x = c || {};
+  return { colheita: { ...CONFIG_PADRAO.colheita, ...(x.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(x.transporte || {}) },
+    algodoeiras: x.algodoeiras || [], pivos: x.pivos || {}, metas: x.metas || [], fechamento: x.fechamento || {} };
+}
+
 /** Prazos do fechamento com os contratos: HVI antes do embarque, faturamento após o início do embarque, recebimento após o faturamento. */
 const FECHAMENTO_PADRAO = { hvi_dias: 15, fatura_dias: 0, receb_dias: 8 };
 
@@ -536,4 +549,4 @@ function validarConfig(b) {
   return { config: { colheita, transporte, algodoeiras, pivos, metas, fechamento } };
 }
 
-module.exports = { fecharContratos, metasDosContratos, FECHAMENTO_PADRAO, simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };
+module.exports = { naSimulacao, completarConfig, fecharContratos, metasDosContratos, FECHAMENTO_PADRAO, simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };

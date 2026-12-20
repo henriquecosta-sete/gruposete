@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pedir, fmtNum, fmtData, fmtMoeda, s, estiloAba, COR } from '../comum';
-import { fecharContratos, metasDosContratos, FECHAMENTO_PADRAO, simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
+import { naSimulacao, completarConfig, fecharContratos, metasDosContratos, FECHAMENTO_PADRAO, simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
 
 /**
  * Simulação da colheita (aba de Contratos, ao lado da Gestão do algodão), em blocos: 1 pivôs (plantio e colheita
@@ -230,9 +230,7 @@ export default function SimuladorColheita() {
         return pedir(`/contratos/algodao/simulador?safra_id=${d.safra.id}&talhoes=${ids}`);
       })
       .then((r) => {
-        const c = r.config || CONFIG_PADRAO;
-        setConfig({ colheita: { ...CONFIG_PADRAO.colheita, ...(c.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(c.transporte || {}) },
-          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {}, metas: c.metas || [], fechamento: c.fechamento || {} });
+        setConfig(completarConfig(r.config));
         setDestinos(r.destinos || []); setPlantios(r.plantios || {});
         setSalvo(r.atualizado_em ? { em: r.atualizado_em, por: r.atualizado_por } : null);
       })
@@ -246,7 +244,7 @@ export default function SimuladorColheita() {
   const todos = useMemo(() => (dados ? dados.volume.talhoes
     .map((t) => ({ ...t, plantio_sscrop: plantios[String(t.talhao_id)] ? plantios[String(t.talhao_id)].data : null })) : []), [dados, plantios]);
   // pivôs selecionados para a simulação (desmarcar aqui não muda a Gestão do algodão)
-  const naSim = (t, c) => { const p = (c.pivos[String(t.talhao_id)] || {}); return t.incluido ? !p.fora : p.dentro === true; };
+  const naSim = naSimulacao;
   const talhoes = useMemo(() => (config ? todos.filter((t) => naSim(t, config)) : []), [todos, config]);
   const peso = params && Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
   const sim = useMemo(() => (config && params ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
