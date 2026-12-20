@@ -24,6 +24,7 @@ const campo = {
 };
 const thT = { ...s.th, whiteSpace: 'normal', verticalAlign: 'bottom', padding: '8px 8px', lineHeight: 1.3 };
 const td = { ...s.td, padding: '7px 8px' };
+const tdM = { ...td, verticalAlign: 'middle' }; // linha com campos: texto e campos centralizados na altura
 const caixa = { background: '#f8faf8', border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '14px 16px' };
 const rotCaixa = { fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 };
 const t1 = (kg) => `${fmtNum((Number(kg) || 0) / 1000, 1)} t`;
@@ -48,7 +49,7 @@ function Num({ valor, aoMudar, casas = 0, placeholder = '', sufixo = null, largu
     <div style={{ position: 'relative', width: largura }}>
       <input style={{ ...campo, textAlign: 'right', paddingRight: sufixo ? 16 + String(sufixo).length * 8 : 10 }} value={v} placeholder={placeholder} inputMode="decimal"
         onChange={(e) => setV(e.target.value)} onBlur={salvar} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
-      {sufixo && <span style={{ position: 'absolute', right: 10, top: 10, fontSize: 13, color: COR.suave }}>{sufixo}</span>}
+      {sufixo && <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 13, color: COR.suave, pointerEvents: 'none' }}>{sufixo}</span>}
     </div>
   );
 }
@@ -136,12 +137,12 @@ function Metas({ metas, dim, setMeta, tirarMeta, aplicar }) {
             const x = atual.get(`${m.data}|${Number(m.pluma_t)}`);
             return (
               <tr key={i}>
-                <td style={{ ...td, width: 160 }}><input type="date" style={campo} value={m.data || ''} onChange={(e) => setMeta(i, 'data', e.target.value || null)} /></td>
-                <td style={{ ...td, width: 140 }}><Num valor={m.pluma_t} casas={1} sufixo="t" aoMudar={(v) => setMeta(i, 'pluma_t', v)} /></td>
-                <td style={{ ...td, paddingTop: 14 }}>
+                <td style={{ ...tdM, width: 160 }}><input type="date" style={campo} value={m.data || ''} onChange={(e) => setMeta(i, 'data', e.target.value || null)} /></td>
+                <td style={{ ...tdM, width: 140 }}><Num valor={m.pluma_t} casas={1} sufixo="t" aoMudar={(v) => setMeta(i, 'pluma_t', v)} /></td>
+                <td style={tdM}>
                   {x ? <span style={{ fontWeight: 700, color: x.ok ? COR.verdeForte : COR.vermelho }}>{x.ok ? '✓' : '✗'} {fmtNum(x.pluma_t, 1)} t até {dataCurta(x.data)}{!x.ok && ` (faltam ${fmtNum(x.meta_t - x.pluma_t, 1)} t)`}</span> : <span style={{ color: COR.suave }}>–</span>}
                 </td>
-                <td style={{ ...td, width: 30, paddingTop: 14 }}>
+                <td style={{ ...tdM, width: 30 }}>
                   <button type="button" title="Tirar esta meta" style={{ all: 'unset', cursor: 'pointer', color: COR.vermelho, fontWeight: 700 }} onClick={() => tirarMeta(i)}>✕</button>
                 </td>
               </tr>
@@ -407,18 +408,18 @@ export default function SimuladorColheita() {
                 const pl = plantios[String(t.talhao_id)];
                 return (
                   <tr key={t.talhao_id} style={{ opacity: dentro ? 1 : 0.45 }}>
-                    <td style={{ ...td, paddingTop: 12 }}>
+                    <td style={tdM}>
                       <input type="checkbox" checked={dentro} title={dentro ? 'Na simulação' : 'Fora da simulação'} onChange={(e) => selecionar([t.talhao_id], e.target.checked)} />
                     </td>
-                    <td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{t.talhao}{!dentro && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>fora da simulação</span>}
+                    <td style={{ ...tdM, fontWeight: 700, whiteSpace: 'nowrap' }}>{t.talhao}{!dentro && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>fora da simulação</span>}
                       {!t.incluido && <span style={{ display: 'block', fontWeight: 600, fontSize: 11, color: '#9a5800' }} title="Desmarcado na Produtividade estimada da Gestão do algodão (não entra na produção de lá); aqui pode entrar na simulação">desmarcado na Gestão</span>}</td>
-                    <td style={{ ...td, color: COR.suave, maxWidth: 160 }}>{(pl && pl.variedade) || '–'}</td>
-                    <td style={{ ...td, ...s.num }}>{fmtNum(t.area, 1)}</td>
-                    <td style={{ ...td, ...s.num }}>{fmtNum(t.produtividade, 0)}</td>
-                    <td style={{ ...td, ...s.num }} title={`${fmtNum(t.area, 1)} ha × ${fmtNum(t.produtividade, 0)} @/ha × 15 kg = ${fmtNum(t.producao_caroco * 15, 0)} kg ÷ ${fmtNum(peso, 0)} kg`}>{ro(rolinhosDoPivo(t, peso))}</td>
-                    <td style={td}><CampoData informada={p.plantio} calculada={t.plantio_sscrop} origem={!p.plantio && t.plantio_sscrop ? 'SSCrop' : ''} aoMudar={(v) => setPivo(t.talhao_id, 'plantio', v)} /></td>
-                    <td style={td}><CampoData informada={p.colheita} calculada={dp.colheita_origem === 'informada' ? null : dp.colheita} origem={ORIGEM[dp.colheita_origem] || (dp.colheita ? '' : 'sem data')} aoMudar={(v) => setPivo(t.talhao_id, 'colheita', v)} /></td>
-                    <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                    <td style={{ ...tdM, color: COR.suave, maxWidth: 160 }}>{(pl && pl.variedade) || '–'}</td>
+                    <td style={{ ...tdM, ...s.num }}>{fmtNum(t.area, 1)}</td>
+                    <td style={{ ...tdM, ...s.num }}>{fmtNum(t.produtividade, 0)}</td>
+                    <td style={{ ...tdM, ...s.num }} title={`${fmtNum(t.area, 1)} ha × ${fmtNum(t.produtividade, 0)} @/ha × 15 kg = ${fmtNum(t.producao_caroco * 15, 0)} kg ÷ ${fmtNum(peso, 0)} kg`}>{ro(rolinhosDoPivo(t, peso))}</td>
+                    <td style={tdM}><CampoData informada={p.plantio} calculada={t.plantio_sscrop} origem={!p.plantio && t.plantio_sscrop ? 'SSCrop' : ''} aoMudar={(v) => setPivo(t.talhao_id, 'plantio', v)} /></td>
+                    <td style={tdM}><CampoData informada={p.colheita} calculada={dp.colheita_origem === 'informada' ? null : dp.colheita} origem={ORIGEM[dp.colheita_origem] || (dp.colheita ? '' : 'sem data')} aoMudar={(v) => setPivo(t.talhao_id, 'colheita', v)} /></td>
+                    <td style={{ ...tdM, whiteSpace: 'nowrap' }}>
                       {r && r.inicio ? <>{dataCurta(r.inicio)} → {dataCurta(r.fim)}{r.atraso > 0 && <span style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#b45309' }}>{r.atraso} d depois de pronto (colhedoras ocupadas)</span>}</> : '–'}
                     </td>
                   </tr>
