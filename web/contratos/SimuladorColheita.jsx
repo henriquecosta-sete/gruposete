@@ -610,6 +610,14 @@ function Fechamento({ fech, config, setFech, setRegra }) {
             <div style={{ width: 130 }}><Num valor={f[k]} placeholder={String(FECHAMENTO_PADRAO[k])} sufixo={suf} aoMudar={(v) => setFech(k, v)} /></div>
           </label>
         ))}
+        <label style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 700, color: COR.suave }}>
+          Embarque a partir de
+          <select style={{ ...campo, width: 'auto' }} value={f.embarque === 'prazo' ? 'prazo' : 'casamento'} onChange={(e) => setFech('embarque', e.target.value === 'prazo' ? 'prazo' : null)}
+            title="Mês do casamento: começa no 1º dia do mês planejado na Gestão do algodão (nunca antes do início do prazo do contrato). Prazo do contrato: começa no início do prazo de entrega.">
+            <option value="casamento">mês do casamento</option>
+            <option value="prazo">prazo do contrato</option>
+          </select>
+        </label>
         <div style={{ fontSize: 12.5, color: COR.suave, paddingBottom: 10 }}>
           lote = {fmtNum(fech.parametros.lote_kg / 1000, 1)} t · caminhão = {fmtNum((fech.parametros.lote_kg * Math.max(1, fech.parametros.lotes_caminhao)) / 1000, 1)} t
           {fech.parametros.caminhoes_dia > 0 ? ` · até ${fmtNum((fech.parametros.lote_kg * Math.max(1, fech.parametros.lotes_caminhao) * fech.parametros.caminhoes_dia) / 1000, 0)} t/dia` : ' · sem limite por dia'}

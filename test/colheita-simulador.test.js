@@ -279,7 +279,7 @@ test('simulador: fechamento com os contratos (HVI antes do embarque, faturamento
     { id: 3, documento: 'C', produto: 'Algodão Pluma', unidade: '@', a_entregar: 1000000 / 15, a_receber: 5000, moeda: 'R$', mes: '2027-10', partes: [{ mes: '2027-10', fracao: 0.1 }, { mes: '2027-11', fracao: 0.9 }], prazo: { de: '2027-09-01', ate: '2027-10-31' } },
     { id: 4, documento: 'Caroço', produto: 'Algodão em caroço', unidade: '@', a_entregar: 1000, a_receber: 1, moeda: 'R$', mes: '2027-08' },
   ];
-  const f = fecharContratos({ sim, contratos, config: { fechamento: { fardos_lote: 10000, kg_fardo: 2000, caminhoes_dia: 0 } } }); // um lote por contrato, sem limite de caminhões
+  const f = fecharContratos({ sim, contratos, config: { fechamento: { fardos_lote: 10000, kg_fardo: 2000, caminhoes_dia: 0, embarque: 'prazo' } } }); // um lote por contrato, sem limite de caminhões, pelo prazo do contrato
   assert.deepEqual(f.linhas.map((l) => `${l.documento}${l.parte}`), ['A0', 'B0', 'C0', 'C1']); // ordem de embarque; caroço fora
   const [a, b, c0, c1] = f.linhas;
   // A: 100 t prontas em 10/07; HVI até 05/07 (20/07 − 15) → 5 dias de atraso; embarque 25/07; receb. 02/08 (8 dias)
@@ -295,6 +295,11 @@ test('simulador: fechamento com os contratos (HVI antes do embarque, faturamento
   // prazos editáveis
   const g = fecharContratos({ sim, contratos: [contratos[1]], config: { fechamento: { hvi_dias: 5, fatura_dias: 2, receb_dias: 10, fardos_lote: 10000, kg_fardo: 2000, caminhoes_dia: 0 } } });
   assert.equal(g.linhas[0].ok, true); assert.equal(g.linhas[0].embarque, '2027-07-20'); assert.equal(g.linhas[0].recebimento, '2027-08-01');
+  // embarque pelo mês do casamento (padrão): B (casamento set, prazo desde 01/08) só começa em 01/09
+  const h = fecharContratos({ sim, contratos, config: { fechamento: { fardos_lote: 10000, kg_fardo: 2000, caminhoes_dia: 0 } } });
+  assert.equal(h.linhas.find((l) => l.documento === 'B').embarque_inicio, '2027-09-01');
+  assert.equal(h.linhas.find((l) => l.documento === 'A').embarque_inicio, '2027-07-20'); // casamento jul, mas o prazo começa em 20/07
+  assert.equal(validarConfig({ fechamento: { embarque: 'prazo' } }).config.fechamento.embarque, 'prazo');
   // metas: pluma acumulada até o prazo dos HVI
   assert.deepEqual(metasDosContratos(f), [{ data: '2027-07-05', pluma_t: 100 }, { data: '2027-07-17', pluma_t: 300 }, { data: '2027-09-16', pluma_t: 400 }, { data: '2027-10-17', pluma_t: 1300 }]);
   // validação

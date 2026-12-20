@@ -419,7 +419,8 @@ function completarConfig(c) {
 
 /** Prazos do fechamento com os contratos: HVI antes do embarque, faturamento após o início do embarque, recebimento após o faturamento. */
 // lote de pluma: 130 fardos de 200 kg (26 t), 1 lote por caminhão; caminhões de pluma carregados por dia (todos os contratos)
-const FECHAMENTO_PADRAO = { hvi_dias: 15, fatura_dias: 0, receb_dias: 8, fardos_lote: 130, kg_fardo: 200, lotes_caminhao: 1, caminhoes_dia: 2 };
+// embarque: 'casamento' (a partir do mês planejado no casamento) ou 'prazo' (a partir do início do prazo do contrato)
+const FECHAMENTO_PADRAO = { hvi_dias: 15, fatura_dias: 0, receb_dias: 8, fardos_lote: 130, kg_fardo: 200, lotes_caminhao: 1, caminhoes_dia: 2, embarque: 'casamento' };
 
 /** Regra de recebimento pela condição de pagamento do contrato: "100%" → depois do último caminhão; senão, por caminhão. */
 const regraPadrao = (pagamento) => (/100\s*%|total|integral/i.test(String(pagamento || '')) ? 'total' : 'lote');
@@ -451,7 +452,8 @@ const diasEntre = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.pars
 function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
   const fx = (config && config.fechamento) || {};
   const f = { ...FECHAMENTO_PADRAO };
-  for (const k of Object.keys(FECHAMENTO_PADRAO)) if (fx[k] != null && fx[k] !== '' && Number.isFinite(Number(fx[k]))) f[k] = Number(fx[k]);
+  for (const k of Object.keys(FECHAMENTO_PADRAO)) if (k !== 'embarque' && fx[k] != null && fx[k] !== '' && Number.isFinite(Number(fx[k]))) f[k] = Number(fx[k]);
+  if (fx.embarque === 'prazo') f.embarque = 'prazo';
   const regras = fx.regras && typeof fx.regras === 'object' ? fx.regras : {};
   const loteKg = Math.max(1, f.fardos_lote * f.kg_fardo) || 26000;
   const porCaminhao = Math.max(1, Math.round(f.lotes_caminhao) || 1);
@@ -469,9 +471,10 @@ function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
       const fr = num(p.fracao, 1);
       const mes = p.mes || c.mes || null;
       const dividido = partes.length > 1;
-      // início do embarque: o do prazo do contrato; parte de outro mês começa no 1º dia do mês dela
+      // início do embarque: pelo mês do casamento (padrão: o planejado na Gestão do algodão; nunca antes do prazo do
+      // contrato) ou só pelo prazo do contrato; parte dividida começa no 1º dia do mês dela
       let inicio = prazo.de || (mes ? `${mes}-01` : null);
-      if (dividido && mes && (!inicio || `${mes}-01` > inicio)) inicio = `${mes}-01`;
+      if ((dividido || f.embarque !== 'prazo') && mes && (!inicio || `${mes}-01` > inicio)) inicio = `${mes}-01`;
       // fim: o do prazo do contrato; parte num mês depois dele (dividida na Gestão do algodão) vai até o fim do mês dela
       let fim = prazo.ate || (mes ? ultimoDiaMes(mes) : null);
       if (fim && inicio && fim < inicio) fim = ultimoDiaMes(inicio.slice(0, 7));
@@ -622,6 +625,7 @@ function validarConfig(b) {
   const regras = {};
   for (const [id, v] of Object.entries(fx.regras && typeof fx.regras === 'object' ? fx.regras : {}).slice(0, 500)) if (/^\d+$/.test(id) && (v === 'lote' || v === 'total')) regras[id] = v;
   if (Object.keys(regras).length) fechamento.regras = regras;
+  if (fx.embarque === 'prazo') fechamento.embarque = 'prazo';
   return { config: { colheita, transporte, algodoeiras, pivos, metas, fechamento } };
 }
 
