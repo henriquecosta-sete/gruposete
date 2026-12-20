@@ -149,7 +149,25 @@ export default function GestaoAlgodao() {
   const pecas = useMemo(() => {
     if (!fechSim) return pecasPlanejadas;
     const porPeca = new Map(fechSim.fech.linhas.map((l) => [`${l.contrato_id}-${l.parte}`, l]));
-    return pecasPlanejadas.map((p) => { const l = porPeca.get(`${p.contrato_id}-${p.parte}`) || null; return { ...p, mes: l ? l.mes_recebimento : null, mes_planejado: p.mes, simulado: l }; });
+    // recebimento por caminhão pode cair em mais de um mês: a peça se divide pelos meses (fração da pluma e do valor);
+    // o que a simulação não recebe fica sem mês
+    const r = [];
+    for (const p of pecasPlanejadas) {
+      const l = porPeca.get(`${p.contrato_id}-${p.parte}`) || null;
+      const base = { ...p, mes_planejado: p.mes, simulado: l };
+      if (!l || !(l.kg > 0)) { r.push({ ...base, mes: null }); continue; }
+      const porMes = new Map();
+      for (const x of l.recebimentos) porMes.set(x.mes, (porMes.get(x.mes) || 0) + x.kg);
+      const faltam = l.kg - l.recebido_kg;
+      if (faltam > 1) porMes.set(null, faltam);
+      const varios = porMes.size > 1;
+      for (const [mes, kg] of porMes) {
+        const fr = kg / l.kg;
+        r.push({ ...base, mes, fracao_mes: varios ? fr : null, a_receber: (Number(p.a_receber) || 0) * fr, a_entregar: (Number(p.a_entregar) || 0) * fr,
+          lotes_mes: varios ? Math.round((kg / l.lote_kg) * 10) / 10 : null });
+      }
+    }
+    return r;
   }, [fechSim, pecasPlanejadas]);
   // o casamento do algodão só conta as compras de algodão (as de outras culturas, ex.: pagas com soja, ficam fora)
   const todasAlgodao = useMemo(() => compras.filter((c) => /algod/i.test(c.cultura || 'Algodão')), [compras]);
@@ -1326,11 +1344,17 @@ function CartaoContrato({ c, aoArrastar, aoMover, incluido, sugerido, aoUsar, ao
       </div>
       {sm && (
         <div style={{ marginTop: 3, fontSize: 10.5, lineHeight: 1.35, fontVariantNumeric: 'tabular-nums' }}
-          title={`Pluma pronta: ${dataBr(sm.pronto)}\nHVI até: ${dataBr(sm.hvi_ate)}\nEmbarque: ${dataBr(sm.embarque)}\nFaturamento: ${dataBr(sm.faturamento)}\nRecebimento: ${dataBr(sm.recebimento)}`}>
+          title={`Pluma pronta: ${dataBr(sm.pronto_primeiro)} (1º lote) a ${dataBr(sm.pronto)}\nHVI até: ${dataBr(sm.hvi_ate)}\nCarregamento: ${dataBr(sm.embarque)} a ${dataBr(sm.embarque_ultimo)} (${sm.caminhoes} caminhões)\nRecebimento: ${dataBr(sm.recebimento)} a ${dataBr(sm.recebimento_ultimo)}`}>
           <div style={{ fontWeight: 700, color: sm.ok ? COR.verdeForte : COR.vermelho }}>
             HVI {sm.ok ? `✓ ${sm.folga} d de folga` : `✗ ${-sm.folga} d atrasado`}
           </div>
-          <div style={{ color: COR.suave }}>embarque {dataBr(sm.embarque).slice(0, 5)} · receb. <b style={{ color: COR.texto }}>{dataBr(sm.recebimento).slice(0, 5)}</b></div>
+          <div style={{ color: COR.suave }}>
+            {sm.lotes} lotes · carreg. {dataBr(sm.embarque).slice(0, 5)}{sm.embarque_ultimo && sm.embarque_ultimo !== sm.embarque ? `–${dataBr(sm.embarque_ultimo).slice(0, 5)}` : ''}
+          </div>
+          <div style={{ color: COR.suave }}>
+            receb. {sm.regra === 'total' ? 'após 100%' : 'por caminhão'}: <b style={{ color: COR.texto }}>{dataBr(sm.recebimento).slice(0, 5)}{sm.recebimento_ultimo && sm.recebimento_ultimo !== sm.recebimento ? `–${dataBr(sm.recebimento_ultimo).slice(0, 5)}` : ''}</b>
+          </div>
+          {c.fracao_mes != null && <div style={{ color: '#0f5f59', fontWeight: 700 }}>{c.mes ? `neste mês: ${fmtNum(c.fracao_mes * 100, 0)}%` : `sem recebimento: ${fmtNum(c.fracao_mes * 100, 0)}%`}</div>}
           {c.mes_planejado && c.mes_planejado !== c.mes && <div style={{ color: '#9a5800', fontWeight: 700 }}>planejado: {rotuloMes(c.mes_planejado)}</div>}
         </div>
       )}

@@ -28,7 +28,7 @@ const CONFIG_PADRAO = {
   transporte: { inicio: null, caminhoes: 2, viagens_semana: 14, rolinhos_viagem: 20, eficiencia: 90 },
   algodoeiras: [],
   metas: [], // [{ data, pluma_t }]: pluma beneficiada acumulada até a data (dimensionamento)
-  fechamento: {}, // { hvi_dias, fatura_dias, receb_dias }: prazos do fechamento com os contratos (vazio = padrão)
+  fechamento: {}, // { hvi_dias, fatura_dias, receb_dias, fardos_lote, kg_fardo, lotes_caminhao, caminhoes_dia, regras: { contrato_id: 'lote'|'total' } } (vazio = padrão)
   pivos: {}, // talhao_id → { plantio, colheita, fora } informados no portal (fora: fora da simulação)
 };
 
@@ -418,7 +418,11 @@ function completarConfig(c) {
 }
 
 /** Prazos do fechamento com os contratos: HVI antes do embarque, faturamento após o início do embarque, recebimento após o faturamento. */
-const FECHAMENTO_PADRAO = { hvi_dias: 15, fatura_dias: 0, receb_dias: 8 };
+// lote de pluma: 130 fardos de 200 kg (26 t), 1 lote por caminhão; caminhões de pluma carregados por dia (todos os contratos)
+const FECHAMENTO_PADRAO = { hvi_dias: 15, fatura_dias: 0, receb_dias: 8, fardos_lote: 130, kg_fardo: 200, lotes_caminhao: 1, caminhoes_dia: 2 };
+
+/** Regra de recebimento pela condição de pagamento do contrato: "100%" → depois do último caminhão; senão, por caminhão. */
+const regraPadrao = (pagamento) => (/100\s*%|total|integral/i.test(String(pagamento || '')) ? 'total' : 'lote');
 
 /** Pluma do contrato em kg (unidade da SSCrop: @, kg ou t); outra unidade: null. */
 function kgDoContrato(c) {
@@ -434,17 +438,24 @@ const ultimoDiaMes = (mes) => { const [a, m] = mes.split('-').map(Number); retur
 const diasEntre = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 
 /**
- * Fechamento da simulação com os contratos de pluma: cada contrato (ou parte, quando dividido por mês na Gestão do
- * algodão) precisa da pluma beneficiada e dos HVI entregues `hvi_dias` antes do início do embarque. Os contratos são
- * atendidos em ordem de embarque, pela pluma acumulada da simulação: o contrato fica pronto no dia em que a pluma
- * acumulada cobre ele e os anteriores. Embarque possível = o maior entre o início do embarque e pronto + hvi_dias;
- * faturamento = embarque + fatura_dias; recebimento = faturamento + receb_dias.
+ * Fechamento da simulação com os contratos de pluma, por carregamento. Cada contrato (ou parte, quando dividido por mês
+ * na Gestão do algodão) vira lotes (fardos_lote × kg_fardo; o último pode ser menor), um caminhão leva lotes_caminhao
+ * lotes. Os contratos são atendidos em ordem de embarque pela pluma acumulada da simulação: cada lote fica pronto no
+ * dia em que a pluma acumulada cobre ele e os anteriores. Um lote embarca a partir do início do embarque do contrato,
+ * com os HVI entregues hvi_dias antes (pronto + hvi_dias), até caminhoes_dia caminhões por dia (todos os contratos;
+ * vazio ou 0 = sem limite). Faturamento = embarque + fatura_dias, por caminhão. Recebimento: 'lote' (receb_dias depois
+ * de cada faturamento) ou 'total' (depois do último caminhão do contrato; padrão quando o pagamento fala em 100%).
  * contratos: os da Gestão do algodão ({ id, documento, cliente, produto, unidade, a_entregar, a_receber, moeda, mes,
  * partes, prazo: { de, ate, pagamento } }). Produto de caroço fica fora.
  */
 function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
+  const fx = (config && config.fechamento) || {};
   const f = { ...FECHAMENTO_PADRAO };
-  for (const [k, v] of Object.entries((config && config.fechamento) || {})) if (v != null && v !== '' && Number.isFinite(Number(v))) f[k] = Number(v);
+  for (const k of Object.keys(FECHAMENTO_PADRAO)) if (fx[k] != null && fx[k] !== '' && Number.isFinite(Number(fx[k]))) f[k] = Number(fx[k]);
+  const regras = fx.regras && typeof fx.regras === 'object' ? fx.regras : {};
+  const loteKg = Math.max(1, f.fardos_lote * f.kg_fardo) || 26000;
+  const porCaminhao = Math.max(1, Math.round(f.lotes_caminhao) || 1);
+  const limiteDia = f.caminhoes_dia > 0 ? Math.floor(f.caminhoes_dia) * porCaminhao : Infinity; // lotes por dia
   const linhas = []; const semUnidade = [];
   for (const c of contratos) {
     if (/caro/i.test(String(c.produto || '')) && !/pluma/i.test(String(c.produto || ''))) continue;
@@ -453,6 +464,7 @@ function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
     if (!(kg > 0)) continue;
     const prazo = c.prazo || {};
     const partes = Array.isArray(c.partes) && c.partes.length ? c.partes : [{ mes: c.mes, fracao: 1 }];
+    const regraInformada = regras[String(c.id)] === 'lote' || regras[String(c.id)] === 'total' ? regras[String(c.id)] : null;
     partes.forEach((p, i) => {
       const fr = num(p.fracao, 1);
       const mes = p.mes || c.mes || null;
@@ -465,34 +477,81 @@ function fecharContratos({ sim, contratos = [], config = CONFIG_PADRAO } = {}) {
       if (fim && inicio && fim < inicio) fim = ultimoDiaMes(inicio.slice(0, 7));
       linhas.push({ contrato_id: Number(c.id), parte: i, partes: partes.length, documento: c.documento || '', cliente: c.cliente || '',
         kg: kg * fr, valor: num(c.a_receber) * fr, moeda: c.moeda || '', mes_casamento: mes, embarque_inicio: inicio, embarque_fim: fim,
-        sem_prazo: !prazo.de, pagamento: prazo.pagamento || null });
+        sem_prazo: !prazo.de, pagamento: prazo.pagamento || null,
+        regra: regraInformada || regraPadrao(prazo.pagamento), regra_informada: Boolean(regraInformada) });
     });
   }
   linhas.sort((a, b) => String(a.embarque_inicio || '9999').localeCompare(String(b.embarque_inicio || '9999')) || a.contrato_id - b.contrato_id || a.parte - b.parte);
   const dias = sim && sim.ok ? sim.dias : [];
-  const pronto = (kgAc) => { const d = dias.find((x) => x.pluma_ac_kg >= kgAc - 1e-3); return d ? d.data : null; };
+  let k = 0; // dias são em ordem e os acumulados crescem: busca andando para a frente
+  const pronto = (kgAc) => { while (k < dias.length && dias[k].pluma_ac_kg < kgAc - 1e-3) k += 1; return k < dias.length ? dias[k].data : null; };
+  // lotes de todos os contratos, na ordem de atendimento
+  const lotes = [];
   let ac = 0;
-  for (const l of linhas) {
-    ac += l.kg; l.acumulado_kg = ac;
-    l.pronto = pronto(ac);
+  for (const [li, l] of linhas.entries()) {
+    const n = Math.max(1, Math.ceil(l.kg / loteKg - 1e-9));
+    l.lotes = n; l.lote_kg = loteKg;
+    for (let j = 0; j < n; j += 1) {
+      const kgLote = j < n - 1 ? loteKg : l.kg - loteKg * (n - 1);
+      ac += kgLote;
+      const pr = pronto(ac);
+      lotes.push({ li, kg: kgLote, pronto: pr, liberado: pr && l.embarque_inicio ? [l.embarque_inicio, somarDias(pr, f.hvi_dias)].sort()[1] : null, embarque: null });
+    }
+    l.acumulado_kg = ac;
+  }
+  // carregamento: a cada dia, os lotes liberados em ordem de atendimento, até o limite de caminhões do dia
+  const pendentes = lotes.filter((x) => x.liberado);
+  if (pendentes.length) {
+    let dia = pendentes.reduce((m, x) => (x.liberado < m ? x.liberado : m), pendentes[0].liberado);
+    let resta = pendentes.slice();
+    for (let guarda = 0; resta.length && guarda < 3 * 366; guarda += 1) {
+      let cabe = limiteDia;
+      const fica = [];
+      for (const x of resta) { if (cabe > 0 && x.liberado <= dia) { x.embarque = dia; cabe -= 1; } else fica.push(x); }
+      resta = fica;
+      if (resta.length) {
+        // sem nada liberado até o próximo dia útil da fila: pula direto para o próximo liberado
+        const prox = resta.reduce((m, x) => (x.liberado < m ? x.liberado : m), resta[0].liberado);
+        dia = prox > dia ? prox : somarDias(dia, 1);
+      }
+    }
+  }
+  for (const [li, l] of linhas.entries()) {
+    const ls = lotes.filter((x) => x.li === li);
+    const emb = ls.filter((x) => x.embarque);
+    l.pronto_primeiro = ls[0].pronto; l.pronto = ls[ls.length - 1].pronto; // 1º lote e o contrato todo
     l.hvi_ate = l.embarque_inicio ? somarDias(l.embarque_inicio, -f.hvi_dias) : null;
-    l.folga = l.pronto && l.hvi_ate ? diasEntre(l.pronto, l.hvi_ate) : null; // dias de sobra (negativo: atraso)
+    l.folga = l.pronto_primeiro && l.hvi_ate ? diasEntre(l.pronto_primeiro, l.hvi_ate) : null; // 1º lote: dias de sobra (negativo: atraso)
     l.ok = l.folga != null && l.folga >= 0;
-    l.embarque = l.pronto && l.embarque_inicio ? (l.folga >= 0 ? l.embarque_inicio : somarDias(l.pronto, f.hvi_dias)) : null;
-    l.fora_do_prazo = Boolean(l.embarque && l.embarque_fim && l.embarque > l.embarque_fim);
+    l.lotes_embarcados = emb.length;
+    l.caminhoes = Math.ceil(ls.length / porCaminhao);
+    l.completo = emb.length === ls.length;
+    l.embarque = emb.length ? emb[0].embarque : null;
+    l.embarque_ultimo = l.completo ? emb[emb.length - 1].embarque : null;
+    l.fora_do_prazo = Boolean(l.embarque_fim && ((l.embarque_ultimo && l.embarque_ultimo > l.embarque_fim) || (l.embarque && l.embarque > l.embarque_fim)));
     l.faturamento = l.embarque ? somarDias(l.embarque, f.fatura_dias) : null;
-    l.recebimento = l.faturamento ? somarDias(l.faturamento, f.receb_dias) : null;
+    l.faturamento_ultimo = l.embarque_ultimo ? somarDias(l.embarque_ultimo, f.fatura_dias) : null;
+    // recebimentos: por caminhão (cada faturamento) ou tudo depois do último caminhão
+    const rec = new Map();
+    const somarRec = (data, kg) => { const r = rec.get(data) || { data, kg: 0, valor: 0 }; r.kg += kg; r.valor += l.kg > 0 ? (l.valor * kg) / l.kg : 0; rec.set(data, r); };
+    if (l.regra === 'total') { if (l.faturamento_ultimo) somarRec(somarDias(l.faturamento_ultimo, f.receb_dias), l.kg); }
+    else for (const x of emb) somarRec(somarDias(somarDias(x.embarque, f.fatura_dias), f.receb_dias), x.kg);
+    l.recebimentos = [...rec.values()].sort((a, b) => a.data.localeCompare(b.data)).map((r) => ({ ...r, mes: r.data.slice(0, 7) }));
+    l.recebimento = l.recebimentos.length ? l.recebimentos[0].data : null;
+    l.recebimento_ultimo = l.completo && l.recebimentos.length ? l.recebimentos[l.recebimentos.length - 1].data : null;
+    l.recebido_kg = l.recebimentos.reduce((t, r) => t + r.kg, 0);
     l.mes_recebimento = l.recebimento ? l.recebimento.slice(0, 7) : null;
-    l.mes_diferente = Boolean(l.mes_recebimento && l.mes_casamento && l.mes_recebimento !== l.mes_casamento);
+    l.mes_diferente = Boolean(l.mes_casamento && l.recebimentos.some((r) => r.mes !== l.mes_casamento));
   }
   // recebimentos por mês (pela simulação e pelo casamento), por moeda
   const meses = {};
-  const somar = (mes, moeda, v, k) => { if (!mes) return; meses[mes] = meses[mes] || { mes, simulado: {}, casamento: {} }; meses[mes][k][moeda] = (meses[mes][k][moeda] || 0) + v; };
-  for (const l of linhas) { somar(l.mes_recebimento, l.moeda, l.valor, 'simulado'); somar(l.mes_casamento, l.moeda, l.valor, 'casamento'); }
+  const somar = (mes, moeda, v, campo) => { if (!mes) return; meses[mes] = meses[mes] || { mes, simulado: {}, casamento: {} }; meses[mes][campo][moeda] = (meses[mes][campo][moeda] || 0) + v; };
+  for (const l of linhas) { for (const r of l.recebimentos) somar(r.mes, l.moeda, r.valor, 'simulado'); somar(l.mes_casamento, l.moeda, l.valor, 'casamento'); }
   const vendidoKg = ac; const plumaKg = sim && sim.ok ? sim.resumo.pluma_t * 1000 : 0;
-  return { parametros: f, linhas, sem_unidade: semUnidade, meses: Object.values(meses).sort((a, b) => a.mes.localeCompare(b.mes)),
+  return { parametros: { ...f, lote_kg: loteKg }, linhas, sem_unidade: semUnidade, meses: Object.values(meses).sort((a, b) => a.mes.localeCompare(b.mes)),
     resumo: { vendido_t: vendidoKg / 1000, pluma_t: plumaKg / 1000, sobra_t: (plumaKg - vendidoKg) / 1000, contratos: linhas.length,
-      no_prazo: linhas.filter((l) => l.ok).length, atrasados: linhas.filter((l) => l.pronto && !l.ok).length, sem_pluma: linhas.filter((l) => !l.pronto).length,
+      lotes: lotes.length, caminhoes: linhas.reduce((t, l) => t + l.caminhoes, 0),
+      no_prazo: linhas.filter((l) => l.ok).length, atrasados: linhas.filter((l) => l.pronto_primeiro && !l.ok).length, sem_pluma: linhas.filter((l) => !l.pronto).length,
       fora_do_prazo: linhas.filter((l) => l.fora_do_prazo).length, mes_diferente: linhas.filter((l) => l.mes_diferente).length } };
 }
 
@@ -544,8 +603,12 @@ function validarConfig(b) {
   const metas = (Array.isArray(x.metas) ? x.metas : []).map((m) => ({ data: m && DATA.test(m.data || '') ? m.data : null, pluma_t: n(m && m.pluma_t, 0, 1000000) }));
   if (metas.some((m) => Number.isNaN(m.pluma_t))) return { erro: 'Meta de pluma inválida.' };
   const fx = x.fechamento && typeof x.fechamento === 'object' ? x.fechamento : {};
-  const fechamento = { hvi_dias: n(fx.hvi_dias, 0, 180), fatura_dias: n(fx.fatura_dias, 0, 365), receb_dias: n(fx.receb_dias, 0, 365) };
-  if (Object.values(fechamento).some((v) => Number.isNaN(v))) return { erro: 'Prazos do fechamento inválidos (HVI: 0 a 180 dias; faturamento e recebimento: 0 a 365).' };
+  const fechamento = { hvi_dias: n(fx.hvi_dias, 0, 180), fatura_dias: n(fx.fatura_dias, 0, 365), receb_dias: n(fx.receb_dias, 0, 365),
+    fardos_lote: n(fx.fardos_lote, 1, 10000), kg_fardo: n(fx.kg_fardo, 1, 2000), lotes_caminhao: n(fx.lotes_caminhao, 1, 20), caminhoes_dia: n(fx.caminhoes_dia, 0, 1000) };
+  if (Object.values(fechamento).some((v) => Number.isNaN(v))) return { erro: 'Parâmetros do fechamento inválidos (HVI: 0 a 180 dias; faturamento e recebimento: 0 a 365; lote, fardo e caminhões acima de zero).' };
+  const regras = {};
+  for (const [id, v] of Object.entries(fx.regras && typeof fx.regras === 'object' ? fx.regras : {}).slice(0, 500)) if (/^\d+$/.test(id) && (v === 'lote' || v === 'total')) regras[id] = v;
+  if (Object.keys(regras).length) fechamento.regras = regras;
   return { config: { colheita, transporte, algodoeiras, pivos, metas, fechamento } };
 }
 

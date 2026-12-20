@@ -278,6 +278,12 @@ export default function SimuladorColheita() {
   const setMeta = (i, k, v) => mudar((c) => ({ ...c, metas: c.metas.map((m, j) => (j === i ? { ...m, [k]: v } : m)) }));
   const novaMeta = () => mudar((c) => ({ ...c, metas: [...c.metas, { data: null, pluma_t: null }] }));
   const setFech = (k, v) => mudar((c) => ({ ...c, fechamento: { ...(c.fechamento || {}), [k]: v } }));
+  // regra de recebimento de um contrato ('lote' | 'total'); igual à da condição de pagamento: volta ao automático
+  const setRegra = (id, v, auto) => mudar((c) => {
+    const regras = { ...((c.fechamento && c.fechamento.regras) || {}) };
+    if (v === auto) delete regras[String(id)]; else regras[String(id)] = v;
+    return { ...c, fechamento: { ...(c.fechamento || {}), regras } };
+  });
   const metasDeContratos = () => mudar((c) => ({ ...c, metas: metasDosContratos(fech) }));
   const tirarMeta = (i) => mudar((c) => ({ ...c, metas: c.metas.filter((_, j) => j !== i) }));
   const aplicarDim = () => mudar((c) => ({ ...c,
@@ -566,12 +572,12 @@ export default function SimuladorColheita() {
       </Bloco>
 
       <Bloco n={7} titulo="Fechamento com os contratos" cor="#0f766e"
-        nota="Cada contrato de pluma (da Gestão do algodão) precisa da pluma beneficiada e dos HVI entregues antes do início do embarque (para o take-up e a aprovação). Os contratos são atendidos em ordem de embarque, pela pluma acumulada da simulação; o recebimento vem depois do faturamento."
+        nota="Cada contrato de pluma (da Gestão do algodão) sai em lotes, um caminhão por lote. Cada lote precisa estar beneficiado e com os HVI entregues antes do embarque (take-up e aprovação). Os contratos são atendidos em ordem de embarque, pela pluma acumulada da simulação, até o limite de caminhões por dia; cada caminhão é faturado no carregamento e o recebimento vem depois (por caminhão ou após 100%, pela condição de pagamento)."
         acoes={fech && fech.linhas.some((l) => l.hvi_ate) && (
           <button type="button" style={{ ...s.botaoSec, padding: '6px 14px', fontSize: 13 }} onClick={metasDeContratos}
             title="Troca as metas do bloco 2 pela pluma acumulada de cada contrato até o prazo dos HVI (o bloco 2 mostra o mínimo de máquinas, caminhões e algodoeira para cumprir)">Usar como metas (bloco 2)</button>
         )}>
-        <Fechamento fech={fech} config={config} setFech={setFech} />
+        <Fechamento fech={fech} config={config} setFech={setFech} setRegra={setRegra} />
       </Bloco>
     </>
   );
@@ -585,7 +591,7 @@ const moedas = (o) => Object.entries(o || {}).filter(([, v]) => v > 0.005).map((
  * a data em que a pluma fica pronta, o prazo dos HVI, a folga, o embarque, o faturamento e o recebimento, e os
  * recebimentos por mês (pela simulação × o casamento da Gestão do algodão).
  */
-function Fechamento({ fech, config, setFech }) {
+function Fechamento({ fech, config, setFech, setRegra }) {
   if (!fech) return null;
   const f = config.fechamento || {};
   const r = fech.resumo;
@@ -594,16 +600,22 @@ function Fechamento({ fech, config, setFech }) {
   return (
     <>
       <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
-        {[['hvi_dias', 'HVI antes do início do embarque'], ['fatura_dias', 'Faturamento após o início do embarque'], ['receb_dias', 'Recebimento após o faturamento']].map(([k, rot]) => (
+        {[['fardos_lote', 'Fardos por lote', 'fardos'], ['kg_fardo', 'Peso do fardo', 'kg'], ['lotes_caminhao', 'Lotes por caminhão', 'lotes'],
+          ['caminhoes_dia', 'Caminhões de pluma por dia', 'cam.'], ['hvi_dias', 'HVI antes do embarque', 'dias'],
+          ['fatura_dias', 'Faturamento após o carregamento', 'dias'], ['receb_dias', 'Recebimento após o faturamento', 'dias']].map(([k, rot, suf]) => (
           <label key={k} style={{ display: 'grid', gap: 4, fontSize: 12.5, fontWeight: 700, color: COR.suave }}>
             {rot}
-            <div style={{ width: 130 }}><Num valor={f[k]} placeholder={String(FECHAMENTO_PADRAO[k])} sufixo="dias" aoMudar={(v) => setFech(k, v)} /></div>
+            <div style={{ width: 130 }}><Num valor={f[k]} placeholder={String(FECHAMENTO_PADRAO[k])} sufixo={suf} aoMudar={(v) => setFech(k, v)} /></div>
           </label>
         ))}
+        <div style={{ fontSize: 12.5, color: COR.suave, paddingBottom: 10 }}>
+          lote = {fmtNum(fech.parametros.lote_kg / 1000, 1)} t · caminhão = {fmtNum((fech.parametros.lote_kg * Math.max(1, fech.parametros.lotes_caminhao)) / 1000, 1)} t
+          {fech.parametros.caminhoes_dia > 0 ? ` · até ${fmtNum((fech.parametros.lote_kg * Math.max(1, fech.parametros.lotes_caminhao) * fech.parametros.caminhoes_dia) / 1000, 0)} t/dia` : ' · sem limite por dia'}
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
-        <Resultado rotulo="Pluma vendida" valor={`${fmtNum(r.vendido_t, 1)} t`} nota={`${r.contratos} contrato(s)/parte(s)`} />
+        <Resultado rotulo="Pluma vendida" valor={`${fmtNum(r.vendido_t, 1)} t`} nota={`${r.contratos} contrato(s)/parte(s) · ${fmtNum(r.lotes, 0)} lotes · ${fmtNum(r.caminhoes, 0)} caminhões`} />
         <Resultado rotulo="Pluma da simulação" valor={`${fmtNum(r.pluma_t, 1)} t`} cor={r.sobra_t < -0.05 ? COR.vermelho : COR.verdeForte}
           nota={r.sobra_t < -0.05 ? `faltam ${fmtNum(-r.sobra_t, 1)} t (pivôs selecionados)` : `sobram ${fmtNum(r.sobra_t, 1)} t para vender`} />
         <Resultado rotulo="HVI no prazo" valor={`${r.no_prazo} de ${r.contratos}`} cor={r.no_prazo === r.contratos ? COR.verdeForte : COR.vermelho}
@@ -618,13 +630,12 @@ function Fechamento({ fech, config, setFech }) {
             <tr>
               <th style={thT}>Contrato</th>
               <th style={{ ...thT, textAlign: 'right' }}>Pluma (t)</th>
-              <th style={{ ...thT, textAlign: 'right' }}>Acumulado (t)</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Lotes · caminhões</th>
               <th style={thT}>Embarque (prazo)</th>
               <th style={thT}>HVI até</th>
-              <th style={thT}>Pluma pronta</th>
-              <th style={thT}>Folga</th>
-              <th style={thT}>Embarque</th>
-              <th style={thT}>Faturamento</th>
+              <th style={thT}>Pluma pronta (1º lote – último)</th>
+              <th style={thT}>Folga (1º lote)</th>
+              <th style={thT}>Carregamento (1º – último caminhão)</th>
               <th style={thT}>Recebimento</th>
               <th style={{ ...thT, textAlign: 'right' }}>Valor</th>
             </tr>
@@ -638,23 +649,35 @@ function Fechamento({ fech, config, setFech }) {
                   {l.pagamento && <div style={{ fontSize: 11.5, color: COR.suave }} title="Condição de pagamento (Gestão do algodão)">{l.pagamento}</div>}
                 </td>
                 <td style={{ ...td, textAlign: 'right' }}>{fmtNum(l.kg / 1000, 1)}</td>
-                <td style={{ ...td, textAlign: 'right', color: COR.suave }}>{fmtNum(l.acumulado_kg / 1000, 1)}</td>
+                <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{l.lotes} · {l.caminhoes}</td>
                 <td style={td}>
                   {dataCurta(l.embarque_inicio)} a {dataCurta(l.embarque_fim)}
                   {l.sem_prazo && <div style={{ fontSize: 11.5, color: COR.amareloTexto }}>sem prazo: mês do casamento</div>}
                 </td>
                 <td style={{ ...td, fontWeight: 700 }}>{dataCurta(l.hvi_ate)}</td>
-                <td style={td}>{l.pronto ? dataCurta(l.pronto) : <span style={{ color: COR.vermelho, fontWeight: 600 }}>não chega</span>}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                  {l.pronto_primeiro ? dataCurta(l.pronto_primeiro) : <span style={{ color: COR.vermelho, fontWeight: 600 }}>não chega</span>}
+                  {l.pronto_primeiro && <> – {l.pronto ? dataCurta(l.pronto) : <span style={{ color: COR.vermelho, fontWeight: 600 }}>não completa</span>}</>}
+                </td>
                 <td style={{ ...td, fontWeight: 800, color: corFolga(l), whiteSpace: 'nowrap' }}>
                   {l.folga == null ? '–' : l.ok ? `✓ ${l.folga} d` : `✗ ${-l.folga} d atraso`}
                 </td>
-                <td style={td}>
-                  {dataCurta(l.embarque)}
-                  {l.embarque && l.embarque !== l.embarque_inicio && <div style={{ fontSize: 11.5, color: COR.vermelho }}>{l.fora_do_prazo ? 'depois do prazo do contrato' : 'adiado pelos HVI'}</div>}
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                  {l.embarque ? <>{dataCurta(l.embarque)} – {l.embarque_ultimo ? dataCurta(l.embarque_ultimo) : <span style={{ color: COR.vermelho }}>{l.lotes_embarcados} de {l.lotes} lotes</span>}</> : '–'}
+                  {l.embarque && l.embarque !== l.embarque_inicio && !l.fora_do_prazo && <div style={{ fontSize: 11.5, color: COR.vermelho }}>começa depois, pelos HVI</div>}
+                  {l.fora_do_prazo && <div style={{ fontSize: 11.5, color: COR.vermelho }}>passa do prazo do contrato</div>}
                 </td>
-                <td style={td}>{dataCurta(l.faturamento)}</td>
-                <td style={{ ...td, fontWeight: 700 }}>
-                  {dataCurta(l.recebimento)}
+                <td style={td}>
+                  <select style={{ ...campo, height: 30, padding: '0 6px', fontSize: 12, width: 'auto' }} value={l.regra}
+                    title={l.regra_informada ? 'Escolhido aqui' : 'Pela condição de pagamento do contrato'}
+                    onChange={(e) => setRegra(l.contrato_id, e.target.value, /100\s*%|total|integral/i.test(String(l.pagamento || '')) ? 'total' : 'lote')}>
+                    <option value="lote">por caminhão</option>
+                    <option value="total">após 100%</option>
+                  </select>
+                  <div style={{ fontWeight: 700, marginTop: 4, whiteSpace: 'nowrap' }}>
+                    {l.recebimentos.length === 0 ? '–' : l.recebimentos.length === 1 ? dataCurta(l.recebimento)
+                      : <>{dataCurta(l.recebimento)} – {l.recebimento_ultimo ? dataCurta(l.recebimento_ultimo) : '…'}</>}
+                  </div>
                   {l.mes_diferente && <div style={{ fontSize: 11.5, color: COR.amareloTexto }}>casamento: {mesTxt(l.mes_casamento)}</div>}
                 </td>
                 <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtMoeda(l.valor, l.moeda, { compacto: true })}</td>
@@ -679,9 +702,9 @@ function Fechamento({ fech, config, setFech }) {
               </tr>
             );
           })}
-          {fech.linhas.some((l) => !l.recebimento) && (
+          {fech.linhas.some((l) => l.recebido_kg < l.kg - 1) && (
             <tr><td style={{ ...td, fontWeight: 700, color: COR.vermelho }}>sem data</td>
-              <td style={{ ...td, textAlign: 'right', color: COR.vermelho, fontWeight: 700 }}>{moedas(fech.linhas.filter((l) => !l.recebimento).reduce((o, l) => ({ ...o, [l.moeda]: (o[l.moeda] || 0) + l.valor }), {}))}</td>
+              <td style={{ ...td, textAlign: 'right', color: COR.vermelho, fontWeight: 700 }}>{moedas(fech.linhas.filter((l) => l.recebido_kg < l.kg - 1).reduce((o, l) => ({ ...o, [l.moeda]: (o[l.moeda] || 0) + l.valor * (1 - l.recebido_kg / l.kg) }), {}))}</td>
               <td style={td} /></tr>
           )}
         </tbody>
