@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pedir, fmtNum, fmtData, s, estiloAba, COR } from '../comum';
-import { simularColheita, simularSoColheita, dimensionar, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
+import { simularColheita, simularSoColheita, dimensionarMetas, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
 
 /**
  * Simulação da colheita (aba de Contratos, ao lado da Gestão do algodão), em blocos: 1 pivôs (plantio e colheita
@@ -116,36 +116,56 @@ function RitmoColheita({ haDia, talhoes, peso, rendimento, sim }) {
   );
 }
 
-/** Um prazo e a sugestão de dimensionamento para cumpri-lo (colhedoras ou caminhões). */
-function Sugestao({ titulo, data, aoData, r, unidade, rotuloFim, detalhe, aoAplicar }) {
-  const nome = (n) => `${n} ${n === 1 ? unidade[0] : unidade[1]}`;
+/** Metas de pluma (data + t) com o atingido no planejamento atual e a sugestão para cumprir todas. */
+function Metas({ metas, dim, setMeta, tirarMeta, aplicar }) {
+  if (!metas.length) return <div style={s.aviso}>Nenhuma meta. Clique em “+ Meta” (ex.: 500 t de pluma beneficiada até 31/07).</div>;
+  const atual = new Map(((dim && dim.atual) || []).map((x) => [`${x.data}|${x.meta_t}`, x]));
+  const muda = dim && dim.possivel && !dim.cumpre_hoje;
+  const linhaSug = (rotulo, de, para, un) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '4px 0', fontSize: 13.5 }}>
+      <span>{rotulo}</span>
+      <span style={{ fontWeight: 800 }}>{para === de ? <span style={{ color: COR.suave, fontWeight: 600 }}>{de} {un} (como está)</span> : <>{de} → <span style={{ color: COR.verdeForte }}>{para}</span> {un}</>}</span>
+    </div>
+  );
   return (
-    <div style={{ ...caixa, background: '#fff' }}>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, fontWeight: 700 }}>
-        {titulo}
-        <input type="date" style={{ ...campo, width: 160 }} value={data || ''} onChange={(e) => aoData(e.target.value || null)} />
-      </label>
-      {!data && <div style={{ ...s.aviso, marginTop: 8 }}>Sem prazo.</div>}
-      {data && r && r.possivel && (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 13, color: COR.suave }}>Mínimo para cumprir</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 24, fontWeight: 800, color: COR.verdeForte }}>{nome(r.n)}</span>
-            {r.n !== r.atual
-              ? <button type="button" style={{ ...s.botao, padding: '6px 14px', fontSize: 13 }} onClick={() => aoAplicar(r.n)}>Aplicar (hoje: {r.atual})</button>
-              : <span style={{ fontSize: 12.5, fontWeight: 700, color: COR.verdeForte }}>✓ é o que está informado</span>}
-          </div>
-          <div style={{ fontSize: 12.5, marginTop: 4 }}>{rotuloFim} em <b>{fmtData(r.fim)}</b>{r.fim < data ? ` (${Math.round((Date.parse(data) - Date.parse(r.fim)) / 864e5)} d de folga)` : ' (no limite)'}</div>
-          <div style={{ fontSize: 11.5, color: COR.suave, marginTop: 2 }}>{detalhe(r)}</div>
-          {r.atual > r.n && <div style={{ fontSize: 11.5, color: '#9a5800', marginTop: 2 }}>Hoje há {r.atual - r.n} a mais do que o necessário.</div>}
-        </div>
-      )}
-      {data && r && !r.possivel && (
-        <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: '#fdecea', color: COR.vermelho, fontSize: 13, fontWeight: 600 }}>
-          Não dá para cumprir: {r.motivo}.
-        </div>
-      )}
-      {data && !r && <div style={{ ...s.aviso, marginTop: 8 }}>Preencha os pivôs e as máquinas para calcular.</div>}
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14, alignItems: 'start' }}>
+      <table style={{ ...s.tabela, fontSize: 13.5 }}>
+        <thead><tr><th style={thT}>Até</th><th style={{ ...thT, textAlign: 'right' }}>Pluma beneficiada (t)</th><th style={thT}>Planejamento atual</th><th style={thT} /></tr></thead>
+        <tbody>
+          {metas.map((m, i) => {
+            const x = atual.get(`${m.data}|${Number(m.pluma_t)}`);
+            return (
+              <tr key={i}>
+                <td style={{ ...td, width: 160 }}><input type="date" style={campo} value={m.data || ''} onChange={(e) => setMeta(i, 'data', e.target.value || null)} /></td>
+                <td style={{ ...td, width: 140 }}><Num valor={m.pluma_t} casas={1} sufixo="t" aoMudar={(v) => setMeta(i, 'pluma_t', v)} /></td>
+                <td style={{ ...td, paddingTop: 14 }}>
+                  {x ? <span style={{ fontWeight: 700, color: x.ok ? COR.verdeForte : COR.vermelho }}>{x.ok ? '✓' : '✗'} {fmtNum(x.pluma_t, 1)} t até {dataCurta(x.data)}{!x.ok && ` (faltam ${fmtNum(x.meta_t - x.pluma_t, 1)} t)`}</span> : <span style={{ color: COR.suave }}>–</span>}
+                </td>
+                <td style={{ ...td, width: 30, paddingTop: 14 }}>
+                  <button type="button" title="Tirar esta meta" style={{ all: 'unset', cursor: 'pointer', color: COR.vermelho, fontWeight: 700 }} onClick={() => tirarMeta(i)}>✕</button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div style={{ ...caixa, background: '#fff' }}>
+        {!dim && <div style={s.aviso}>Preencha a data e a pluma da meta.</div>}
+        {dim && !dim.possivel && <div style={{ color: COR.vermelho, fontWeight: 600, fontSize: 13.5 }}>Não dá para cumprir: {dim.motivo}.</div>}
+        {dim && dim.possivel && dim.cumpre_hoje && <div style={{ color: COR.verdeForte, fontWeight: 700, fontSize: 14 }}>✓ O planejamento atual cumpre todas as metas.</div>}
+        {muda && (
+          <>
+            <div style={{ fontWeight: 800, marginBottom: 6 }}>Para cumprir todas as metas, o mínimo é:</div>
+            {linhaSug('Colhedoras', dim.colhedoras.atual, dim.colhedoras.n, '')}
+            {linhaSug('Caminhões', dim.caminhoes.atual, dim.caminhoes.n, '')}
+            {(dim.capacidade_t || []).map((a) => <div key={a.id}>{linhaSug(`Capacidade · ${a.nome}`, fmtNum(a.atual, 0), fmtNum(a.necessaria, 0), `${a.unidade}/dia`)}</div>)}
+            <div style={{ fontSize: 12, color: COR.suave, margin: '6px 0 10px' }}>
+              {dim.com_sugestao.map((x) => `${fmtNum(x.pluma_t, 0)} t até ${dataCurta(x.data)}`).join(' · ')} com a sugestão. Os demais parâmetros ficam como estão; o início do transporte fica automático.
+            </div>
+            <button type="button" style={{ ...s.botao, padding: '8px 16px', fontSize: 13.5 }} onClick={aplicar}>Aplicar sugestão</button>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -212,7 +232,7 @@ export default function SimuladorColheita() {
       .then((r) => {
         const c = r.config || CONFIG_PADRAO;
         setConfig({ colheita: { ...CONFIG_PADRAO.colheita, ...(c.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(c.transporte || {}) },
-          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {}, prazos: { colheita: null, entrega: null, ...(c.prazos || {}) } });
+          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {}, metas: c.metas || [] });
         setDestinos(r.destinos || []); setPlantios(r.plantios || {});
         setSalvo(r.atualizado_em ? { em: r.atualizado_em, por: r.atualizado_por } : null);
       })
@@ -229,9 +249,9 @@ export default function SimuladorColheita() {
   const peso = params && Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
   const sim = useMemo(() => (config && params ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
     [config, talhoes, params, peso]);
-  // dimensionamento pelos prazos (colhedoras e caminhões mínimos)
-  const dim = useMemo(() => (config && params && (config.prazos.colheita || config.prazos.entrega)
-    ? dimensionar({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null), [config, talhoes, params, peso]);
+  // metas de pluma beneficiada: o que falta (colhedoras, caminhões, algodoeira) para cumprir
+  const dim = useMemo(() => (config && params && config.metas.some((m) => m.data && m.pluma_t > 0)
+    ? dimensionarMetas({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null), [config, talhoes, params, peso]);
   // só a colheita (cronograma e datas dos pivôs mesmo sem transporte e algodoeiras preenchidos)
   const simCol = useMemo(() => (sim && sim.ok ? sim : config ? simularSoColheita({ talhoes, pesoRolinho: peso, config }) : null), [sim, config, talhoes, peso]);
 
@@ -253,7 +273,13 @@ export default function SimuladorColheita() {
   };
   const setColheita = (k, v) => mudar((c) => ({ ...c, colheita: { ...c.colheita, [k]: v } }));
   const setTransporte = (k, v) => mudar((c) => ({ ...c, transporte: { ...c.transporte, [k]: v } }));
-  const setPrazo = (k, v) => mudar((c) => ({ ...c, prazos: { ...c.prazos, [k]: v } }));
+  const setMeta = (i, k, v) => mudar((c) => ({ ...c, metas: c.metas.map((m, j) => (j === i ? { ...m, [k]: v } : m)) }));
+  const novaMeta = () => mudar((c) => ({ ...c, metas: [...c.metas, { data: null, pluma_t: null }] }));
+  const tirarMeta = (i) => mudar((c) => ({ ...c, metas: c.metas.filter((_, j) => j !== i) }));
+  const aplicarDim = () => mudar((c) => ({ ...c,
+    colheita: { ...c.colheita, colhedoras: dim.colhedoras.n },
+    transporte: { ...c.transporte, caminhoes: dim.caminhoes.n, inicio: null },
+    algodoeiras: dim.fator_algodoeiras > 1 ? c.algodoeiras.map((a) => ({ ...a, capacidade_t: Math.ceil((Number(a.capacidade_t) || 0) * dim.fator_algodoeiras) })) : c.algodoeiras }));
   const setPivo = (id, k, v) => mudar((c) => {
     const p = { ...(c.pivos[String(id)] || {}), [k]: v };
     if (!p.fora) delete p.fora;
@@ -386,18 +412,10 @@ export default function SimuladorColheita() {
         </div>
       </Bloco>
 
-      <Bloco n={2} titulo="Prazos" cor="#9a5800"
-        nota="Informe até quando quer colher e entregar: o simulador procura o mínimo de colhedoras e de caminhões que cumprem cada prazo, com os demais parâmetros como estão.">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14 }}>
-          <Sugestao titulo="Colher até" data={config.prazos.colheita} aoData={(v) => setPrazo('colheita', v)} r={dim && dim.colhedoras}
-            unidade={['colhedora', 'colhedoras']} rotuloFim="colheita termina"
-            detalhe={(x) => `${fmtNum(config.colheita.ha_dia, 1)} ha por colhedora por dia · ${fmtNum(config.colheita.eficiencia ?? 100, 0)}% de eficiência`}
-            aoAplicar={(n) => setColheita('colhedoras', n)} />
-          <Sugestao titulo="Entregar na algodoeira até" data={config.prazos.entrega} aoData={(v) => setPrazo('entrega', v)} r={dim && dim.caminhoes}
-            unidade={['caminhão', 'caminhões']} rotuloFim="última carga chega na algodoeira"
-            detalhe={(x) => `${fmtNum(config.transporte.viagens_semana ?? config.transporte.viagens_dia, 0)} viagens por caminhão por semana · ${fmtNum(cap.rolinhos_viagem, 0)} Rolinhos por viagem · com ${x.colhedoras} ${x.colhedoras === 1 ? 'colhedora' : 'colhedoras'}${dim && dim.colhedoras && dim.colhedoras.possivel ? ' (a sugerida)' : ''}${x.sem_algodoeira ? ' · sem algodoeira cadastrada, não conta o recebimento' : ''}`}
-            aoAplicar={(n) => setTransporte('caminhoes', n)} />
-        </div>
+      <Bloco n={2} titulo="Metas de pluma beneficiada" cor="#9a5800"
+        nota="Quanto de pluma precisa estar beneficiado até cada data (acumulado). O simulador mostra se o planejamento cumpre e, se não, o mínimo de colhedoras, caminhões e capacidade das algodoeiras para cumprir todas."
+        acoes={<button type="button" style={{ ...s.botaoSec, padding: '6px 14px', fontSize: 13 }} onClick={novaMeta}>+ Meta</button>}>
+        <Metas metas={config.metas} dim={dim} setMeta={setMeta} tirarMeta={tirarMeta} aplicar={aplicarDim} />
       </Bloco>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14 }}>
