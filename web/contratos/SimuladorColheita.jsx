@@ -529,7 +529,7 @@ function Cronograma({ sim, completo }) {
   const linhaBase = { display: 'flex', alignItems: 'center', minHeight: 30, borderBottom: `1px solid ${COR.linha}` };
   const trilho = { position: 'relative', flex: 1, height: 30 };
   const barra = (de, ate, cor, texto, dica, extra = {}) => (
-    <div title={dica} style={{ position: 'absolute', top: 6, height: 18, left: pos(de), width: larg(de, ate), background: cor, borderRadius: 5, color: '#fff',
+    <div title={dica} style={{ position: 'absolute', top: 6, height: 18, zIndex: 1, left: pos(de), width: larg(de, ate), background: cor, borderRadius: 5, color: '#fff',
       fontSize: 11, fontWeight: 700, lineHeight: '18px', paddingLeft: 5, whiteSpace: 'nowrap', overflow: 'visible', boxSizing: 'border-box', ...extra }}>{texto}</div>
   );
   const grade = (
@@ -537,12 +537,15 @@ function Cronograma({ sim, completo }) {
       {meses.slice(1).map((x) => <div key={x.m} style={{ position: 'absolute', top: 0, bottom: 0, left: pos(x.m), borderLeft: `1px dashed ${COR.borda}` }} />)}
     </div>
   );
-  const Linha = ({ rotulo, nota, children, forte }) => (
-    <div style={{ ...linhaBase, background: forte ? '#fafbfa' : undefined }}>
-      <div style={{ width: ROT, flex: 'none', paddingRight: 10, fontSize: 12.5, fontWeight: forte ? 800 : 600, lineHeight: 1.2 }}>
-        {rotulo}{nota && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>{nota}</span>}
+  // forte: etapa (fundo e borda à esquerda na cor dela); sub: pivô dentro da colheita (recuado, menor)
+  const Linha = ({ rotulo, nota, children, forte, sub, cor, fundo, separa }) => (
+    <div style={{ ...linhaBase, minHeight: sub ? 26 : 34, background: fundo || (forte ? '#fafbfa' : undefined),
+      borderTop: separa ? `2px solid ${COR.borda}` : undefined, borderLeft: forte ? `4px solid ${cor || COR.borda}` : '4px solid transparent' }}>
+      <div style={{ width: ROT, flex: 'none', padding: sub ? '0 10px 0 22px' : '0 10px 0 8px', fontSize: sub ? 12 : 13.5, fontWeight: forte ? 800 : 600, lineHeight: 1.2,
+        color: sub ? COR.suave : COR.texto }}>
+        {sub && <span style={{ marginRight: 4, color: COR.borda }}>└</span>}{rotulo}{nota && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>{nota}</span>}
       </div>
-      <div style={trilho}>{grade}{children}</div>
+      <div style={{ ...trilho, height: sub ? 26 : 34 }}>{grade}{children}</div>
     </div>
   );
   const per = (a, b) => `${dataCurta(a)} → ${dataCurta(b)} · ${diasEntre(a, b) + 1} d`;
@@ -570,33 +573,34 @@ function Cronograma({ sim, completo }) {
           </div>
         </div>
 
-        <Linha rotulo="Colheita" nota={`${pivos.length} pivôs · ${fmtNum(r.rolinhos, 0)} Rolinhos`} forte>
-          {barra(r.inicio, r.fim_colheita, '#3c8f25', per(r.inicio, r.fim_colheita), `Colheita: ${per(r.inicio, r.fim_colheita)}`)}
+        <Linha rotulo="Colheita (total)" nota={`${pivos.length} ${pivos.length === 1 ? 'pivô' : 'pivôs'} · ${fmtNum(r.rolinhos, 0)} Rolinhos`} forte cor="#2f6f1a" fundo="#eef7e8">
+          {barra(r.inicio, r.fim_colheita, '#2f6f1a', per(r.inicio, r.fim_colheita), `Colheita: ${per(r.inicio, r.fim_colheita)}`, { top: 5, height: 24, lineHeight: '24px', fontSize: 12.5 })}
         </Linha>
         {pivos.map((t) => (
-          <Linha key={t.talhao_id} rotulo={t.talhao} nota={`${fmtNum(t.area, 0)} ha · ${fmtNum(t.rolinhos, 0)} Rolinhos`}>
+          <Linha key={t.talhao_id} sub rotulo={t.talhao} nota={`${fmtNum(t.area, 0)} ha · ${fmtNum(t.rolinhos, 0)} Rolinhos`}>
             {t.apto && t.apto < t.inicio && barra(t.apto, somarDiasStr(t.inicio, -1), 'repeating-linear-gradient(45deg,#f5c77e,#f5c77e 3px,#fff1dc 3px,#fff1dc 6px)', '',
-              `Pronto em ${fmtData(t.apto)}, esperou ${t.atraso} d pela colhedora`, { color: COR.texto })}
-            {barra(t.inicio, t.fim, '#6cc24a', `${dataCurta(t.inicio)}–${dataCurta(t.fim)}`, `${t.talhao}: colheita ${per(t.inicio, t.fim)}${t.atraso > 0 ? ` (pronto ${t.atraso} d antes)` : ''}`, { color: '#17330d' })}
-            {t.apto && <div title={`Colheita prevista: ${fmtData(t.apto)}`} style={{ position: 'absolute', left: pos(t.apto), top: -2, transform: 'translateX(-50%)', color: '#b45309', fontSize: 11 }}>▼</div>}
+              `Pronto em ${fmtData(t.apto)}, esperou ${t.atraso} d pela colhedora`, { color: COR.texto, top: 8, height: 10 })}
+            {barra(t.inicio, t.fim, '#b7e19f', '', `${t.talhao}: colheita ${per(t.inicio, t.fim)}${t.atraso > 0 ? ` (pronto ${t.atraso} d antes)` : ''}`, { top: 8, height: 10, border: '1px solid #6cc24a' })}
+            <div style={{ position: 'absolute', left: `calc(${pos(t.fim)} + ${(1 / total) * 100}% + 6px)`, top: 6, fontSize: 11, color: COR.suave, whiteSpace: 'nowrap' }}>{`${dataCurta(t.inicio)}–${dataCurta(t.fim)}`}</div>
+            {t.apto && <div title={`Colheita prevista: ${fmtData(t.apto)}`} style={{ position: 'absolute', left: pos(t.apto), top: -1, transform: 'translateX(-50%)', color: '#b45309', fontSize: 10, zIndex: 2 }}>▼</div>}
           </Linha>
         ))}
         {completo && r.primeiro_transporte && (
-          <Linha rotulo="Transporte" nota={`pico de ${fmtNum(r.pico_lavoura, 0)} Rolinhos na lavoura${r.pico_lavoura_data ? ` em ${dataCurta(r.pico_lavoura_data)}` : ''}`} forte>
+          <Linha rotulo="Transporte" separa cor="#b45309" nota={`pico de ${fmtNum(r.pico_lavoura, 0)} Rolinhos na lavoura${r.pico_lavoura_data ? ` em ${dataCurta(r.pico_lavoura_data)}` : ''}`} forte>
             {barra(r.primeiro_transporte, r.fim_transporte, '#b45309', `${per(r.primeiro_transporte, r.fim_transporte)} · ${fmtNum(r.viagens, 0)} viagens`, `Transporte: ${per(r.primeiro_transporte, r.fim_transporte)} · ${fmtNum(r.viagens, 0)} viagens de ${fmtNum(r.rolinhos_viagem, 0)} Rolinhos`)}
           </Linha>
         )}
         {completo && sim.algodoeiras.map((a, i) => {
           const cor = CORES_ALG[i % CORES_ALG.length];
           return (
-            <Linha key={a.id} rotulo={a.nome} nota={`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.pluma_t, 0)} t pluma`} forte>
+            <Linha key={a.id} rotulo={a.nome} cor={cor} nota={`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.pluma_t, 0)} t pluma`} forte>
               {a.primeiro_recebimento && a.fim && barra(a.primeiro_recebimento, a.fim, cor, per(a.primeiro_recebimento, a.fim),
                 `${a.nome}: recebe de ${fmtData(a.primeiro_recebimento)}, beneficia de ${fmtData(a.primeiro_beneficiamento)} a ${fmtData(a.fim)}${a.dias_fila ? ` · ${a.dias_fila} d com fila no pátio` : ''}`)}
             </Linha>
           );
         })}
         {completo && (
-          <Linha rotulo="Pluma beneficiada" nota={`${fmtNum(r.pluma_t, 0)} t · fim em ${fmtData(r.fim_beneficiamento)}`} forte>
+          <Linha rotulo="Pluma beneficiada" cor={COR.verdeForte} separa nota={`${fmtNum(r.pluma_t, 0)} t · fim em ${fmtData(r.fim_beneficiamento)}`} forte>
             {meses.map((x) => {
               const ate = somarDiasStr(x.prox, -1);
               const noMes = sim.dias.filter((d) => d.data >= x.m && d.data <= ate).reduce((t, d) => t + d.pluma_kg, 0);
