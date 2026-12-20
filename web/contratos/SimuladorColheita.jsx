@@ -478,85 +478,70 @@ export default function SimuladorColheita() {
         {config.algodoeiras.length === 0 ? (
           <div style={s.aviso}>Nenhuma algodoeira. Clique em “+ Algodoeira”{destinos.length ? ` (sugestões pelos destinos das cargas na SSCrop: ${destinos.join(', ')})` : ''}.</div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
+          <div style={{ display: 'grid', gap: 12 }}>
             <datalist id="sim-destinos">{destinos.map((d) => <option key={d} value={d} />)}</datalist>
-            <table style={{ ...s.tabela, fontSize: 13 }}>
-              <thead>
-                <tr>
-                  <th style={thT}>Algodoeira</th>
-                  <th style={thT} title="Capacidade diária de beneficiamento de algodão em caroço, em toneladas ou em Rolinhos">Capacidade<br />(algodão em caroço/dia)</th>
-                  <th style={{ ...thT, textAlign: 'right' }}>Eficiência</th>
-                  <th style={{ ...thT, textAlign: 'right' }} title="Capacidade × eficiência">Efetiva<br />(por dia)</th>
-                  <th style={{ ...thT, textAlign: 'right' }} title="Dias de viagem da lavoura até a algodoeira (vazio = 1)">Trânsito<br />(dias)</th>
-                  <th style={thT} title="A partir desta data a algodoeira recebe carga">Início do<br />recebimento</th>
-                  <th style={{ ...thT, textAlign: 'right' }} title="Rolinhos no pátio para começar a beneficiar; vazio = começa com o que chegar">Mínimo p/<br />beneficiar (Rolinhos)</th>
-                  <th style={{ ...thT, textAlign: 'right' }} title="Parte dos Rolinhos que vai para esta algodoeira">Participação</th>
-                  <th style={{ ...thT, textAlign: 'right' }} title="Quantos Rolinhos cabem no pátio; vazio = sem limite. Pátio cheio segura o Rolinho na lavoura">Pátio máx.<br />(Rolinhos)</th>
-                  <th style={thT} />
-                </tr>
-              </thead>
-              <tbody>
-                {config.algodoeiras.map((a, i) => (
-                  <tr key={a.id}>
-                    <td style={{ ...td, minWidth: 190 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ width: 10, height: 10, borderRadius: 3, background: CORES_ALG[i % CORES_ALG.length], flex: 'none' }} />
-                        <input style={campo} list="sim-destinos" value={a.nome} onChange={(e) => setAlg(a.id, 'nome', e.target.value)} />
-                      </div>
-                    </td>
-                    <td style={{ ...td, width: 210 }}>
+            {config.algodoeiras.map((a, i) => {
+              const cor = CORES_ALG[i % CORES_ALG.length];
+              const ef = a.eficiencia == null || a.eficiencia === '' ? 1 : Number(a.eficiencia) / 100;
+              const kgEf = (Number(a.capacidade_t) || 0) * (a.capacidade_unidade === 'rolinhos' ? peso : 1000) * ef;
+              // sugestão do início do recebimento: a saída da 1ª carga + o trânsito até esta algodoeira
+              const saida = config.transporte.inicio || sugTransp;
+              const sug = saida ? somarDiasStr(saida, a.transito == null || a.transito === '' ? 1 : Number(a.transito)) : null;
+              const res = sim && sim.ok ? sim.algodoeiras.find((y) => y.id === a.id) : null;
+              // rótulo com altura de duas linhas: os campos ficam na mesma altura mesmo quando um rótulo quebra
+              const rot = { fontSize: 11.5, fontWeight: 700, color: COR.suave, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4, minHeight: 30, display: 'flex', alignItems: 'flex-end', lineHeight: 1.3 };
+              const campoAlg = (rotulo, dica, conteudo, abaixo) => (
+                <div title={dica}>
+                  <div style={rot}>{rotulo}</div>
+                  {conteudo}
+                  {abaixo}
+                </div>
+              );
+              return (
+                <div key={a.id} style={{ border: `1px solid ${COR.borda}`, borderLeft: `4px solid ${cor}`, borderRadius: 10, padding: '12px 14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+                    <input style={{ ...campo, maxWidth: 320, fontWeight: 700 }} list="sim-destinos" value={a.nome} placeholder="Nome da algodoeira" onChange={(e) => setAlg(a.id, 'nome', e.target.value)} />
+                    <span style={{ fontSize: 12.5, color: COR.suave }}>efetiva: <b style={{ color: COR.texto }}>{fmtNum(kgEf / 1000, 1)} t/dia</b> · {fmtNum(kgEf / peso, 1)} Rolinhos/dia</span>
+                    <span style={{ flex: 1 }} />
+                    <button type="button" title="Tirar esta algodoeira do planejamento" style={{ all: 'unset', cursor: 'pointer', color: COR.vermelho, fontWeight: 700, padding: '0 4px' }}
+                      onClick={() => { if (window.confirm(`Tirar ${a.nome || 'esta algodoeira'} do planejamento?`)) tirarAlg(a.id); }}>✕</button>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(165px, 1fr))', gap: '12px 14px', alignItems: 'start' }}>
+                    {campoAlg('Capacidade (algodão em caroço/dia)', 'Capacidade diária de beneficiamento de algodão em caroço, em toneladas ou em Rolinhos', (
                       <div style={{ display: 'flex', gap: 6 }}>
-                        <Num valor={a.capacidade_t} casas={1} largura={100} aoMudar={(v) => setAlg(a.id, 'capacidade_t', v)} />
-                        <select style={{ ...campo, width: 104, padding: '0 6px' }} value={a.capacidade_unidade === 'rolinhos' ? 'rolinhos' : 't'}
+                        <Num valor={a.capacidade_t} casas={1} aoMudar={(v) => setAlg(a.id, 'capacidade_t', v)} />
+                        <select style={{ ...campo, width: 'auto', padding: '0 6px' }} value={a.capacidade_unidade === 'rolinhos' ? 'rolinhos' : 't'}
                           onChange={(e) => setAlg(a.id, 'capacidade_unidade', e.target.value)}>
                           <option value="t">t</option>
                           <option value="rolinhos">Rolinhos</option>
                         </select>
                       </div>
-                    </td>
-                    <td style={{ ...td, width: 100 }}><Num valor={a.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'eficiencia', v)} /></td>
-                    <td style={{ ...td, ...s.num, paddingTop: 10 }}>{(() => {
-                      const ef = a.eficiencia == null || a.eficiencia === '' ? 1 : Number(a.eficiencia) / 100;
-                      const kg = (Number(a.capacidade_t) || 0) * (a.capacidade_unidade === 'rolinhos' ? peso : 1000) * ef;
-                      return (<><b>{fmtNum(kg / 1000, 1)} t</b><span style={{ display: 'block', fontSize: 11.5, color: COR.suave }}>{fmtNum(kg / peso, 1)} Rolinhos</span></>);
-                    })()}</td>
-                    <td style={{ ...td, width: 80 }}><Num valor={a.transito ?? null} placeholder="1" aoMudar={(v) => setAlg(a.id, 'transito', v)} /></td>
-                    <td style={{ ...td, width: 150 }}>
-                      <input type="date" style={campo} value={a.inicio || ''} onChange={(e) => setAlg(a.id, 'inicio', e.target.value || null)} />
-                      {(() => {
-                        // sugestão: a saída da 1ª carga + o trânsito até esta algodoeira
-                        const saida = config.transporte.inicio || sugTransp;
-                        const sug = saida ? somarDiasStr(saida, a.transito == null || a.transito === '' ? 1 : Number(a.transito)) : null;
-                        return sug && a.inicio !== sug ? (
-                          <button type="button" onClick={() => setAlg(a.id, 'inicio', sug)} title={`1ª carga sai em ${fmtData(saida)} e chega depois do trânsito`}
-                            style={{ all: 'unset', cursor: 'pointer', display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: '#9a5800' }}>
-                            sugestão: {dataCurta(sug)} (chega a 1ª carga) →
-                          </button>
-                        ) : null;
-                      })()}
-                    </td>
-                    <td style={{ ...td, width: 130 }}>
-                      <Num valor={a.min_inicio ?? null} placeholder="sem mínimo" aoMudar={(v) => setAlg(a.id, 'min_inicio', v)} />
-                      {(() => {
-                        const x = sim && sim.ok ? sim.algodoeiras.find((y) => y.id === a.id) : null;
-                        return x && x.primeiro_beneficiamento ? (
-                          <span style={{ display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: COR.verdeForte, whiteSpace: 'nowrap' }}
-                            title={x.inicio_benef_motivo === 'fim' ? 'O volume desta algodoeira não chega ao mínimo: começa quando chega a última carga' : ''}>
-                            beneficia a partir de {dataCurta(x.primeiro_beneficiamento)}{x.inicio_benef_motivo === 'fim' ? ' (todo o volume)' : ''}
-                          </span>
-                        ) : null;
-                      })()}
-                    </td>
-                    <td style={{ ...td, width: 100 }}><Num valor={a.participacao} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'participacao', v)} /></td>
-                    <td style={{ ...td, width: 110 }}><Num valor={a.patio_max} placeholder="sem limite" aoMudar={(v) => setAlg(a.id, 'patio_max', v)} /></td>
-                    <td style={{ ...td, width: 30, paddingTop: 14 }}>
-                      <button type="button" title="Tirar esta algodoeira do planejamento" style={{ all: 'unset', cursor: 'pointer', color: COR.vermelho, fontWeight: 700 }}
-                        onClick={() => { if (window.confirm(`Tirar ${a.nome || 'esta algodoeira'} do planejamento?`)) tirarAlg(a.id); }}>✕</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    ))}
+                    {campoAlg('Eficiência', 'Capacidade × eficiência = efetiva', <Num valor={a.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'eficiencia', v)} />)}
+                    {campoAlg('Trânsito (dias)', 'Dias de viagem da lavoura até a algodoeira (vazio = 1)', <Num valor={a.transito ?? null} placeholder="1" sufixo="dias" aoMudar={(v) => setAlg(a.id, 'transito', v)} />)}
+                    {campoAlg('Início do recebimento', 'A partir desta data a algodoeira recebe carga',
+                      <input type="date" style={campo} value={a.inicio || ''} onChange={(e) => setAlg(a.id, 'inicio', e.target.value || null)} />,
+                      sug && a.inicio !== sug ? (
+                        <button type="button" onClick={() => setAlg(a.id, 'inicio', sug)} title={`1ª carga sai em ${fmtData(saida)} e chega depois do trânsito`}
+                          style={{ all: 'unset', cursor: 'pointer', display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: '#9a5800' }}>
+                          sugestão: {dataCurta(sug)} (chega a 1ª carga) →
+                        </button>
+                      ) : null)}
+                    {campoAlg('Mínimo p/ beneficiar', 'Rolinhos no pátio para começar a beneficiar; vazio = começa com o que chegar',
+                      <Num valor={a.min_inicio ?? null} placeholder="sem mínimo" sufixo="Rolinhos" aoMudar={(v) => setAlg(a.id, 'min_inicio', v)} />,
+                      res && res.primeiro_beneficiamento ? (
+                        <span style={{ display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: COR.verdeForte }}
+                          title={res.inicio_benef_motivo === 'fim' ? 'O volume desta algodoeira não chega ao mínimo: começa quando chega a última carga' : ''}>
+                          beneficia a partir de {dataCurta(res.primeiro_beneficiamento)}{res.inicio_benef_motivo === 'fim' ? ' (todo o volume)' : ''}
+                        </span>
+                      ) : null)}
+                    {campoAlg('Participação', 'Parte dos Rolinhos que vai para esta algodoeira', <Num valor={a.participacao} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'participacao', v)} />)}
+                    {campoAlg('Pátio máx.', 'Quantos Rolinhos cabem no pátio; vazio = sem limite. Pátio cheio segura o Rolinho na lavoura',
+                      <Num valor={a.patio_max} placeholder="sem limite" sufixo="Rolinhos" aoMudar={(v) => setAlg(a.id, 'patio_max', v)} />)}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </Bloco>
