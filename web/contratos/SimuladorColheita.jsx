@@ -1,0 +1,500 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { pedir, fmtNum, fmtData, s, COR } from '../comum';
+import { Painel } from '../ui';
+import { simularColheita, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
+
+/**
+ * Simulador de planejamento operacional da colheita (dentro da Gestão do algodão). Linha do tempo diária, de segunda a
+ * domingo: colheita → estoque na lavoura → transporte → pátio de cada algodoeira → beneficiamento → pluma. Usa a
+ * produção estimada dos talhões marcados, o rendimento de pluma e o peso do Rolinho da própria Gestão do algodão
+ * (nada se repete aqui). A configuração (colheita, transporte e algodoeiras) fica gravada no portal, por safra.
+ */
+
+const GARGALO = {
+  colheita: { nome: 'Colheita', cor: '#3c8f25', fundo: '#e4f4da', dica: 'nada parado: transporte e algodoeiras esperam a colheita' },
+  transporte: { nome: 'Transporte', cor: '#b45309', fundo: '#fff1dc', dica: 'Rolinhos acumulando na lavoura com os caminhões no limite' },
+  recebimento: { nome: 'Recebimento', cor: '#6b3fa0', fundo: '#f1eafa', dica: 'Rolinhos na lavoura sem algodoeira para receber (fechada ou pátio cheio)' },
+  beneficiamento: { nome: 'Beneficiamento', cor: '#b3261e', fundo: '#fdecea', dica: 'fila no pátio da algodoeira com o beneficiamento no limite' },
+};
+const CORES_ALG = ['#1f6fb2', '#b3261e', '#6b3fa0', '#0f766e', '#a16207', '#be185d'];
+
+const campo = {
+  boxSizing: 'border-box', height: 38, width: '100%', padding: '0 10px', borderRadius: 8, border: `1px solid ${COR.borda}`,
+  fontSize: 14, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', background: '#fff', color: COR.texto,
+};
+const thT = { ...s.th, whiteSpace: 'normal', verticalAlign: 'bottom', padding: '8px 8px', lineHeight: 1.3 };
+const td = { ...s.td, padding: '7px 8px' };
+const caixa = { background: '#f8faf8', border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '14px 16px' };
+const rotCaixa = { fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 };
+const t1 = (kg) => `${fmtNum((Number(kg) || 0) / 1000, 1)} t`;
+const ro = (n) => fmtNum(Math.round(Number(n) || 0), 0);
+const pctTxt = (v) => (v == null ? '–' : `${fmtNum(v * 100, 0)}%`);
+const dataCurta = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '–');
+const DIAS_SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const diaSemana = (d) => DIAS_SEMANA[new Date(`${d}T12:00:00Z`).getUTCDay()];
+const novaId = () => `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+
+/** Número digitado (vírgula ou ponto); grava ao sair do campo. */
+function Num({ valor, aoMudar, casas = 0, placeholder = '', sufixo = null, largura }) {
+  const [v, setV] = useState(valor == null ? '' : String(valor).replace('.', ','));
+  useEffect(() => { setV(valor == null ? '' : String(valor).replace('.', ',')); }, [valor]);
+  const salvar = () => {
+    const t = String(v).trim();
+    if (t === '') { if (valor != null) aoMudar(null); return; }
+    const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
+    if (Number.isFinite(n) && n >= 0) { const r = Math.round(n * 10 ** casas) / 10 ** casas; if (r !== valor) aoMudar(r); else setV(String(valor).replace('.', ',')); } else setV(valor == null ? '' : String(valor).replace('.', ','));
+  };
+  return (
+    <div style={{ position: 'relative', width: largura }}>
+      <input style={{ ...campo, textAlign: 'right', paddingRight: sufixo ? 30 : 10 }} value={v} placeholder={placeholder} inputMode="decimal"
+        onChange={(e) => setV(e.target.value)} onBlur={salvar} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+      {sufixo && <span style={{ position: 'absolute', right: 10, top: 10, fontSize: 13, color: COR.suave }}>{sufixo}</span>}
+    </div>
+  );
+}
+
+function Linha({ rotulo, children, nota }) {
+  return (
+    <label style={{ display: 'grid', gridTemplateColumns: '1fr 120px', alignItems: 'center', gap: 10, marginBottom: 8, fontSize: 13 }}>
+      <span>{rotulo}{nota && <span style={{ display: 'block', fontSize: 11, color: COR.suave }}>{nota}</span>}</span>
+      {children}
+    </label>
+  );
+}
+
+function Resultado({ rotulo, valor, nota, cor }) {
+  return (
+    <div style={{ ...caixa, background: '#fff', padding: '12px 14px' }}>
+      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: COR.suave }}>{rotulo}</div>
+      <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: cor || COR.texto, fontVariantNumeric: 'tabular-nums' }}>{valor}</div>
+      {nota && <div style={{ fontSize: 12, color: COR.suave, marginTop: 3 }}>{nota}</div>}
+    </div>
+  );
+}
+
+function EtiquetaGargalo({ g }) {
+  const x = GARGALO[g];
+  if (!x) return null;
+  return <span title={x.dica} style={{ display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: x.cor, background: x.fundo, marginRight: 4, whiteSpace: 'nowrap' }}>{x.nome}</span>;
+}
+
+export default function SimuladorColheita({ safraId, volume, params, aoPesoRolinho }) {
+  const [config, setConfig] = useState(null);
+  const [destinos, setDestinos] = useState([]);
+  const [salvo, setSalvo] = useState(null); // { em, por }
+  const [erro, setErro] = useState('');
+  const [visao, setVisao] = useState('semanal');
+  const [dataPluma, setDataPluma] = useState('');
+  const timer = useRef(null);
+
+  // talhões marcados no cálculo, na ordem da tabela: é a ordem de colheita
+  const talhoes = useMemo(() => volume.talhoes.filter((t) => t.incluido), [volume]);
+  const idsTalhoes = talhoes.map((t) => t.talhao_id).join(',');
+
+  useEffect(() => {
+    if (!safraId) return;
+    setConfig(null); setErro('');
+    pedir(`/contratos/algodao/simulador?safra_id=${safraId}&talhoes=${idsTalhoes}`)
+      .then((r) => {
+        const c = r.config || CONFIG_PADRAO;
+        setConfig({ colheita: { ...CONFIG_PADRAO.colheita, ...(c.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(c.transporte || {}) }, algodoeiras: c.algodoeiras || [] });
+        setDestinos(r.destinos || []);
+        setSalvo(r.atualizado_em ? { em: r.atualizado_em, por: r.atualizado_por } : null);
+      })
+      .catch((e) => { setErro(e.message); setConfig({ ...CONFIG_PADRAO }); });
+  }, [safraId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // grava em segundo plano (um pouco depois da última mudança)
+  const mudar = (fn) => {
+    setConfig((c) => {
+      const n = fn(c);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        pedir('/contratos/algodao/simulador', { method: 'POST', body: JSON.stringify({ safra_id: safraId, config: n }) })
+          .then(() => { setSalvo({ em: new Date().toISOString(), por: 'você' }); setErro(''); })
+          .catch((e) => setErro(e.message));
+      }, 700);
+      return n;
+    });
+  };
+  const setColheita = (k, v) => mudar((c) => ({ ...c, colheita: { ...c.colheita, [k]: v } }));
+  const setTransporte = (k, v) => mudar((c) => ({ ...c, transporte: { ...c.transporte, [k]: v } }));
+  const setAlg = (id, k, v) => mudar((c) => ({ ...c, algodoeiras: c.algodoeiras.map((a) => (a.id === id ? { ...a, [k]: v } : a)) }));
+  const novaAlg = () => mudar((c) => {
+    const usados = new Set(c.algodoeiras.map((a) => a.nome));
+    const nome = destinos.find((d) => !usados.has(d)) || `Algodoeira ${c.algodoeiras.length + 1}`;
+    const resto = Math.max(100 - c.algodoeiras.reduce((t, a) => t + (Number(a.participacao) || 0), 0), 0);
+    return { ...c, algodoeiras: [...c.algodoeiras, { id: novaId(), nome, capacidade_t: 500, eficiencia: 85, inicio: c.colheita.inicio || null, participacao: resto, patio_max: null }] };
+  });
+  const tirarAlg = (id) => mudar((c) => ({ ...c, algodoeiras: c.algodoeiras.filter((a) => a.id !== id) }));
+
+  const peso = Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
+  const sim = useMemo(() => (config ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
+    [config, talhoes, params.rendimento_pluma, peso]);
+
+  if (!config) {
+    return <Painel titulo="Simulador da colheita"><div style={s.aviso}>{erro || 'Carregando o simulador…'}</div></Painel>;
+  }
+
+  const cap = capacidades(config);
+  const somaPart = config.algodoeiras.reduce((t, a) => t + (Number(a.participacao) || 0), 0);
+  const caroco = volume.producao.caroco * 15; // kg
+  const rolinhosTotal = caroco / peso;
+
+  return (
+    <Painel titulo="Simulador da colheita: colheita → transporte → algodoeira" semRolagem
+      subtitulo="Linha do tempo diária, de segunda a domingo. Cada etapa tem o seu estoque: o que a etapa seguinte não absorve no dia fica parado (na lavoura ou no pátio da algodoeira), e é aí que aparece o gargalo. Usa a produção estimada dos talhões marcados (na ordem da tabela), o rendimento de pluma e o peso do Rolinho desta tela. Só simulação: nada muda nos dados da produção nem na SSCrop."
+      acoes={salvo && <span style={{ fontSize: 12, color: COR.suave }}>gravado {salvo.por === 'você' ? 'agora' : `em ${fmtData(salvo.em)}${salvo.por ? ` por ${salvo.por}` : ''}`}</span>}>
+      {erro && <div style={s.erro}>{erro}</div>}
+
+      {/* parâmetros */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14, marginBottom: 14 }}>
+        <div style={caixa}>
+          <div style={{ ...rotCaixa, color: '#3c8f25' }}>1 · Colheita</div>
+          <Linha rotulo="Início da colheita">
+            <input type="date" style={campo} value={config.colheita.inicio || ''} onChange={(e) => setColheita('inicio', e.target.value || null)} />
+          </Linha>
+          <Linha rotulo="Colhedoras"><Num valor={config.colheita.colhedoras} aoMudar={(v) => setColheita('colhedoras', v)} /></Linha>
+          <Linha rotulo="Área por colhedora por dia"><Num valor={config.colheita.ha_dia} casas={1} sufixo="ha" aoMudar={(v) => setColheita('ha_dia', v)} /></Linha>
+          <Linha rotulo="Eficiência operacional"><Num valor={config.colheita.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setColheita('eficiencia', v)} /></Linha>
+          <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6 }}>
+            = {fmtNum(cap.colheita_ha, 1)} ha/dia{sim && sim.ok ? ` · ≈ ${ro(sim.capacidades.colheita_rolinhos)} Rolinhos/dia` : ''}
+          </div>
+        </div>
+
+        <div style={caixa}>
+          <div style={{ ...rotCaixa, color: '#b45309' }}>2 · Transporte</div>
+          <Linha rotulo="Caminhões"><Num valor={config.transporte.caminhoes} aoMudar={(v) => setTransporte('caminhoes', v)} /></Linha>
+          <Linha rotulo="Viagens por caminhão por dia"><Num valor={config.transporte.viagens_dia} casas={1} aoMudar={(v) => setTransporte('viagens_dia', v)} /></Linha>
+          <Linha rotulo="Rolinhos por viagem"><Num valor={config.transporte.rolinhos_viagem} aoMudar={(v) => setTransporte('rolinhos_viagem', v)} /></Linha>
+          <Linha rotulo="Eficiência operacional"><Num valor={config.transporte.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setTransporte('eficiencia', v)} /></Linha>
+          <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6 }}>
+            = {ro(cap.transporte_rolinhos)} Rolinhos/dia · {fmtNum((cap.transporte_rolinhos * peso) / 1000, 1)} t/dia
+          </div>
+        </div>
+
+        <div style={caixa}>
+          <div style={{ ...rotCaixa, color: COR.suave }}>Dados da Gestão do algodão</div>
+          <Linha rotulo="Algodão em caroço (estimado)" nota={`${volume.talhoes_incluidos} talhões marcados · ${fmtNum(volume.area, 0)} ha`}>
+            <span style={{ textAlign: 'right', fontWeight: 700 }}>{t1(caroco)}</span>
+          </Linha>
+          <Linha rotulo="Peso estimado do Rolinho" nota={Number(params.peso_rolinho) > 0 ? 'o mesmo da Produtividade estimada' : 'vazio na safra: usando 2.200 kg'}>
+            <Num valor={Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : null} placeholder="2200" sufixo="kg" aoMudar={(v) => v > 0 && aoPesoRolinho(v)} />
+          </Linha>
+          <Linha rotulo="Rolinhos estimados"><span style={{ textAlign: 'right', fontWeight: 700 }}>{ro(Math.ceil(rolinhosTotal - 1e-9))}</span></Linha>
+          <Linha rotulo="Rendimento de pluma" nota="edite na Produtividade estimada">
+            <span style={{ textAlign: 'right', fontWeight: 700 }}>{fmtNum(params.rendimento_pluma, 1)}%</span>
+          </Linha>
+        </div>
+      </div>
+
+      {/* algodoeiras */}
+      <div style={{ ...caixa, marginBottom: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ ...rotCaixa, color: '#1f6fb2', marginBottom: 0 }}>3 · Algodoeiras</div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            {config.algodoeiras.length > 0 && (
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: Math.abs(somaPart - 100) < 0.01 ? COR.verdeForte : '#b45309' }}>participação: {fmtNum(somaPart, 0)}%</span>
+            )}
+            <button type="button" style={{ ...s.botaoSec, padding: '6px 14px', fontSize: 13 }} onClick={novaAlg}>+ Algodoeira</button>
+          </div>
+        </div>
+        {config.algodoeiras.length === 0 ? (
+          <div style={{ ...s.aviso, marginTop: 10 }}>Nenhuma algodoeira. Clique em “+ Algodoeira”{destinos.length ? ` (sugestões pelos destinos das cargas na SSCrop: ${destinos.join(', ')})` : ''}.</div>
+        ) : (
+          <div style={{ overflowX: 'auto', marginTop: 10 }}>
+            <datalist id="sim-destinos">{destinos.map((d) => <option key={d} value={d} />)}</datalist>
+            <table style={{ ...s.tabela, fontSize: 13 }}>
+              <thead>
+                <tr>
+                  <th style={thT}>Algodoeira</th>
+                  <th style={{ ...thT, textAlign: 'right' }} title="Capacidade diária de beneficiamento em t de algodão em caroço">Capacidade<br />(t caroço/dia)</th>
+                  <th style={{ ...thT, textAlign: 'right' }}>Eficiência</th>
+                  <th style={{ ...thT, textAlign: 'right' }} title="Capacidade × eficiência">Efetiva<br />(t/dia)</th>
+                  <th style={thT} title="A partir desta data a algodoeira recebe e beneficia">Início da<br />operação</th>
+                  <th style={{ ...thT, textAlign: 'right' }} title="Parte dos Rolinhos que vai para esta algodoeira">Participação</th>
+                  <th style={{ ...thT, textAlign: 'right' }} title="Quantos Rolinhos cabem no pátio; vazio = sem limite. Pátio cheio segura o Rolinho na lavoura">Pátio máx.<br />(Rolinhos)</th>
+                  <th style={thT} />
+                </tr>
+              </thead>
+              <tbody>
+                {config.algodoeiras.map((a, i) => (
+                  <tr key={a.id}>
+                    <td style={{ ...td, minWidth: 190 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: CORES_ALG[i % CORES_ALG.length], flex: 'none' }} />
+                        <input style={campo} list="sim-destinos" value={a.nome} onChange={(e) => setAlg(a.id, 'nome', e.target.value)} />
+                      </div>
+                    </td>
+                    <td style={{ ...td, width: 120 }}><Num valor={a.capacidade_t} casas={1} aoMudar={(v) => setAlg(a.id, 'capacidade_t', v)} /></td>
+                    <td style={{ ...td, width: 100 }}><Num valor={a.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'eficiencia', v)} /></td>
+                    <td style={{ ...td, ...s.num, fontWeight: 700, paddingTop: 16 }}>{fmtNum((Number(a.capacidade_t) || 0) * (a.eficiencia == null || a.eficiencia === '' ? 1 : Number(a.eficiencia) / 100), 1)}</td>
+                    <td style={{ ...td, width: 150 }}><input type="date" style={campo} value={a.inicio || ''} onChange={(e) => setAlg(a.id, 'inicio', e.target.value || null)} /></td>
+                    <td style={{ ...td, width: 100 }}><Num valor={a.participacao} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'participacao', v)} /></td>
+                    <td style={{ ...td, width: 110 }}><Num valor={a.patio_max} placeholder="sem limite" aoMudar={(v) => setAlg(a.id, 'patio_max', v)} /></td>
+                    <td style={{ ...td, width: 30, paddingTop: 14 }}>
+                      <button type="button" title="Tirar esta algodoeira do planejamento" style={{ all: 'unset', cursor: 'pointer', color: COR.vermelho, fontWeight: 700 }}
+                        onClick={() => { if (window.confirm(`Tirar ${a.nome || 'esta algodoeira'} do planejamento?`)) tirarAlg(a.id); }}>✕</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* resultado */}
+      {!sim || !sim.ok ? (
+        <div style={{ ...s.aviso, padding: '12px 16px', borderRadius: 10, background: COR.amareloFundo, color: COR.amareloTexto, fontWeight: 600 }}>
+          {sim ? sim.motivo : 'Preencha os parâmetros.'}
+        </div>
+      ) : (
+        <Resultados sim={sim} dataPluma={dataPluma} setDataPluma={setDataPluma} visao={visao} setVisao={setVisao} />
+      )}
+    </Painel>
+  );
+}
+
+function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
+  const r = sim.resumo;
+  const algs = sim.algodoeiras;
+  const g = r.gargalo_principal && GARGALO[r.gargalo_principal];
+  const dataP = dataPluma || r.fim_colheita;
+  const plumaP = plumaAte(sim, dataP);
+  const semanas = useMemo(() => agruparSemanas(sim), [sim]);
+  const linhas = visao === 'semanal' ? semanas : sim.dias;
+  const dias = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1 : null);
+
+  return (
+    <>
+      {sim.avisos.map((a) => <div key={a} style={{ ...s.erro, background: COR.amareloFundo, color: COR.amareloTexto, marginBottom: 10 }}>{a}</div>)}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, marginBottom: 14 }}>
+        <Resultado rotulo="Colheita" valor={`${dataCurta(r.inicio)} → ${dataCurta(r.fim_colheita)}`} nota={`${dias(r.inicio, r.fim_colheita)} dias · ${ro(r.rolinhos)} Rolinhos · ${fmtNum(r.caroco_t, 0)} t caroço`} />
+        <Resultado rotulo="Transporte" valor={`${dataCurta(r.primeiro_transporte)} → ${dataCurta(r.fim_transporte)}`}
+          nota={`${dias(r.primeiro_transporte, r.fim_transporte)} dias · ocupação ${pctTxt(r.ocupacao_transporte)} da frota`} />
+        <Resultado rotulo="Beneficiamento termina" valor={fmtData(r.fim_beneficiamento)} nota={`${r.dias} dias do início da colheita ao fim`} />
+        <Resultado rotulo="Pluma beneficiada" valor={`${fmtNum(r.pluma_t, 1)} t`} nota={`${fmtNum((r.pluma_t * 1000) / 15, 0)} @ · ${fmtNum(sim.rendimento_pluma, 1)}% de ${fmtNum(r.beneficiado_t, 0)} t`} cor={COR.verdeForte} />
+        <Resultado rotulo="Pico de Rolinhos na lavoura" valor={ro(r.pico_lavoura)} nota={r.pico_lavoura_data ? `em ${fmtData(r.pico_lavoura_data)}` : 'a lavoura não acumula'}
+          cor={r.pico_lavoura >= 1 ? '#b45309' : COR.texto} />
+        <Resultado rotulo="Gargalo principal" valor={g ? g.nome : '–'} cor={g ? g.cor : COR.texto}
+          nota={Object.entries(r.dias_gargalo).filter(([, n]) => n > 0).map(([k, n]) => `${GARGALO[k].nome.toLowerCase()} ${n} d`).join(' · ')} />
+      </div>
+
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: COR.verdeClaro, fontSize: 14 }}>
+        <span style={{ fontWeight: 700 }}>Pluma beneficiada até</span>
+        <input type="date" style={{ ...campo, width: 160 }} value={dataP || ''} onChange={(e) => setDataPluma(e.target.value)} />
+        <span style={{ fontWeight: 800, fontSize: 16, color: COR.verdeForte }}>{fmtNum(plumaP / 1000, 1)} t</span>
+        <span style={{ color: COR.suave }}>· {fmtNum(plumaP / 15, 0)} @ · {r.pluma_t > 0 ? fmtNum((plumaP / 1000 / r.pluma_t) * 100, 0) : 0}% do total</span>
+      </div>
+
+      {/* algodoeiras: individual + consolidado */}
+      <div style={{ overflowX: 'auto', marginBottom: 16 }}>
+        <table style={{ ...s.tabela, fontSize: 13 }}>
+          <thead>
+            <tr>
+              <th style={thT}>Algodoeira</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Rolinhos<br />recebidos</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Caroço<br />(t)</th>
+              <th style={{ ...thT, textAlign: 'right' }}>Pluma<br />(t)</th>
+              <th style={thT}>1º<br />recebimento</th>
+              <th style={thT}>Fim do<br />beneficiamento</th>
+              <th style={{ ...thT, textAlign: 'right' }} title="Maior quantidade de Rolinhos esperando no pátio">Pico no<br />pátio</th>
+              <th style={{ ...thT, textAlign: 'right' }} title="Dias com fila no pátio e beneficiamento no limite">Dias com<br />fila</th>
+              <th style={{ ...thT, textAlign: 'right' }} title="Uso da capacidade efetiva do 1º recebimento ao fim; o resto é capacidade ociosa (esperando Rolinho)">Ocupação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {algs.map((a, i) => (
+              <tr key={a.id}>
+                <td style={{ ...td, fontWeight: 700 }}>
+                  <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: CORES_ALG[i % CORES_ALG.length], marginRight: 8 }} />
+                  {a.nome}<span style={{ fontWeight: 400, color: COR.suave }}> · {fmtNum(a.cota * 100, 0)}% · {fmtNum(a.capacidade_efetiva_t, 0)} t/dia</span>
+                </td>
+                <td style={{ ...td, ...s.num }}>{ro(a.rolinhos)}</td>
+                <td style={{ ...td, ...s.num }}>{fmtNum(a.recebido_t, 1)}</td>
+                <td style={{ ...td, ...s.num, fontWeight: 700 }}>{fmtNum(a.pluma_t, 1)}</td>
+                <td style={td}>{fmtData(a.primeiro_recebimento)}</td>
+                <td style={td}>{fmtData(a.fim)}</td>
+                <td style={{ ...td, ...s.num }}>{ro(a.pico_patio)}{a.pico_patio_data && <span style={{ color: COR.suave }}> ({dataCurta(a.pico_patio_data)})</span>}</td>
+                <td style={{ ...td, ...s.num, color: a.dias_fila ? COR.vermelho : COR.suave }}>{a.dias_fila}</td>
+                <td style={{ ...td, ...s.num }}>{pctTxt(a.ocupacao)}</td>
+              </tr>
+            ))}
+            {algs.length > 1 && (
+              <tr style={{ fontWeight: 800 }}>
+                <td style={td}>Consolidado</td>
+                <td style={{ ...td, ...s.num }}>{ro(algs.reduce((t, a) => t + a.rolinhos, 0))}</td>
+                <td style={{ ...td, ...s.num }}>{fmtNum(algs.reduce((t, a) => t + a.recebido_t, 0), 1)}</td>
+                <td style={{ ...td, ...s.num }}>{fmtNum(algs.reduce((t, a) => t + a.pluma_t, 0), 1)}</td>
+                <td style={td}>{fmtData(algs.map((a) => a.primeiro_recebimento).filter(Boolean).sort()[0])}</td>
+                <td style={td}>{fmtData(r.fim_beneficiamento)}</td>
+                <td style={td} /><td style={td} /><td style={td} />
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <Grafico sim={sim} />
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '18px 0 8px' }}>
+        <div style={{ fontWeight: 800 }}>Linha do tempo</div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {[['semanal', 'Por semana'], ['diario', 'Por dia']].map(([k, n]) => (
+            <button key={k} type="button" onClick={() => setVisao(k)}
+              style={{ ...s.botaoSec, padding: '5px 12px', fontSize: 13, ...(visao === k ? { background: COR.texto, color: '#fff', borderColor: COR.texto } : {}) }}>{n}</button>
+          ))}
+        </div>
+      </div>
+      <Tabela linhas={linhas} algs={algs} semanal={visao === 'semanal'} />
+
+      <details style={{ marginTop: 14 }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 14 }}>Talhões na ordem de colheita ({sim.talhoes.length})</summary>
+        <table style={{ ...s.tabela, fontSize: 13, marginTop: 8, maxWidth: 640 }}>
+          <thead><tr><th style={thT}>Talhão</th><th style={{ ...thT, textAlign: 'right' }}>Área (ha)</th><th style={{ ...thT, textAlign: 'right' }}>Rolinhos</th><th style={thT}>Início</th><th style={thT}>Fim</th></tr></thead>
+          <tbody>
+            {sim.talhoes.map((t) => (
+              <tr key={t.talhao_id}>
+                <td style={{ ...td, fontWeight: 600 }}>{t.talhao}</td><td style={{ ...td, ...s.num }}>{fmtNum(t.area, 1)}</td>
+                <td style={{ ...td, ...s.num }}>{ro(t.rolinhos)}</td><td style={td}>{fmtData(t.inicio)}</td><td style={td}>{fmtData(t.fim)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
+    </>
+  );
+}
+
+/** Semanas de 7 dias a partir do início da colheita: fluxos somados, estoques no fim da semana, gargalos contados. */
+function agruparSemanas(sim) {
+  const r = [];
+  for (let i = 0; i < sim.dias.length; i += 7) {
+    const bloco = sim.dias.slice(i, i + 7);
+    const fim = bloco[bloco.length - 1];
+    const soma = (f) => bloco.reduce((t, d) => t + f(d), 0);
+    const contagem = {};
+    bloco.forEach((d) => d.gargalos.forEach((g) => { contagem[g] = (contagem[g] || 0) + 1; }));
+    const algodoeiras = {};
+    for (const id of Object.keys(fim.algodoeiras)) {
+      algodoeiras[id] = { recebidos: soma((d) => d.algodoeiras[id].recebidos), beneficiado_kg: soma((d) => d.algodoeiras[id].beneficiado_kg),
+        patio: fim.algodoeiras[id].patio, fila: bloco.some((d) => d.algodoeiras[id].fila) };
+    }
+    r.push({ data: bloco[0].data, ate: fim.data, talhoes: [...new Set(bloco.flatMap((d) => d.talhoes))], colhidos: soma((d) => d.colhidos), transportados: soma((d) => d.transportados),
+      viagens: soma((d) => d.viagens), lavoura: fim.lavoura, algodoeiras, pluma_kg: soma((d) => d.pluma_kg), pluma_ac_kg: fim.pluma_ac_kg,
+      transporte_ocioso: soma((d) => d.transporte_ocioso), gargalos: Object.keys(contagem), contagem });
+  }
+  return r;
+}
+
+function Tabela({ linhas, algs, semanal }) {
+  const thC = { ...thT, textAlign: 'right' };
+  const grupo = { ...thT, textAlign: 'center', borderBottom: `2px solid ${COR.borda}` };
+  return (
+    <div style={{ overflow: 'auto', maxHeight: 520, border: `1px solid ${COR.borda}`, borderRadius: 10 }}>
+      <table style={{ ...s.tabela, fontSize: 12.5 }}>
+        <thead style={{ position: 'sticky', top: 0, background: '#fff', zIndex: 1 }}>
+          <tr>
+            <th style={thT} rowSpan={2}>{semanal ? 'Semana' : 'Dia'}</th>
+            <th style={{ ...grupo, color: '#3c8f25' }} colSpan={2}>Colheita</th>
+            <th style={{ ...grupo, color: '#b45309' }} colSpan={2}>Transporte</th>
+            {algs.map((a, i) => <th key={a.id} style={{ ...grupo, color: CORES_ALG[i % CORES_ALG.length] }} colSpan={3}>{a.nome}</th>)}
+            <th style={{ ...grupo, color: COR.verdeForte }} colSpan={2}>Pluma (t)</th>
+            <th style={thT} rowSpan={2}>Gargalo</th>
+          </tr>
+          <tr>
+            <th style={thC}>Colhidos</th><th style={thC} title="Rolinhos esperando transporte no fim do período">Na lavoura</th>
+            <th style={thC}>Rolinhos</th><th style={thC}>Viagens</th>
+            {algs.map((a) => (
+              <React.Fragment key={a.id}>
+                <th style={thC}>Recebidos</th><th style={thC} title="Rolinhos esperando no pátio no fim do período">No pátio</th><th style={thC}>Benef. (t)</th>
+              </React.Fragment>
+            ))}
+            <th style={thC}>{semanal ? 'Semana' : 'Dia'}</th><th style={thC}>Acum.</th>
+          </tr>
+        </thead>
+        <tbody>
+          {linhas.map((l) => (
+            <tr key={l.data}>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                {semanal ? `${dataCurta(l.data)} – ${dataCurta(l.ate)}` : <>{dataCurta(l.data)} <span style={{ color: COR.suave }}>{diaSemana(l.data)}</span></>}
+                {l.talhoes.length > 0 && <div style={{ fontSize: 11, color: COR.suave, maxWidth: 160, whiteSpace: 'normal' }}>{l.talhoes.join(', ')}</div>}
+              </td>
+              <td style={{ ...td, ...s.num }}>{l.colhidos > 0 ? ro(l.colhidos) : '–'}</td>
+              <td style={{ ...td, ...s.num, fontWeight: 700, color: l.lavoura >= 1 ? '#b45309' : COR.suave }}>{ro(l.lavoura)}</td>
+              <td style={{ ...td, ...s.num }}>{l.transportados > 0 ? ro(l.transportados) : '–'}</td>
+              <td style={{ ...td, ...s.num, color: COR.suave }}>{l.viagens > 0 ? ro(l.viagens) : '–'}</td>
+              {algs.map((a) => {
+                const x = l.algodoeiras[a.id];
+                return (
+                  <React.Fragment key={a.id}>
+                    <td style={{ ...td, ...s.num }}>{x.recebidos > 0 ? ro(x.recebidos) : '–'}</td>
+                    <td style={{ ...td, ...s.num, fontWeight: 700, color: x.fila ? COR.vermelho : COR.suave }}>{ro(x.patio)}</td>
+                    <td style={{ ...td, ...s.num }}>{x.beneficiado_kg > 0 ? fmtNum(x.beneficiado_kg / 1000, 0) : '–'}</td>
+                  </React.Fragment>
+                );
+              })}
+              <td style={{ ...td, ...s.num }}>{l.pluma_kg > 0 ? fmtNum(l.pluma_kg / 1000, 1) : '–'}</td>
+              <td style={{ ...td, ...s.num, fontWeight: 700 }}>{fmtNum(l.pluma_ac_kg / 1000, 1)}</td>
+              <td style={td}>
+                {semanal
+                  ? Object.entries(l.contagem).map(([g, n]) => <span key={g}><EtiquetaGargalo g={g} /><span style={{ fontSize: 11, color: COR.suave, marginRight: 6 }}>{n} d</span></span>)
+                  : l.gargalos.map((g) => <EtiquetaGargalo key={g} g={g} />)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Estoques ao longo dos dias (Rolinhos na lavoura e no pátio de cada algodoeira) e a faixa do gargalo de cada dia. */
+function Grafico({ sim }) {
+  const W = 1000; const H = 220; const E = 46; const D = 12; const T = 14; const B = 28;
+  const dias = sim.dias;
+  const series = [
+    { nome: 'Na lavoura (aguardando transporte)', cor: '#b45309', valores: dias.map((d) => d.lavoura) },
+    ...sim.algodoeiras.map((a, i) => ({ nome: `Pátio ${a.nome}`, cor: CORES_ALG[i % CORES_ALG.length], valores: dias.map((d) => d.algodoeiras[a.id].patio) })),
+  ];
+  const max = Math.max(1, ...series.flatMap((x) => x.valores));
+  const passo = Math.pow(10, Math.floor(Math.log10(max)));
+  const topo = Math.ceil(max / passo) * passo;
+  const x = (i) => E + (dias.length <= 1 ? 0 : (i / (dias.length - 1)) * (W - E - D));
+  const y = (v) => T + (1 - v / topo) * (H - T - B);
+  const marcas = [0, topo / 2, topo];
+  const larg = (W - E - D) / Math.max(dias.length - 1, 1);
+  const rotulos = dias.map((d, i) => ({ d, i })).filter(({ d, i }) => i === 0 || d.data.slice(8) === '01' || d.data.slice(8) === '15');
+  return (
+    <div style={{ ...caixa, background: '#fff' }}>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12.5, marginBottom: 6, alignItems: 'center' }}>
+        <span style={{ fontWeight: 800 }}>Rolinhos parados (fim de cada dia)</span>
+        {series.map((sr) => <span key={sr.nome} style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 3, background: sr.cor, borderRadius: 2 }} />{sr.nome}</span>)}
+      </div>
+      <svg viewBox={`0 0 ${W} ${H + 16}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Estoques de Rolinhos por dia">
+        {marcas.map((m) => (
+          <g key={m}>
+            <line x1={E} x2={W - D} y1={y(m)} y2={y(m)} stroke={COR.linha} />
+            <text x={E - 6} y={y(m) + 4} fontSize="11" textAnchor="end" fill={COR.suave}>{fmtNum(m, 0)}</text>
+          </g>
+        ))}
+        {series.map((sr) => (
+          <polyline key={sr.nome} fill="none" stroke={sr.cor} strokeWidth="2" strokeLinejoin="round"
+            points={sr.valores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />
+        ))}
+        {rotulos.map(({ d, i }) => <text key={d.data} x={x(i)} y={H - 8} fontSize="11" textAnchor="middle" fill={COR.suave}>{dataCurta(d.data)}</text>)}
+        {/* faixa: gargalo do dia */}
+        {dias.map((d, i) => {
+          const gg = d.gargalos.includes('beneficiamento') ? 'beneficiamento' : d.gargalos[0];
+          return gg ? <rect key={d.data} x={x(i) - larg / 2} y={H} width={Math.max(larg, 1)} height={10} fill={GARGALO[gg].cor} opacity="0.75"><title>{`${fmtData(d.data)}: ${d.gargalos.map((k) => GARGALO[k].nome).join(' + ')}`}</title></rect> : null;
+        })}
+      </svg>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 11.5, color: COR.suave, marginTop: 4 }}>
+        <span>Faixa embaixo: gargalo do dia —</span>
+        {Object.entries(GARGALO).map(([k, v]) => <span key={k} title={v.dica} style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, background: v.cor, borderRadius: 2, opacity: 0.75 }} />{v.nome}</span>)}
+      </div>
+    </div>
+  );
+}

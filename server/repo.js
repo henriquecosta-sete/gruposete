@@ -557,6 +557,27 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     [Number(safraId), v(produtividade), v(rp), v(rc), v(pr), agoraISO(), quemDe(usuario)]);
   }
 
+  /** Simulador da colheita: configuração gravada da safra (objeto) ou null. */
+  async function algodaoSimulador(safraId) {
+    const r = await q('SELECT config, atualizado_em, atualizado_por FROM sscrop_algodao_simulador WHERE safra_id = ?', [Number(safraId)]);
+    if (!r.length) return null;
+    try { return { config: JSON.parse(r[0].config), atualizado_em: r[0].atualizado_em, atualizado_por: r[0].atualizado_por }; } catch { return null; }
+  }
+
+  async function salvarAlgodaoSimulador(safraId, config, usuario) {
+    await q(`INSERT INTO sscrop_algodao_simulador (safra_id, config, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
+      ${upsertSql('safra_id', ['config', 'atualizado_em', 'atualizado_por'])}`, [Number(safraId), JSON.stringify(config), agoraISO(), quemDe(usuario)]);
+  }
+
+  /** Destinos das cargas de algodão já lançadas na SSCrop (sugestão de nome de algodoeira). */
+  async function algodaoDestinos(talhaoIds) {
+    const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
+    if (!ids.length) return [];
+    const r = await q(`SELECT DISTINCT destino FROM sscrop_colheitas WHERE excluido_em IS NULL AND destino IS NOT NULL AND destino <> ''
+      AND talhao_id IN (${ids.map(() => '?').join(', ')})`, ids);
+    return r.map((x) => String(x.destino).trim()).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }
+
   /** Map(talhao_id → produtividade @/ha caroço) dos talhões informados. */
   async function algodaoProdutividades(talhaoIds) {
     const ids = (talhaoIds || []).map(Number).filter(Number.isInteger);
@@ -949,7 +970,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
     financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,
     reclassificacoes, parcelasDosLancamentos, confirmarSafra, desfazerConfirmacao, desfazerPorAutor,
-    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
+    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoSimulador, salvarAlgodaoSimulador, algodaoDestinos, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
     desfazerContratosMes, contratosDistribuicao, salvarContratoDistribuicao, comprasFixadas, salvarCompraFixada, excluirCompraFixada,
   };
 }

@@ -547,6 +547,14 @@ CREATE TABLE IF NOT EXISTS sscrop_contratos_preco (
   atualizado_por     VARCHAR(255)
 ) DEFAULT CHARSET = utf8mb4;
 
+-- Gestão do algodão › simulador da colheita: configuração da safra em JSON (colheita, transporte, algodoeiras)
+CREATE TABLE IF NOT EXISTS sscrop_algodao_simulador (
+  safra_id           BIGINT        PRIMARY KEY,
+  config             TEXT          NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
 -- Gestão do algodão: cessão de crédito do contrato (recebimento já comprometido com um credor, ex.: Syngenta, BOCOM).
 -- Só marca o contrato na tela, para não contar com ele em pagamentos. Só no portal; a SSCrop não muda.
 CREATE TABLE IF NOT EXISTS sscrop_contratos_cessao (

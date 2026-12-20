@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pedir, fmtNum, fmtMoeda, s, estiloAba, COR } from '../comum';
 import { Kpi, Painel } from '../ui';
+import SimuladorColheita from './SimuladorColheita';
 import { montarVolume, montarCasamento, somarMes, sugerirMeses, producaoPorMes, mesRecebimentoTalhao, sugerirEntregaTalhoes, partesDosContratos, valorDoContrato, dolarPorMes, formarPreco, valorNoCasamento, iceBase, mesDoIce, limitarCessao, fixacaoBrl } from '../../server/algodao';
 
 /**
@@ -481,6 +482,9 @@ export default function GestaoAlgodao() {
       <EstudoFixacao contratos={contratos} compras={comprasAlgodao}
         dolarDe={(m) => (m ? dolarPorMes(dados.cotacoes_dolar, [m], dados.hoje)[m] || null : null)}
         aoAbrir={(id) => setAbrir(id)} />
+
+      <SimuladorColheita safraId={safraId} volume={volume} params={params}
+        aoPesoRolinho={(v) => salvarParams({ ...params, peso_rolinho: v })} />
     </>
   );
 }

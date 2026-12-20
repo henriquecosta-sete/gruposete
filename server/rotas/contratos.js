@@ -4,6 +4,7 @@
 const { montarContratos, filtrarContratos, compensarEntregas } = require('../contratos');
 const { filtrosPadrao, produtoDaCultura } = require('../padrao');
 const algodao = require('../algodao');
+const simulador = require('../colheita-simulador');
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const numero = (v, min, max) => (v == null || v === '' ? null : (Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : NaN));
@@ -119,6 +120,26 @@ function rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos
   }));
 
   // { safra_id, talhao_id, produtividade | null (volta à padrão) }
+  // simulador da colheita: configuração da safra (colheita, transporte, algodoeiras) e destinos já usados na SSCrop
+  router.get('/contratos/algodao/simulador', exigir(async (req, res) => {
+    const safraId = Number(req.query.safra_id);
+    if (!Number.isInteger(safraId)) return res.status(400).json({ error: 'Safra inválida.' });
+    const ids = String(req.query.talhoes || '').split(',').map(Number).filter(Number.isInteger).slice(0, 2000);
+    const salvo = await repo.algodaoSimulador(safraId);
+    return res.json({ config: salvo ? salvo.config : null, atualizado_em: salvo ? salvo.atualizado_em : null, atualizado_por: salvo ? salvo.atualizado_por : null,
+      destinos: await repo.algodaoDestinos(ids) });
+  }));
+
+  // { safra_id, config: { colheita, transporte, algodoeiras } }
+  router.post('/contratos/algodao/simulador', exigir(async (req, res) => {
+    const b = req.body || {};
+    if (!Number.isInteger(Number(b.safra_id))) return res.status(400).json({ error: 'Safra inválida.' });
+    const v = simulador.validarConfig(b.config);
+    if (v.erro) return res.status(400).json({ error: v.erro });
+    await repo.salvarAlgodaoSimulador(Number(b.safra_id), v.config, req.sscropUsuario);
+    return res.json({ ok: true, config: v.config });
+  }));
+
   router.post('/contratos/algodao/produtividade', exigir(async (req, res) => {
     const b = req.body || {};
     const v = numero(b.produtividade, 0, 1000);

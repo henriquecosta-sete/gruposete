@@ -539,6 +539,16 @@ CREATE TABLE IF NOT EXISTS sscrop_contratos_preco (
   atualizado_por     VARCHAR(255)
 );
 
+-- Gestão do algodão › simulador da colheita: configuração da safra em JSON (colheita, transporte em Rolinhos por
+-- viagem e algodoeiras com capacidade, eficiência, início, participação e pátio). Só no portal; a SSCrop não muda.
+-- Rendimento de pluma e peso do Rolinho vêm de sscrop_algodao_parametros (não se repetem aqui).
+CREATE TABLE IF NOT EXISTS sscrop_algodao_simulador (
+  safra_id           BIGINT        PRIMARY KEY,
+  config             TEXT          NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+);
+
 -- Gestão do algodão: cessão de crédito do contrato (recebimento já comprometido com um credor, ex.: Syngenta, BOCOM).
 -- Só marca o contrato na tela, para não contar com ele em pagamentos. Só no portal; a SSCrop não muda.
 CREATE TABLE IF NOT EXISTS sscrop_contratos_cessao (
