@@ -575,7 +575,8 @@ export default function SimuladorColheita() {
             {sim ? sim.motivo : 'Preencha os parâmetros.'}
           </div>
         ) : (
-          <Resultados sim={sim} dataPluma={dataPluma} setDataPluma={setDataPluma} visao={visao} setVisao={setVisao} />
+          <Resultados sim={sim} dataPluma={dataPluma} setDataPluma={setDataPluma} visao={visao} setVisao={setVisao}
+            config={config} peso={peso} kgHa={(() => { const a = talhoes.reduce((t, l) => t + (Number(l.area) || 0), 0); return a > 0 ? caroco / a : 0; })()} />
         )}
       </Bloco>
 
@@ -908,7 +909,95 @@ function Cronograma({ sim, completo }) {
 
 const somarDiasStr = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 
-function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
+/**
+ * Onde está o gargalo: quantos dias cada etapa segurou a operação (barra), a capacidade por dia de cada etapa em
+ * Rolinhos (a menor segura as outras) e o que mudar para destravar (caminhões, viagens, capacidade da algodoeira).
+ */
+function Gargalo({ sim, config, peso, kgHa }) {
+  const r = sim.resumo;
+  const g = r.gargalo_principal && GARGALO[r.gargalo_principal];
+  const cap = capacidades(config);
+  const pesoR = peso > 0 ? peso : PESO_ROLINHO_PADRAO;
+  const total = Object.values(r.dias_gargalo).reduce((a, n) => a + n, 0);
+  // capacidade por dia, em Rolinhos
+  const colheitaDia = (cap.colheita_ha * kgHa) / pesoR;
+  const etapas = [
+    { k: 'colheita', nome: 'Colheita', cor: GARGALO.colheita.cor, v: colheitaDia,
+      nota: `${fmtNum(cap.colheita_ha, 1)} ha/dia × ${fmtNum((kgHa / 15) || 0, 0)} @/ha` },
+    { k: 'transporte', nome: 'Transporte', cor: GARGALO.transporte.cor, v: cap.transporte_rolinhos,
+      nota: `${fmtNum(cap.viagens_semana, 0)} viagens/semana × ${fmtNum(cap.rolinhos_viagem, 0)} Rolinhos ÷ 7` },
+    ...sim.algodoeiras.map((a, i) => ({ k: `alg-${a.id}`, nome: a.nome, cor: CORES_ALG[i % CORES_ALG.length], v: (a.capacidade_efetiva_t * 1000) / pesoR,
+      nota: `${fmtNum(a.capacidade_efetiva_t, 1)} t/dia de algodão em caroço${sim.algodoeiras.length > 1 ? ` · recebe ${fmtNum((a.cota || 0) * 100, 0)}%` : ''}` })),
+  ];
+  const maxV = Math.max(...etapas.map((e) => e.v), 1);
+  // o que fazer: cada etapa abaixo da colheita precisa chegar ao ritmo da colheita
+  const acoes = [];
+  const t = config.transporte || {};
+  const ef = t.eficiencia == null || t.eficiencia === '' ? 1 : Number(t.eficiencia) / 100;
+  const vs = Number(t.viagens_semana ?? t.viagens_dia) || 0;
+  const rv = Number(t.rolinhos_viagem) || 0;
+  if (colheitaDia > 0 && cap.transporte_rolinhos < colheitaDia - 0.05 && vs > 0 && rv > 0 && ef > 0) {
+    const precisaSemana = Math.ceil((colheitaDia * 7) / rv); // viagens por semana
+    const cam = Math.ceil(precisaSemana / (vs * ef) - 1e-9);
+    const cms = Math.max(Number(t.caminhoes) || 0, 1);
+    const via = Math.ceil((precisaSemana / (cms * ef)) * 2 - 1e-9) / 2;
+    acoes.push(<>Transporte acompanhar a colheita ({fmtNum(colheitaDia, 1)} Rolinhos/dia): <b>{cam} caminhões</b> com {fmtNum(vs, 1)} viagens/semana, ou <b>{fmtNum(via, 1)} viagens por caminhão por semana</b> com os {cms} caminhões.</>);
+  }
+  sim.algodoeiras.forEach((a) => {
+    const chega = Math.min(colheitaDia, cap.transporte_rolinhos) * (a.cota || 1);
+    const tem = (a.capacidade_efetiva_t * 1000) / pesoR;
+    if (a.dias_fila > 0 && tem < chega - 0.05) acoes.push(<>{a.nome} beneficiar o que chega ({fmtNum(chega, 1)} Rolinhos/dia): capacidade efetiva de <b>{fmtNum((chega * pesoR) / 1000, 0)} t/dia</b> (hoje {fmtNum(a.capacidade_efetiva_t, 0)} t/dia).</>);
+  });
+  if (r.dias_gargalo.recebimento > 0) acoes.push(<>Recebimento: {r.dias_gargalo.recebimento} dias com Rolinhos na lavoura e algodoeira fechada ou com pátio cheio. Veja o início do recebimento e o pátio máximo no bloco 5.</>);
+  return (
+    <div style={{ ...caixa, background: '#fff', marginBottom: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+        <span style={{ ...rotCaixa, marginBottom: 0, color: COR.suave }}>Onde está o gargalo</span>
+        {g ? <span style={{ fontSize: 20, fontWeight: 800, color: g.cor }}>{g.nome}</span> : <span style={{ fontWeight: 700 }}>–</span>}
+        {g && total > 0 && <span style={{ fontSize: 13, color: COR.suave }}>segurou a operação em <b style={{ color: COR.texto }}>{r.dias_gargalo[r.gargalo_principal]} de {total} dias</b> · {g.dica}</span>}
+      </div>
+      {total > 0 && (
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ display: 'flex', height: 22, borderRadius: 6, overflow: 'hidden', border: `1px solid ${COR.borda}` }}>
+            {Object.entries(r.dias_gargalo).filter(([, n]) => n > 0).map(([k, n]) => (
+              <div key={k} title={`${GARGALO[k].nome}: ${n} dias`} style={{ width: `${(n / total) * 100}%`, background: GARGALO[k].cor, color: '#fff', fontSize: 11, fontWeight: 700,
+                lineHeight: '22px', paddingLeft: 6, whiteSpace: 'nowrap', overflow: 'hidden', boxSizing: 'border-box' }}>{n / total >= 0.12 ? `${GARGALO[k].nome} ${n} d` : `${n} d`}</div>
+            ))}
+          </div>
+          <div style={{ fontSize: 11.5, color: COR.suave, marginTop: 4 }}>
+            Dias em que cada etapa segurou a operação: {Object.entries(r.dias_gargalo).filter(([, n]) => n > 0).map(([k, n]) => `${GARGALO[k].nome.toLowerCase()} ${n} d`).join(' · ')}
+          </div>
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, alignItems: 'start' }}>
+        <div>
+          <div style={{ ...rotCaixa, color: COR.suave }}>Capacidade por dia (Rolinhos)</div>
+          {etapas.map((e) => {
+            const menor = e.v <= Math.min(...etapas.map((x) => x.v)) + 1e-9;
+            return (
+              <div key={e.k} style={{ display: 'grid', gridTemplateColumns: '120px 1fr 70px', gap: 8, alignItems: 'center', marginBottom: 6, fontSize: 12.5 }} title={e.nota}>
+                <span style={{ fontWeight: 700, color: e.cor, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.nome}</span>
+                <div style={{ background: '#f1f4f1', borderRadius: 4, height: 14 }}>
+                  <div style={{ width: `${Math.max((e.v / maxV) * 100, 1)}%`, height: '100%', borderRadius: 4, background: e.cor, opacity: menor ? 1 : 0.55 }} />
+                </div>
+                <span style={{ textAlign: 'right', fontWeight: menor ? 800 : 600, fontVariantNumeric: 'tabular-nums', color: menor ? e.cor : COR.texto }}>{fmtNum(e.v, 1)}</span>
+              </div>
+            );
+          })}
+          <div style={{ fontSize: 11.5, color: COR.suave, marginTop: 2 }}>A etapa com a menor capacidade segura as outras (passe o mouse para ver a conta).</div>
+        </div>
+        <div>
+          <div style={{ ...rotCaixa, color: COR.suave }}>Para destravar</div>
+          {acoes.length
+            ? acoes.map((a, i) => <div key={i} style={{ fontSize: 13, marginBottom: 6, lineHeight: 1.45 }}>→ {a}</div>)
+            : <div style={{ fontSize: 13, color: COR.verdeForte, fontWeight: 600 }}>Transporte e algodoeiras acompanham a colheita: o ritmo é o das colhedoras e das datas de colheita dos pivôs.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao, config, peso, kgHa }) {
   const r = sim.resumo;
   const algs = sim.algodoeiras;
   const g = r.gargalo_principal && GARGALO[r.gargalo_principal];
@@ -930,9 +1019,8 @@ function Resultados({ sim, dataPluma, setDataPluma, visao, setVisao }) {
         <Resultado rotulo="Pluma beneficiada" valor={`${fmtNum(r.pluma_t, 1)} t`} nota={`${fmtNum((r.pluma_t * 1000) / 15, 0)} @ · ${fmtNum(sim.rendimento_pluma, 1)}% de ${fmtNum(r.beneficiado_t, 0)} t`} cor={COR.verdeForte} />
         <Resultado rotulo="Pico de Rolinhos na lavoura" valor={ro(r.pico_lavoura)} nota={r.pico_lavoura_data ? `em ${fmtData(r.pico_lavoura_data)}` : 'a lavoura não acumula'}
           cor={r.pico_lavoura >= 1 ? '#b45309' : COR.texto} />
-        <Resultado rotulo="Gargalo principal" valor={g ? g.nome : '–'} cor={g ? g.cor : COR.texto}
-          nota={Object.entries(r.dias_gargalo).filter(([, n]) => n > 0).map(([k, n]) => `${GARGALO[k].nome.toLowerCase()} ${n} d`).join(' · ')} />
       </div>
+      {config && <Gargalo sim={sim} config={config} peso={peso} kgHa={kgHa} />}
 
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: COR.verdeClaro, fontSize: 14 }}>
         <span style={{ fontWeight: 700 }}>Pluma beneficiada até</span>
