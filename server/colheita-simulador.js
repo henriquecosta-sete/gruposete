@@ -57,6 +57,12 @@ function datasPivo(t, config) {
   return { plantio, plantio_origem: plantioOrigem, colheita: null, colheita_origem: null };
 }
 
+/** Rolinhos de um pivô: o último sai menor, mas é um Rolinho (arredonda para cima). */
+function rolinhosDoPivo(t, pesoRolinho) {
+  const peso = num(pesoRolinho) > 0 ? num(pesoRolinho) : PESO_ROLINHO_PADRAO;
+  return Math.ceil((Math.max(num(t.producao_caroco), 0) * KG_ARROBA) / peso - 1e-9);
+}
+
 /** Capacidades efetivas por dia (já com a eficiência). */
 function capacidades(config) {
   const c = config.colheita || {};
@@ -255,7 +261,8 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     avisos,
     dias,
     talhoes: fila.map((t) => ({ talhao_id: t.talhao_id, talhao: t.talhao, area: t.area, apto: t.apto, plantio: t.plantio, inicio: t.inicio, fim: t.fim,
-      atraso: t.inicio && t.apto ? Math.round((Date.parse(t.inicio) - Date.parse(t.apto)) / 864e5) : null, rolinhos: (t.area * t.kg_ha) / peso })),
+      atraso: t.inicio && t.apto ? Math.round((Date.parse(t.inicio) - Date.parse(t.apto)) / 864e5) : null,
+      rolinhos: Math.ceil((t.area * t.kg_ha) / peso - 1e-9) })),
     algodoeiras: algs.map((a) => ({
       id: a.id, nome: a.nome, cota: a.cota, capacidade_efetiva_t: a.cap_kg / 1000, inicio: a.inicio,
       rolinhos: a.enviado, recebido_t: a.recebido_kg / 1000, beneficiado_t: a.beneficiado_kg / 1000, pluma_t: a.pluma_kg / 1000,
@@ -265,13 +272,23 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     })),
     resumo: {
       inicio, fim_colheita: fimColheita, primeiro_transporte: primeiroTransporte, fim_transporte: fimTransporte, fim_beneficiamento: fimBenef,
-      dias: dias.length, rolinhos: kgTotal / peso, caroco_t: kgTotal / 1000,
+      dias: dias.length, rolinhos: fila.reduce((s, t) => s + Math.ceil((t.area * t.kg_ha) / peso - 1e-9), 0), caroco_t: kgTotal / 1000,
       beneficiado_t: ultimo ? ultimo.beneficiado_ac_kg / 1000 : 0, pluma_t: ultimo ? ultimo.pluma_ac_kg / 1000 : 0,
       pico_lavoura: picoLavoura, pico_lavoura_data: picoLavouraData,
       dias_gargalo: cont, gargalo_principal: principal && principal[1] > 0 ? principal[0] : null,
       ocupacao_transporte: transpCapUsada > 0 ? 1 - transpOciosa / transpCapUsada : null, dias_transporte: diasTransporte,
     },
   };
+}
+
+/**
+ * Só a colheita (datas de cada pivô), sem depender de transporte e algodoeiras: o ritmo da colheita não muda com o
+ * que vem depois (o Rolinho espera na lavoura). Serve para o cronograma antes de o resto estar preenchido.
+ */
+function simularSoColheita({ talhoes = [], pesoRolinho = null, config = CONFIG_PADRAO } = {}) {
+  const livre = { ...config, transporte: { caminhoes: 1, viagens_dia: 1, rolinhos_viagem: 1e9, eficiencia: 100 },
+    algodoeiras: [{ id: 'x', nome: 'x', capacidade_t: 1e9, eficiencia: 100, inicio: null, participacao: 100 }] };
+  return simularColheita({ talhoes, rendimentoPluma: 0, pesoRolinho, config: livre });
 }
 
 /** Pluma beneficiada acumulada até a data (inclusive), em kg; antes do início, 0. */
@@ -312,4 +329,4 @@ function validarConfig(b) {
   return { config: { colheita, transporte, algodoeiras, pivos } };
 }
 
-module.exports = { simularColheita, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };
+module.exports = { simularColheita, simularSoColheita, rolinhosDoPivo, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };
