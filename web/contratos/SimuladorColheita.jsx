@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pedir, fmtNum, fmtData, s, estiloAba, COR } from '../comum';
-import { simularColheita, simularSoColheita, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
+import { simularColheita, simularSoColheita, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
 
 /**
  * Simulação da colheita (aba de Contratos, ao lado da Gestão do algodão), em blocos: 1 pivôs (plantio e colheita
@@ -254,6 +254,7 @@ export default function SimuladorColheita() {
   const caroco = talhoes.reduce((t, l) => t + l.producao_caroco, 0) * 15; // kg
   const porTalhao = new Map(simCol && simCol.ok ? simCol.talhoes.map((t) => [t.talhao_id, t]) : []);
   const visiveis = soSelecionados ? talhoes : todos;
+  const sugTransp = sugerirInicioTransporte(simCol, cap.rolinhos_viagem);
   const ORIGEM = { informada: '', ciclo: `plantio + ${fmtNum(config.colheita.ciclo, 0)} d`, geral: 'data geral' };
 
   return (
@@ -356,11 +357,23 @@ export default function SimuladorColheita() {
         </Bloco>
         <Bloco n={3} titulo="Transporte" cor="#b45309">
           <Linha rotulo="Caminhões"><Num valor={config.transporte.caminhoes} aoMudar={(v) => setTransporte('caminhoes', v)} /></Linha>
-          <Linha rotulo="Viagens por caminhão por dia"><Num valor={config.transporte.viagens_dia} casas={1} aoMudar={(v) => setTransporte('viagens_dia', v)} /></Linha>
+          <Linha rotulo="Viagens por caminhão por semana"><Num valor={config.transporte.viagens_semana ?? config.transporte.viagens_dia} casas={1} aoMudar={(v) => setTransporte('viagens_semana', v)} /></Linha>
           <Linha rotulo="Rolinhos por viagem"><Num valor={config.transporte.rolinhos_viagem} aoMudar={(v) => setTransporte('rolinhos_viagem', v)} /></Linha>
           <Linha rotulo="Eficiência operacional"><Num valor={config.transporte.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setTransporte('eficiencia', v)} /></Linha>
+          <Linha rotulo="Início do transporte" nota={config.transporte.inicio ? 'informado' : 'vazio: automático, na 1ª carga cheia'}>
+            <input type="date" style={campo} value={config.transporte.inicio || ''} onChange={(e) => setTransporte('inicio', e.target.value || null)} />
+          </Linha>
+          {sugTransp && sugTransp !== config.transporte.inicio && (
+            <div style={{ fontSize: 12.5, color: '#9a5800', marginBottom: 6 }}>
+              Sugestão: <b>{fmtData(sugTransp)}</b>, primeiro dia com {fmtNum(cap.rolinhos_viagem, 0)} Rolinhos colhidos (1 caminhão cheio).{' '}
+              <button type="button" onClick={() => setTransporte('inicio', sugTransp)} style={{ all: 'unset', cursor: 'pointer', fontWeight: 800, textDecoration: 'underline' }}>usar →</button>
+            </div>
+          )}
           <div style={{ fontSize: 13.5, fontWeight: 800, marginTop: 8 }}>
-            = {ro(cap.transporte_rolinhos)} Rolinhos/dia · {fmtNum((cap.transporte_rolinhos * peso) / 1000, 1)} t/dia
+            = {fmtNum(cap.viagens_semana, 0)} viagens/semana · {ro(cap.transporte_semana)} Rolinhos/semana
+            <span style={{ display: 'block', fontWeight: 600, fontSize: 12.5, color: COR.suave }}>
+              ≈ {fmtNum(cap.transporte_rolinhos, 1)} Rolinhos/dia ({fmtNum((cap.transporte_rolinhos * peso) / 1000, 1)} t/dia) · o caminhão só sai com {fmtNum(cap.rolinhos_viagem, 0)} Rolinhos
+            </span>
           </div>
         </Bloco>
       </div>
@@ -405,7 +418,15 @@ export default function SimuladorColheita() {
                     <td style={{ ...td, width: 120 }}><Num valor={a.capacidade_t} casas={1} aoMudar={(v) => setAlg(a.id, 'capacidade_t', v)} /></td>
                     <td style={{ ...td, width: 100 }}><Num valor={a.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'eficiencia', v)} /></td>
                     <td style={{ ...td, ...s.num, fontWeight: 700, paddingTop: 16 }}>{fmtNum((Number(a.capacidade_t) || 0) * (a.eficiencia == null || a.eficiencia === '' ? 1 : Number(a.eficiencia) / 100), 1)}</td>
-                    <td style={{ ...td, width: 150 }}><input type="date" style={campo} value={a.inicio || ''} onChange={(e) => setAlg(a.id, 'inicio', e.target.value || null)} /></td>
+                    <td style={{ ...td, width: 150 }}>
+                      <input type="date" style={campo} value={a.inicio || ''} onChange={(e) => setAlg(a.id, 'inicio', e.target.value || null)} />
+                      {(config.transporte.inicio || sugTransp) && a.inicio !== (config.transporte.inicio || sugTransp) && (
+                        <button type="button" onClick={() => setAlg(a.id, 'inicio', config.transporte.inicio || sugTransp)} title="Dia em que a 1ª carga chega"
+                          style={{ all: 'unset', cursor: 'pointer', display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: '#9a5800' }}>
+                          sugestão: {dataCurta(config.transporte.inicio || sugTransp)} (1ª carga) →
+                        </button>
+                      )}
+                    </td>
                     <td style={{ ...td, width: 100 }}><Num valor={a.participacao} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'participacao', v)} /></td>
                     <td style={{ ...td, width: 110 }}><Num valor={a.patio_max} placeholder="sem limite" aoMudar={(v) => setAlg(a.id, 'patio_max', v)} /></td>
                     <td style={{ ...td, width: 30, paddingTop: 14 }}>
@@ -421,6 +442,7 @@ export default function SimuladorColheita() {
       </Bloco>
 
       <Bloco n={5} titulo="Resultado" cor={COR.texto}>
+        {sim && sim.ok && <Fluxo sim={sim} />}
         {simCol && simCol.ok && <Cronograma sim={sim && sim.ok ? sim : simCol} completo={Boolean(sim && sim.ok)} />}
         {!sim || !sim.ok ? (
           <div style={{ ...s.aviso, padding: '12px 16px', borderRadius: 10, background: COR.amareloFundo, color: COR.amareloTexto, fontWeight: 600 }}>
@@ -431,6 +453,46 @@ export default function SimuladorColheita() {
         )}
       </Bloco>
     </>
+  );
+}
+
+/**
+ * Fluxo da operação em etapas, com as datas: colheita → 1ª carga cheia → transporte → algodoeira(s) → pluma.
+ * O intervalo entre as etapas sai da simulação (carga cheia, viagens da semana, início de cada algodoeira).
+ */
+function Fluxo({ sim }) {
+  const r = sim.resumo;
+  const d = (a, b) => (a && b ? diasEntre(a, b) + 1 : null);
+  const espera = r.sugestao_inicio_transporte && r.inicio ? diasEntre(r.inicio, r.sugestao_inicio_transporte) : null;
+  // a 1ª carga ficou pronta e esperou: início do transporte informado depois, ou nenhuma algodoeira recebendo ainda
+  const atrasoT = r.primeiro_transporte && r.sugestao_inicio_transporte ? diasEntre(r.sugestao_inicio_transporte, r.primeiro_transporte) : 0;
+  const motivoT = r.inicio_transporte_informado && r.inicio_transporte_informado >= r.primeiro_transporte
+    ? `começa ${atrasoT} d depois da 1ª carga (início informado)` : `começa ${atrasoT} d depois da 1ª carga: nenhuma algodoeira recebendo antes`;
+  const etapas = [
+    { cor: '#3c8f25', titulo: 'Colheita', datas: `${dataCurta(r.inicio)} → ${dataCurta(r.fim_colheita)}`, linhas: [`${d(r.inicio, r.fim_colheita)} dias`, `${fmtNum(r.rolinhos, 0)} Rolinhos · ${fmtNum(r.caroco_t, 0)} t caroço`] },
+    { cor: '#9a5800', titulo: '1ª carga cheia', datas: dataCurta(r.sugestao_inicio_transporte),
+      linhas: [`${fmtNum(r.rolinhos_viagem, 0)} Rolinhos colhidos = 1 caminhão`,
+        espera ? `${diasEntre(r.inicio, r.sugestao_inicio_transporte)} d depois do início da colheita` : 'no 1º dia da colheita'] },
+    { cor: '#b45309', titulo: 'Transporte', datas: `${dataCurta(r.primeiro_transporte)} → ${dataCurta(r.fim_transporte)}`, alerta: atrasoT > 0 ? motivoT : null,
+      linhas: [`${d(r.primeiro_transporte, r.fim_transporte)} dias · ${fmtNum(r.viagens, 0)} viagens`, `pico de ${fmtNum(r.pico_lavoura, 0)} Rolinhos na lavoura${r.pico_lavoura_data ? ` (${dataCurta(r.pico_lavoura_data)})` : ''}`] },
+    ...sim.algodoeiras.map((a, i) => ({ cor: CORES_ALG[i % CORES_ALG.length], titulo: a.nome, datas: `${dataCurta(a.primeiro_recebimento)} → ${dataCurta(a.fim)}`,
+      linhas: [`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.capacidade_efetiva_t, 0)} t/dia`, a.dias_fila ? `fila no pátio em ${a.dias_fila} d (pico ${fmtNum(a.pico_patio, 0)})` : 'sem fila no pátio'] })),
+    { cor: COR.verdeForte, titulo: 'Pluma', datas: `até ${dataCurta(r.fim_beneficiamento)}`, linhas: [`${fmtNum(r.pluma_t, 1)} t · ${fmtNum((r.pluma_t * 1000) / 15, 0)} @`, `${r.dias} dias do início ao fim`] },
+  ];
+  return (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'stretch', overflowX: 'auto', paddingBottom: 4, marginBottom: 14 }}>
+      {etapas.map((e, i) => (
+        <React.Fragment key={`${e.titulo}-${i}`}>
+          {i > 0 && <div style={{ alignSelf: 'center', color: COR.suave, fontSize: 18, fontWeight: 800 }}>→</div>}
+          <div style={{ flex: '1 0 150px', border: `1px solid ${COR.borda}`, borderTop: `4px solid ${e.cor}`, borderRadius: 10, padding: '10px 12px', background: '#fff' }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: e.cor }}>{i + 1} · {e.titulo}</div>
+            <div style={{ fontSize: 17, fontWeight: 800, margin: '4px 0 2px', fontVariantNumeric: 'tabular-nums' }}>{e.datas}</div>
+            {e.linhas.map((l) => <div key={l} style={{ fontSize: 12, color: COR.suave }}>{l}</div>)}
+            {e.alerta && <div style={{ fontSize: 12, fontWeight: 700, color: COR.vermelho, marginTop: 3 }}>{e.alerta}</div>}
+          </div>
+        </React.Fragment>
+      ))}
+    </div>
   );
 }
 
@@ -493,7 +555,7 @@ function Cronograma({ sim, completo }) {
           <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: 'repeating-linear-gradient(45deg,#f5c77e,#f5c77e 3px,#fff1dc 3px,#fff1dc 6px)' }} />pronto, esperando colhedora</span>
           <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ color: '#b45309', fontSize: 13 }}>▼</span>colheita prevista</span>
           {completo && <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#b45309' }} />transporte</span>}
-          {completo && <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#1f6fb2', opacity: 0.35 }} />algodoeira aberta · <span style={{ width: 14, height: 10, borderRadius: 3, background: '#1f6fb2' }} />recebendo/beneficiando</span>}
+          {completo && <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 14, height: 10, borderRadius: 3, background: '#1f6fb2' }} />algodoeira: 1ª carga → fim do beneficiamento</span>}
         </span>
       </div>
       <div style={{ minWidth: 820 }}>
@@ -521,15 +583,13 @@ function Cronograma({ sim, completo }) {
         ))}
         {completo && r.primeiro_transporte && (
           <Linha rotulo="Transporte" nota={`pico de ${fmtNum(r.pico_lavoura, 0)} Rolinhos na lavoura${r.pico_lavoura_data ? ` em ${dataCurta(r.pico_lavoura_data)}` : ''}`} forte>
-            {barra(r.primeiro_transporte, r.fim_transporte, '#b45309', per(r.primeiro_transporte, r.fim_transporte), `Transporte: ${per(r.primeiro_transporte, r.fim_transporte)}`)}
+            {barra(r.primeiro_transporte, r.fim_transporte, '#b45309', `${per(r.primeiro_transporte, r.fim_transporte)} · ${fmtNum(r.viagens, 0)} viagens`, `Transporte: ${per(r.primeiro_transporte, r.fim_transporte)} · ${fmtNum(r.viagens, 0)} viagens de ${fmtNum(r.rolinhos_viagem, 0)} Rolinhos`)}
           </Linha>
         )}
         {completo && sim.algodoeiras.map((a, i) => {
           const cor = CORES_ALG[i % CORES_ALG.length];
-          const aberta = a.inicio || ini;
           return (
             <Linha key={a.id} rotulo={a.nome} nota={`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.pluma_t, 0)} t pluma`} forte>
-              {a.fim && aberta <= a.fim && barra(aberta, a.fim, cor, '', `${a.nome}: aberta a partir de ${fmtData(a.inicio)}`, { opacity: 0.25 })}
               {a.primeiro_recebimento && a.fim && barra(a.primeiro_recebimento, a.fim, cor, per(a.primeiro_recebimento, a.fim),
                 `${a.nome}: recebe de ${fmtData(a.primeiro_recebimento)}, beneficia de ${fmtData(a.primeiro_beneficiamento)} a ${fmtData(a.fim)}${a.dias_fila ? ` · ${a.dias_fila} d com fila no pátio` : ''}`)}
             </Linha>
@@ -784,4 +844,4 @@ function Grafico({ sim }) {
   );
 }
 
-export { Cronograma, RitmoColheita };
+export { Cronograma, RitmoColheita, Fluxo };

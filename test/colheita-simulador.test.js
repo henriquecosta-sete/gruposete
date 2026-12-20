@@ -9,7 +9,7 @@ const { simularColheita, datasPivo, plumaAte, validarConfig, capacidades } = req
 const talhao = (id, area, rolinhosHa = 10) => ({ talhao_id: id, talhao: `T${id}`, area, producao_caroco: (area * rolinhosHa * 2200) / 15 });
 const base = (extra = {}) => ({
   colheita: { inicio: '2027-07-01', colhedoras: 1, ha_dia: 10, eficiencia: 100 },
-  transporte: { caminhoes: 7, viagens_dia: 1, rolinhos_viagem: 10, eficiencia: 100 },
+  transporte: { caminhoes: 7, viagens_semana: 7, rolinhos_viagem: 10, eficiencia: 100 },
   algodoeiras: [{ id: 'a', nome: 'Algodoeira A', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 100 }],
   ...extra,
 });
@@ -35,7 +35,7 @@ test('simulador: colhe 100/dia, transporta 70/dia → a lavoura acumula 30 por d
 });
 
 test('simulador: algodoeira lenta forma fila no pátio (gargalo beneficiamento) e a pluma só sai no ritmo dela', () => {
-  const cfg = base({ transporte: { caminhoes: 20, viagens_dia: 1, rolinhos_viagem: 10, eficiencia: 100 },
+  const cfg = base({ transporte: { caminhoes: 20, viagens_semana: 7, rolinhos_viagem: 10, eficiencia: 100 },
     algodoeiras: [{ id: 'a', nome: 'A', capacidade_t: 110, eficiencia: 100, inicio: '2027-07-01', participacao: 100 }] }); // 50 Rolinhos/dia
   const sim = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: cfg });
   assert.ok(sim.dias[0].gargalos.includes('beneficiamento'));
@@ -88,7 +88,7 @@ test('simulador: último Rolinho incompleto também é transportado e a massa fe
 test('simulador: sem dados mínimos explica o que falta; capacidade de transporte em Rolinhos inteiros', () => {
   assert.match(simularColheita({ talhoes: [talhao(1, 50)], config: { ...base(), colheita: { ...base().colheita, inicio: null } } }).motivo, /Sem data de colheita: T1/);
   assert.match(simularColheita({ talhoes: [talhao(1, 50)], config: { ...base(), algodoeiras: [] } }).motivo, /algodoeira/);
-  assert.equal(capacidades({ colheita: {}, transporte: { caminhoes: 3, viagens_dia: 2, rolinhos_viagem: 9, eficiencia: 85 } }).transporte_rolinhos, 45); // 54 × 0,85 = 45,9
+  assert.equal(capacidades({ colheita: {}, transporte: { caminhoes: 3, viagens_semana: 14, rolinhos_viagem: 9, eficiencia: 85 } }).viagens_semana, 35); // 42 × 0,85 = 35,7
   // peso do Rolinho vazio: 2.200 kg
   assert.equal(simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: null, config: base() }).peso_rolinho, 2200);
 });
@@ -164,4 +164,32 @@ test('simulador: plantio de cada talhão na SSCrop (primeira data, variedades)',
   // a cobertura (milheto) e o plantio sem variedade não contam
   assert.deepEqual(r, { 10: { data: '2027-01-15', variedade: 'SEMENTE ALGODAO FM 985, Algodão - TMG44' }, 13: { data: '2027-02-03', variedade: 'ALGODAO TAURA' } });
   await db.close();
+});
+
+test('simulador: caminhão só sai com a carga cheia; sugere o início do transporte; viagens por semana', () => {
+  // 15 Rolinhos/dia (1,5 ha × 10), caminhão de 20: dia 1 forma a carga, dia 2 sai 1 carga (20), sobram 10...
+  const cfg = base({ colheita: { inicio: '2027-07-01', colhedoras: 1, ha_dia: 1.5, eficiencia: 100 },
+    transporte: { caminhoes: 1, viagens_semana: 7, rolinhos_viagem: 20, eficiencia: 100 } });
+  const sim = simularColheita({ talhoes: [talhao(1, 6)], rendimentoPluma: 40, pesoRolinho: 2200, config: cfg }); // 60 Rolinhos, 4 dias
+  assert.equal(sim.dias[0].transportados, 0);
+  assert.equal(sim.dias[0].formando_carga, true);
+  assert.deepEqual(sim.dias[0].gargalos, ['colheita']);
+  assert.equal(sim.dias[1].transportados, 20);
+  assert.equal(sim.resumo.sugestao_inicio_transporte, '2027-07-02');
+  assert.equal(sim.resumo.primeiro_transporte, '2027-07-02');
+  assert.ok(sim.dias.every((d) => d.transportados === 0 || d.transportados === 20));
+  assert.equal(sim.resumo.viagens, 3);
+  // início informado depois: nada sai antes; a lavoura acumula (gargalo transporte)
+  const tarde = simularColheita({ talhoes: [talhao(1, 6)], rendimentoPluma: 40, pesoRolinho: 2200, config: { ...cfg, transporte: { ...cfg.transporte, inicio: '2027-07-04' } } });
+  assert.equal(tarde.resumo.primeiro_transporte, '2027-07-04');
+  perto(tarde.dias[2].lavoura, 45);
+  assert.ok(tarde.dias[2].gargalos.includes('transporte'));
+  // 3 viagens por semana com 1 caminhão: no máximo 1 por dia e 3 em cada 7 dias
+  const sem = simularColheita({ talhoes: [talhao(1, 20)], rendimentoPluma: 40, pesoRolinho: 2200,
+    config: { ...cfg, colheita: { ...cfg.colheita, ha_dia: 20 }, transporte: { ...cfg.transporte, viagens_semana: 3 } } }); // 200 Rolinhos no 1º dia
+  assert.ok(sem.dias.every((d) => d.viagens <= 1));
+  assert.equal(sem.dias.slice(0, 7).reduce((t, d) => t + d.viagens, 0), 3);
+  assert.equal(sem.dias.slice(7, 14).reduce((t, d) => t + d.viagens, 0), 3);
+  // configuração antiga ("viagens_dia") vale como por semana
+  assert.equal(validarConfig({ transporte: { viagens_dia: 3 } }).config.transporte.viagens_semana, 3);
 });
