@@ -218,7 +218,9 @@ export default function SimuladorColheita() {
   const [erro, setErro] = useState('');
   const [visao, setVisao] = useState('semanal');
   const [dataPluma, setDataPluma] = useState('');
-  const [soSelecionados, setSoSelecionados] = useState(false);
+  // "mostrar só os selecionados" fica lembrado neste navegador (ao trocar de aba e voltar, ou recarregar)
+  const [soSelecionados, setSoSelecionados] = useState(() => { try { return window.localStorage.getItem('simulador.soSelecionados') === '1'; } catch { return false; } });
+  useEffect(() => { try { window.localStorage.setItem('simulador.soSelecionados', soSelecionados ? '1' : '0'); } catch { /* sem localStorage */ } }, [soSelecionados]);
   const timer = useRef(null);
 
   const carregar = (id) => {
