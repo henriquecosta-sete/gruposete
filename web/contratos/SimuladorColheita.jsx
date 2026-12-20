@@ -78,6 +78,42 @@ function EtiquetaGargalo({ g }) {
   return <span title={x.dica} style={{ display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: x.cor, background: x.fundo, marginRight: 4, whiteSpace: 'nowrap' }}>{x.nome}</span>;
 }
 
+/**
+ * Ritmo da colheita pelas máquinas: ha/dia × produtividade média dos pivôs selecionados (a da Gestão do algodão) =
+ * algodão em caroço, Rolinhos e pluma por dia; área ÷ ha/dia = dias de colheita (máquinas trabalhando sem parar).
+ */
+function RitmoColheita({ haDia, talhoes, peso, rendimento, sim }) {
+  const area = talhoes.reduce((t, l) => t + (Number(l.area) || 0), 0);
+  const arrobas = talhoes.reduce((t, l) => t + (Number(l.producao_caroco) || 0), 0);
+  const prod = area > 0 ? arrobas / area : 0; // @/ha de caroço, média ponderada pela área
+  const kgDia = haDia * prod * 15;
+  const totalKg = arrobas * 15;
+  const dias = haDia > 0 && area > 0 ? Math.ceil(area / haDia - 1e-9) : null;
+  const r = sim && sim.ok ? sim.resumo : null;
+  const corrido = r && r.inicio && r.fim_colheita ? Math.round((Date.parse(r.fim_colheita) - Date.parse(r.inicio)) / 864e5) + 1 : null;
+  const linha = { display: 'flex', justifyContent: 'space-between', gap: 10, padding: '5px 0', borderBottom: `1px solid ${COR.linha}`, fontSize: 13.5 };
+  const val = { fontWeight: 800, fontVariantNumeric: 'tabular-nums', textAlign: 'right' };
+  return (
+    <div style={{ marginTop: 10, background: COR.verdeClaro, borderRadius: 10, padding: '10px 14px' }}>
+      <div style={linha}><span>Capacidade de colheita</span><span style={val}>{fmtNum(haDia, 1)} ha/dia</span></div>
+      <div style={linha}><span>Produtividade média <span style={{ color: COR.suave }}>(pivôs selecionados)</span></span><span style={val}>{fmtNum(prod, 0)} @/ha</span></div>
+      <div style={linha}><span>Algodão em caroço por dia</span><span style={val}>{fmtNum(kgDia / 1000, 1)} t/dia</span></div>
+      <div style={linha}><span>Rolinhos por dia <span style={{ color: COR.suave }}>({fmtNum(peso, 0)} kg)</span></span><span style={val}>{fmtNum(kgDia / peso, 1)} Rolinhos/dia</span></div>
+      <div style={linha}><span>Pluma por dia <span style={{ color: COR.suave }}>({fmtNum(rendimento, 1)}%)</span></span><span style={val}>{fmtNum((kgDia * (Number(rendimento) || 0)) / 100 / 1000, 1)} t/dia</span></div>
+      <div style={linha}><span>Volume a colher</span><span style={val}>{fmtNum(totalKg / 1000, 1)} t caroço · {ro(Math.ceil(totalKg / peso - 1e-9))} Rolinhos</span></div>
+      <div style={{ ...linha, borderBottom: 'none', fontSize: 15 }}>
+        <span><b>Dias de colheita</b> <span style={{ color: COR.suave, fontSize: 12.5 }}>({fmtNum(area, 0)} ha ÷ {fmtNum(haDia, 1)} ha/dia)</span></span>
+        <span style={{ ...val, color: COR.verdeForte }}>{dias == null ? '–' : `${dias} dias`}</span>
+      </div>
+      {corrido != null && corrido > dias && (
+        <div style={{ fontSize: 12, color: '#9a5800', marginTop: 4 }}>
+          No calendário: {corrido} dias ({dataCurta(r.inicio)} → {dataCurta(r.fim_colheita)}), porque as colhedoras esperam a data de colheita prevista de alguns pivôs.
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Bloco numerado da simulação. */
 function Bloco({ n, titulo, cor, nota, acoes, children }) {
   return (
@@ -306,9 +342,7 @@ export default function SimuladorColheita() {
           <Linha rotulo="Colhedoras"><Num valor={config.colheita.colhedoras} aoMudar={(v) => setColheita('colhedoras', v)} /></Linha>
           <Linha rotulo="Área por colhedora por dia"><Num valor={config.colheita.ha_dia} casas={1} sufixo="ha" aoMudar={(v) => setColheita('ha_dia', v)} /></Linha>
           <Linha rotulo="Eficiência operacional"><Num valor={config.colheita.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setColheita('eficiencia', v)} /></Linha>
-          <div style={{ fontSize: 13.5, fontWeight: 800, marginTop: 8 }}>
-            = {fmtNum(cap.colheita_ha, 1)} ha/dia{sim && sim.ok ? ` · ≈ ${ro(sim.capacidades.colheita_rolinhos)} Rolinhos/dia` : ''}
-          </div>
+          <RitmoColheita haDia={cap.colheita_ha} talhoes={talhoes} peso={peso} rendimento={params.rendimento_pluma} sim={sim} />
         </Bloco>
         <Bloco n={3} titulo="Transporte" cor="#b45309">
           <Linha rotulo="Caminhões"><Num valor={config.transporte.caminhoes} aoMudar={(v) => setTransporte('caminhoes', v)} /></Linha>
