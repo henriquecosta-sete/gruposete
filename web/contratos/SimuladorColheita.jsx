@@ -1005,7 +1005,7 @@ function agruparSemanas(sim) {
     const algodoeiras = {};
     for (const id of Object.keys(fim.algodoeiras)) {
       algodoeiras[id] = { recebidos: soma((d) => d.algodoeiras[id].recebidos), beneficiado_kg: soma((d) => d.algodoeiras[id].beneficiado_kg),
-        patio: fim.algodoeiras[id].patio, fila: bloco.some((d) => d.algodoeiras[id].fila) };
+        patio: fim.algodoeiras[id].patio, patio_kg: fim.algodoeiras[id].patio_kg, fila: bloco.some((d) => d.algodoeiras[id].fila) };
     }
     r.push({ data: bloco[0].data, ate: fim.data, talhoes: [...new Set(bloco.flatMap((d) => d.talhoes))], colhidos: soma((d) => d.colhidos), transportados: soma((d) => d.transportados),
       viagens: soma((d) => d.viagens), lavoura: fim.lavoura, algodoeiras, pluma_kg: soma((d) => d.pluma_kg), pluma_ac_kg: fim.pluma_ac_kg,
@@ -1025,7 +1025,7 @@ function Tabela({ linhas, algs, semanal }) {
             <th style={thT} rowSpan={2}>{semanal ? 'Semana' : 'Dia'}</th>
             <th style={{ ...grupo, color: '#3c8f25' }} colSpan={2}>Colheita</th>
             <th style={{ ...grupo, color: '#b45309' }} colSpan={2}>Transporte</th>
-            {algs.map((a, i) => <th key={a.id} style={{ ...grupo, color: CORES_ALG[i % CORES_ALG.length] }} colSpan={3}>{a.nome}</th>)}
+            {algs.map((a, i) => <th key={a.id} style={{ ...grupo, color: CORES_ALG[i % CORES_ALG.length] }} colSpan={4}>{a.nome}</th>)}
             <th style={{ ...grupo, color: COR.verdeForte }} colSpan={2}>Pluma (t)</th>
             <th style={thT} rowSpan={2}>Gargalo</th>
           </tr>
@@ -1034,7 +1034,9 @@ function Tabela({ linhas, algs, semanal }) {
             <th style={thC}>Rolinhos</th><th style={thC}>Viagens</th>
             {algs.map((a) => (
               <React.Fragment key={a.id}>
-                <th style={thC}>Recebidos</th><th style={thC} title="Rolinhos esperando no pátio no fim do período">No pátio</th><th style={thC}>Benef. (t)</th>
+                <th style={thC}>Recebidos</th><th style={thC} title="Rolinhos esperando no pátio no fim do período">No pátio</th>
+                <th style={thC} title="Algodão em caroço esperando no pátio no fim do período, em toneladas">No pátio (t)</th>
+                <th style={thC} title="Algodão em caroço beneficiado no período, em toneladas">Benef. (t)</th>
               </React.Fragment>
             ))}
             <th style={thC}>{semanal ? 'Semana' : 'Dia'}</th><th style={thC}>Acum.</th>
@@ -1057,6 +1059,7 @@ function Tabela({ linhas, algs, semanal }) {
                   <React.Fragment key={a.id}>
                     <td style={{ ...td, ...s.num }}>{x.recebidos > 0 ? ro(x.recebidos) : '–'}</td>
                     <td style={{ ...td, ...s.num, fontWeight: 700, color: x.fila ? COR.vermelho : COR.suave }}>{ro(x.patio)}</td>
+                    <td style={{ ...td, ...s.num, color: x.fila ? COR.vermelho : COR.suave }}>{x.patio_kg > 0.5 ? fmtNum(x.patio_kg / 1000, 1) : '0'}</td>
                     <td style={{ ...td, ...s.num }}>{x.beneficiado_kg > 0 ? fmtNum(x.beneficiado_kg / 1000, 0) : '–'}</td>
                   </React.Fragment>
                 );
