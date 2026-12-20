@@ -87,7 +87,7 @@ function capacidades(config) {
  * talhoes: [{ talhao_id, talhao, area, producao_caroco (@), plantio_sscrop }] (só os marcados no cálculo); cada pivô só
  *   é colhido a partir da data de colheita dele (datasPivo); os prontos são colhidos pela data e, no empate, nesta ordem;
  * rendimentoPluma: % da safra; pesoRolinho: kg de caroço por Rolinho; config: { colheita, transporte, algodoeiras }.
- * algodoeiras: [{ id, nome, capacidade_t (t de caroço/dia), eficiencia (%), inicio (data), participacao (%),
+ * algodoeiras: [{ id, nome, capacidade_t (algodão em caroço/dia, em t ou, com capacidade_unidade 'rolinhos', em Rolinhos), eficiencia (%), inicio (data), participacao (%),
  *   patio_max (Rolinhos no pátio; vazio = sem limite) }].
  */
 function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null, config = CONFIG_PADRAO, maxDias = MAX_DIAS } = {}) {
@@ -110,10 +110,14 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
   // algodoeiras válidas; a participação vira peso relativo (soma 100%)
   const algs = (config.algodoeiras || []).map((a, i) => ({
     id: String(a.id || `a${i + 1}`), nome: String(a.nome || `Algodoeira ${i + 1}`).trim() || `Algodoeira ${i + 1}`,
-    cap_kg: Math.max(num(a.capacidade_t), 0) * 1000 * pct(a.eficiencia),
+    // capacidade em algodão em caroço por dia: em t ou em Rolinhos (× peso do Rolinho)
+    cap_kg: Math.max(num(a.capacidade_t), 0) * (a.capacidade_unidade === 'rolinhos' ? peso : 1000) * pct(a.eficiencia),
     inicio: DATA.test(a.inicio || '') ? a.inicio : null,
     participacao: Math.max(num(a.participacao), 0),
     patio_max: a.patio_max === '' || a.patio_max == null || !(num(a.patio_max) > 0) ? null : num(a.patio_max),
+    // dias de viagem da lavoura até a algodoeira (vazio = 1): a carga que sai hoje chega depois disso
+    transito: a.transito === '' || a.transito == null || !Number.isFinite(Number(a.transito)) ? 1 : Math.max(Math.round(num(a.transito)), 0),
+    em_transito: 0, ultima_chegada: null,
     patio_kg: 0, enviado: 0, recebido_kg: 0, beneficiado_kg: 0, pluma_kg: 0,
     primeiro_recebimento: null, primeiro_beneficiamento: null, fim: null,
     pico_patio: 0, pico_patio_data: null, dias_fila: 0, dias_ocioso: 0, ociosa_kg: 0, cap_total_kg: 0,
@@ -145,6 +149,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
   // sugestão: o primeiro dia com uma carga cheia colhida (o caminhão só sai cheio)
   let sugestaoTransporte = null;
   let totalViagens = 0;
+  const viagem = []; // cargas na estrada: { chega, id, rolinhos }
   let credito = 0; // viagens da semana ainda não usadas
   const cont = { colheita: 0, transporte: 0, recebimento: 0, beneficiamento: 0 };
   let transpOciosa = 0; let transpCapUsada = 0; let diasTransporte = 0;
@@ -180,9 +185,12 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     if (!sugestaoTransporte && (colhidoKg / peso >= porViagem - EPS || (colheitaAcabou && colhidoKg > 0))) sugestaoTransporte = data;
     const antesDoInicio = Boolean(inicioTransporte && data < inicioTransporte);
     // pátio livre de cada algodoeira que já recebe (a partir da data de início da operação)
+    // a carga só sai se a algodoeira estiver recebendo no dia em que ela chega (hoje + trânsito), com pátio para ela
+    // (contando o que já está na estrada para lá)
     const livre = new Map(algs.map((a) => {
-      const aberta = !a.inicio || data >= a.inicio;
-      const l = !aberta ? 0 : a.patio_max == null ? Infinity : Math.max(a.patio_max - a.patio_kg / peso, 0);
+      const chega = somarDias(data, a.transito);
+      const aberta = !a.inicio || chega >= a.inicio;
+      const l = !aberta ? 0 : a.patio_max == null ? Infinity : Math.max(a.patio_max - a.patio_kg / peso - a.em_transito, 0);
       return [a.id, l];
     }));
     const enviados = new Map(algs.map((a) => [a.id, 0]));
@@ -228,12 +236,23 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
       if (antesDoInicio || (dia.viagens >= viagensHoje && !semDestino)) { dia.gargalos.push('transporte'); cont.transporte += 1; } else { dia.gargalos.push('recebimento'); cont.recebimento += 1; }
     }
 
-    // 3. recebimento e beneficiamento em cada algodoeira
+    // as cargas de hoje vão para a estrada; chegam depois do trânsito de cada algodoeira
+    for (const a of algs) {
+      const q = enviados.get(a.id);
+      if (q > 0) { viagem.push({ chega: somarDias(data, a.transito), id: a.id, rolinhos: q }); a.enviado += q; a.em_transito += q; }
+    }
+
+    // 3. recebimento (o que chega hoje) e beneficiamento em cada algodoeira
     let filaAlg = false;
     for (const a of algs) {
-      const chegou = enviados.get(a.id);
+      let chegou = 0;
+      for (let i = viagem.length - 1; i >= 0; i -= 1) {
+        if (viagem[i].id === a.id && viagem[i].chega <= data) { chegou += viagem[i].rolinhos; viagem.splice(i, 1); }
+      }
+      a.em_transito = Math.max(a.em_transito - chegou, 0);
+      if (chegou > 0) a.ultima_chegada = data;
       const kg = chegou * peso;
-      a.enviado += chegou; a.recebido_kg += kg; a.patio_kg += kg;
+      a.recebido_kg += kg; a.patio_kg += kg;
       if (chegou > 0 && !a.primeiro_recebimento) a.primeiro_recebimento = data;
       const aberta = !a.inicio || data >= a.inicio;
       const capDia = aberta ? a.cap_kg : 0;
@@ -248,7 +267,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
       const naFila = a.patio_kg > EPS && proc >= capDia - EPS;
       if (naFila) { a.dias_fila += 1; filaAlg = true; }
       if (a.patio_kg / peso > a.pico_patio + EPS) { a.pico_patio = a.patio_kg / peso; a.pico_patio_data = data; }
-      dia.algodoeiras[a.id] = { recebidos: chegou, recebido_kg: kg, beneficiado_kg: proc, pluma_kg: proc * rp, patio: a.patio_kg / peso, patio_kg: a.patio_kg, ociosa_kg: naOperacao ? capDia - proc : 0, fila: naFila, aberta };
+      dia.algodoeiras[a.id] = { recebidos: chegou, enviados: enviados.get(a.id), em_transito: a.em_transito, recebido_kg: kg, beneficiado_kg: proc, pluma_kg: proc * rp, patio: a.patio_kg / peso, patio_kg: a.patio_kg, ociosa_kg: naOperacao ? capDia - proc : 0, fila: naFila, aberta };
       dia.pluma_kg += proc * rp; dia.beneficiado_kg += proc;
     }
     if (filaAlg) { dia.gargalos.push('beneficiamento'); cont.beneficiamento += 1; }
@@ -257,7 +276,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     dias.push(dia);
 
     if (colheitaAcabou && lavoura <= EPS && !fimTransporte) fimTransporte = data;
-    if (colheitaAcabou && lavoura <= EPS && algs.every((a) => a.patio_kg <= EPS)) break;
+    if (colheitaAcabou && lavoura <= EPS && !viagem.length && algs.every((a) => a.patio_kg <= EPS)) break;
   }
 
   // acumulados e fechamento
@@ -267,7 +286,8 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     Object.assign(d, { colhidos_ac: colhAc, transportados_ac: transpAc, beneficiado_ac_kg: benefAc, pluma_ac_kg: plumaAc });
   }
   const ultimo = dias[dias.length - 1];
-  const terminou = Boolean(fimColheita && fimTransporte && algs.every((a) => a.patio_kg <= EPS));
+  const terminou = Boolean(fimColheita && fimTransporte && !viagem.length && algs.every((a) => a.patio_kg <= EPS));
+  const fimEntrega = algs.map((a) => a.ultima_chegada).filter(Boolean).sort().pop() || null;
   if (!terminou) avisos.push(`A simulação parou em ${maxDias} dias sem beneficiar todo o volume: confira capacidades e datas de início.`);
   const fimBenef = algs.map((a) => a.fim).filter(Boolean).sort().pop() || null;
   const principal = Object.entries(cont).sort((a, b) => b[1] - a[1])[0];
@@ -287,7 +307,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
       atraso: t.inicio && t.apto ? Math.round((Date.parse(t.inicio) - Date.parse(t.apto)) / 864e5) : null,
       rolinhos: Math.ceil((t.area * t.kg_ha) / peso - 1e-9) })),
     algodoeiras: algs.map((a) => ({
-      id: a.id, nome: a.nome, cota: a.cota, capacidade_efetiva_t: a.cap_kg / 1000, inicio: a.inicio,
+      id: a.id, nome: a.nome, cota: a.cota, capacidade_efetiva_t: a.cap_kg / 1000, inicio: a.inicio, transito: a.transito, ultima_chegada: a.ultima_chegada,
       rolinhos: a.enviado, recebido_t: a.recebido_kg / 1000, beneficiado_t: a.beneficiado_kg / 1000, pluma_t: a.pluma_kg / 1000,
       primeiro_recebimento: a.primeiro_recebimento, primeiro_beneficiamento: a.primeiro_beneficiamento, fim: a.fim,
       pico_patio: a.pico_patio, pico_patio_data: a.pico_patio_data, dias_fila: a.dias_fila, dias_ocioso: a.dias_ocioso,
@@ -295,7 +315,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
     })),
     resumo: {
       inicio, fim_colheita: fimColheita, primeiro_transporte: primeiroTransporte, sugestao_inicio_transporte: sugestaoTransporte,
-      inicio_transporte_informado: inicioTransporte, viagens: totalViagens, rolinhos_viagem: porViagem, fim_transporte: fimTransporte, fim_beneficiamento: fimBenef,
+      inicio_transporte_informado: inicioTransporte, fim_entrega: fimEntrega, viagens: totalViagens, rolinhos_viagem: porViagem, fim_transporte: fimTransporte, fim_beneficiamento: fimBenef,
       dias: dias.length, rolinhos: fila.reduce((s, t) => s + Math.ceil((t.area * t.kg_ha) / peso - 1e-9), 0), caroco_t: kgTotal / 1000,
       beneficiado_t: ultimo ? ultimo.beneficiado_ac_kg / 1000 : 0, pluma_t: ultimo ? ultimo.pluma_ac_kg / 1000 : 0,
       pico_lavoura: picoLavoura, pico_lavoura_data: picoLavouraData,
@@ -311,7 +331,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
  */
 function simularSoColheita({ talhoes = [], pesoRolinho = null, config = CONFIG_PADRAO } = {}) {
   const livre = { ...config, transporte: { caminhoes: 1e6, viagens_semana: 7, rolinhos_viagem: 1, eficiencia: 100 },
-    algodoeiras: [{ id: 'x', nome: 'x', capacidade_t: 1e9, eficiencia: 100, inicio: null, participacao: 100 }] };
+    algodoeiras: [{ id: 'x', nome: 'x', capacidade_t: 1e9, eficiencia: 100, inicio: null, participacao: 100, transito: 0 }] };
   return simularColheita({ talhoes, rendimentoPluma: 0, pesoRolinho, config: livre });
 }
 
@@ -368,8 +388,8 @@ function dimensionar({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null, co
   if (DATA.test(prazos.entrega || '')) {
     const semAlg = !(config.algodoeiras || []).length;
     const cfg = (m) => ({ ...comCol(colUsadas), transporte: { ...config.transporte, caminhoes: m },
-      algodoeiras: semAlg ? [{ id: 'x', nome: 'x', capacidade_t: 1e9, eficiencia: 100, inicio: null, participacao: 100 }] : config.algodoeiras });
-    const fim = (m) => { const x = simularColheita({ talhoes, rendimentoPluma, pesoRolinho, config: cfg(m) }); return x.ok ? x.resumo.fim_transporte : null; };
+      algodoeiras: semAlg ? [{ id: 'x', nome: 'x', capacidade_t: 1e9, eficiencia: 100, inicio: null, participacao: 100, transito: 0 }] : config.algodoeiras });
+    const fim = (m) => { const x = simularColheita({ talhoes, rendimentoPluma, pesoRolinho, config: cfg(m) }); return x.ok ? x.resumo.fim_entrega : null; };
     const m = menorQueServe((k) => { const f = fim(k); return Boolean(f && f <= prazos.entrega); }, maxCaminhoes);
     const atual = num(config.transporte && config.transporte.caminhoes);
     const teste2 = simularColheita({ talhoes, rendimentoPluma, pesoRolinho, config: cfg(maxCaminhoes) });
@@ -404,9 +424,9 @@ function validarConfig(b) {
   if (!Array.isArray(x.algodoeiras || []) || (x.algodoeiras || []).length > 20) return { erro: 'Algodoeiras inválidas (no máximo 20).' };
   const algodoeiras = (x.algodoeiras || []).map((a, i) => ({
     id: String((a && a.id) || `a${i + 1}`).slice(0, 40), nome: String((a && a.nome) || '').trim().slice(0, 120),
-    capacidade_t: n(a && a.capacidade_t, 0, 100000), eficiencia: n(a && a.eficiencia, 0, 100),
+    capacidade_t: n(a && a.capacidade_t, 0, 100000), capacidade_unidade: a && a.capacidade_unidade === 'rolinhos' ? 'rolinhos' : 't', eficiencia: n(a && a.eficiencia, 0, 100),
     inicio: a && a.inicio && DATA.test(a.inicio) ? a.inicio : null, participacao: n(a && a.participacao, 0, 100),
-    patio_max: n(a && a.patio_max, 0, 1000000),
+    patio_max: n(a && a.patio_max, 0, 1000000), transito: n(a && a.transito, 0, 30),
   }));
   const ruins = [...Object.values(colheita), ...Object.values(transporte), ...algodoeiras.flatMap((a) => Object.values(a))].some((v) => Number.isNaN(v));
   if (ruins) return { erro: 'Valores fora do intervalo (eficiência e participação: 0 a 100%).' };

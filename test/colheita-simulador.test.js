@@ -10,7 +10,7 @@ const talhao = (id, area, rolinhosHa = 10) => ({ talhao_id: id, talhao: `T${id}`
 const base = (extra = {}) => ({
   colheita: { inicio: '2027-07-01', colhedoras: 1, ha_dia: 10, eficiencia: 100 },
   transporte: { caminhoes: 7, viagens_semana: 7, rolinhos_viagem: 10, eficiencia: 100 },
-  algodoeiras: [{ id: 'a', nome: 'Algodoeira A', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 100 }],
+  algodoeiras: [{ id: 'a', nome: 'Algodoeira A', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 100, transito: 0 }],
   ...extra,
 });
 const perto = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} ≠ ${b}`);
@@ -36,7 +36,7 @@ test('simulador: colhe 100/dia, transporta 70/dia → a lavoura acumula 30 por d
 
 test('simulador: algodoeira lenta forma fila no pátio (gargalo beneficiamento) e a pluma só sai no ritmo dela', () => {
   const cfg = base({ transporte: { caminhoes: 20, viagens_semana: 7, rolinhos_viagem: 10, eficiencia: 100 },
-    algodoeiras: [{ id: 'a', nome: 'A', capacidade_t: 110, eficiencia: 100, inicio: '2027-07-01', participacao: 100 }] }); // 50 Rolinhos/dia
+    algodoeiras: [{ id: 'a', nome: 'A', capacidade_t: 110, eficiencia: 100, inicio: '2027-07-01', participacao: 100, transito: 0 }] }); // 50 Rolinhos/dia
   const sim = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: cfg });
   assert.ok(sim.dias[0].gargalos.includes('beneficiamento'));
   perto(sim.dias[0].algodoeiras.a.patio, 50);
@@ -48,7 +48,7 @@ test('simulador: algodoeira lenta forma fila no pátio (gargalo beneficiamento) 
 });
 
 test('simulador: algodoeira que só abre depois segura o Rolinho na lavoura (gargalo recebimento); eficiência reduz a capacidade', () => {
-  const cfg = base({ algodoeiras: [{ id: 'a', nome: 'A', capacidade_t: 1000, eficiencia: 50, inicio: '2027-07-03', participacao: 100 }] });
+  const cfg = base({ algodoeiras: [{ id: 'a', nome: 'A', capacidade_t: 1000, eficiencia: 50, inicio: '2027-07-03', participacao: 100, transito: 0 }] });
   const sim = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: cfg });
   assert.equal(sim.dias[0].transportados, 0);
   assert.ok(sim.dias[0].gargalos.includes('recebimento'));
@@ -60,8 +60,8 @@ test('simulador: algodoeira que só abre depois segura o Rolinho na lavoura (gar
 
 test('simulador: duas algodoeiras repartem pela participação, cada Rolinho em uma só, e o consolidado fecha com a soma', () => {
   const cfg = base({ algodoeiras: [
-    { id: 'a', nome: 'A', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 70 },
-    { id: 'b', nome: 'B', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 30 },
+    { id: 'a', nome: 'A', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 70, transito: 0 },
+    { id: 'b', nome: 'B', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-01', participacao: 30, transito: 0 },
   ] });
   const sim = simularColheita({ talhoes: [talhao(1, 30), talhao(2, 20, 8)], rendimentoPluma: 40, pesoRolinho: 2200, config: cfg });
   const [a, b] = sim.algodoeiras;
@@ -215,4 +215,33 @@ test('simulador: dimensionamento pelos prazos (mínimo de colhedoras e de caminh
   assert.equal(cedo.colhedoras.possivel, false);
   assert.match(cedo.colhedoras.motivo, /T1 só fica pronto em 10\/07\/2027/);
   assert.equal(cedo.caminhoes, null);
+});
+
+test('simulador: capacidade da algodoeira em Rolinhos por dia (× peso do Rolinho)', () => {
+  const cfg = base({ algodoeiras: [{ id: 'a', nome: 'A', capacidade_t: 50, capacidade_unidade: 'rolinhos', eficiencia: 100, inicio: '2027-07-01', participacao: 100, transito: 0 }] });
+  const sim = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: cfg });
+  perto(sim.algodoeiras[0].capacidade_efetiva_t, 110); // 50 Rolinhos × 2,2 t
+  assert.equal(validarConfig(cfg).config.algodoeiras[0].capacidade_unidade, 'rolinhos');
+  assert.equal(validarConfig(base()).config.algodoeiras[0].capacidade_unidade, 't');
+});
+
+test('simulador: trânsito até a algodoeira (padrão 1 dia): a carga chega no dia seguinte e só sai se a algodoeira estiver recebendo na chegada', () => {
+  const alg = (extra) => [{ id: 'a', nome: 'A', capacidade_t: 1000, eficiencia: 100, inicio: '2027-07-02', participacao: 100, ...extra }];
+  const sim = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: base({ algodoeiras: alg({}) }) });
+  assert.equal(sim.algodoeiras[0].transito, 1);
+  // sai em 01/07 (chega 02/07, quando abre), chega 70 por dia de 02/07 em diante
+  assert.equal(sim.dias[0].transportados, 70);
+  assert.equal(sim.dias[0].algodoeiras.a.recebidos, 0);
+  assert.equal(sim.dias[0].algodoeiras.a.em_transito, 70);
+  assert.equal(sim.dias[1].algodoeiras.a.recebidos, 70);
+  assert.equal(sim.algodoeiras[0].primeiro_recebimento, '2027-07-02');
+  assert.equal(sim.resumo.fim_transporte, '2027-07-08');
+  assert.equal(sim.resumo.fim_entrega, '2027-07-09');
+  perto(sim.resumo.beneficiado_t, 1100, 1e-3);
+  // algodoeira abre em 03/07 com 1 dia de trânsito: a 1ª carga só sai em 02/07
+  const tarde = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: base({ algodoeiras: alg({ inicio: '2027-07-03' }) }) });
+  assert.equal(tarde.resumo.primeiro_transporte, '2027-07-02');
+  // 2 dias de trânsito
+  const longe = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: base({ algodoeiras: alg({ inicio: null, transito: 2 }) }) });
+  assert.equal(longe.algodoeiras[0].primeiro_recebimento, '2027-07-03');
 });

@@ -394,7 +394,7 @@ export default function SimuladorColheita() {
             detalhe={(x) => `${fmtNum(config.colheita.ha_dia, 1)} ha por colhedora por dia · ${fmtNum(config.colheita.eficiencia ?? 100, 0)}% de eficiência`}
             aoAplicar={(n) => setColheita('colhedoras', n)} />
           <Sugestao titulo="Entregar na algodoeira até" data={config.prazos.entrega} aoData={(v) => setPrazo('entrega', v)} r={dim && dim.caminhoes}
-            unidade={['caminhão', 'caminhões']} rotuloFim="último Rolinho entregue"
+            unidade={['caminhão', 'caminhões']} rotuloFim="última carga chega na algodoeira"
             detalhe={(x) => `${fmtNum(config.transporte.viagens_semana ?? config.transporte.viagens_dia, 0)} viagens por caminhão por semana · ${fmtNum(cap.rolinhos_viagem, 0)} Rolinhos por viagem · com ${x.colhedoras} ${x.colhedoras === 1 ? 'colhedora' : 'colhedoras'}${dim && dim.colhedoras && dim.colhedoras.possivel ? ' (a sugerida)' : ''}${x.sem_algodoeira ? ' · sem algodoeira cadastrada, não conta o recebimento' : ''}`}
             aoAplicar={(n) => setTransporte('caminhoes', n)} />
         </div>
@@ -431,7 +431,7 @@ export default function SimuladorColheita() {
       </div>
 
       <Bloco n={5} titulo="Algodoeiras" cor="#1f6fb2"
-        nota="Capacidade em t de algodão em caroço por dia. A algodoeira recebe e beneficia a partir do início da operação; a participação reparte os Rolinhos (cada um vai para uma só)."
+        nota="Capacidade de algodão em caroço por dia, em t ou em Rolinhos. A carga leva o trânsito (dias) da lavoura até a algodoeira e só sai se ela estiver recebendo na chegada; a participação reparte as cargas (cada uma vai para uma só)."
         acoes={(
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             {config.algodoeiras.length > 0 && (
@@ -449,9 +449,10 @@ export default function SimuladorColheita() {
               <thead>
                 <tr>
                   <th style={thT}>Algodoeira</th>
-                  <th style={{ ...thT, textAlign: 'right' }} title="Capacidade diária de beneficiamento em t de algodão em caroço">Capacidade<br />(t caroço/dia)</th>
+                  <th style={thT} title="Capacidade diária de beneficiamento de algodão em caroço, em toneladas ou em Rolinhos">Capacidade<br />(algodão em caroço/dia)</th>
                   <th style={{ ...thT, textAlign: 'right' }}>Eficiência</th>
-                  <th style={{ ...thT, textAlign: 'right' }} title="Capacidade × eficiência">Efetiva<br />(t/dia)</th>
+                  <th style={{ ...thT, textAlign: 'right' }} title="Capacidade × eficiência">Efetiva<br />(por dia)</th>
+                  <th style={{ ...thT, textAlign: 'right' }} title="Dias de viagem da lavoura até a algodoeira (vazio = 1)">Trânsito<br />(dias)</th>
                   <th style={thT} title="A partir desta data a algodoeira recebe e beneficia">Início da<br />operação</th>
                   <th style={{ ...thT, textAlign: 'right' }} title="Parte dos Rolinhos que vai para esta algodoeira">Participação</th>
                   <th style={{ ...thT, textAlign: 'right' }} title="Quantos Rolinhos cabem no pátio; vazio = sem limite. Pátio cheio segura o Rolinho na lavoura">Pátio máx.<br />(Rolinhos)</th>
@@ -467,17 +468,36 @@ export default function SimuladorColheita() {
                         <input style={campo} list="sim-destinos" value={a.nome} onChange={(e) => setAlg(a.id, 'nome', e.target.value)} />
                       </div>
                     </td>
-                    <td style={{ ...td, width: 120 }}><Num valor={a.capacidade_t} casas={1} aoMudar={(v) => setAlg(a.id, 'capacidade_t', v)} /></td>
+                    <td style={{ ...td, width: 210 }}>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <Num valor={a.capacidade_t} casas={1} largura={100} aoMudar={(v) => setAlg(a.id, 'capacidade_t', v)} />
+                        <select style={{ ...campo, width: 104, padding: '0 6px' }} value={a.capacidade_unidade === 'rolinhos' ? 'rolinhos' : 't'}
+                          onChange={(e) => setAlg(a.id, 'capacidade_unidade', e.target.value)}>
+                          <option value="t">t</option>
+                          <option value="rolinhos">Rolinhos</option>
+                        </select>
+                      </div>
+                    </td>
                     <td style={{ ...td, width: 100 }}><Num valor={a.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'eficiencia', v)} /></td>
-                    <td style={{ ...td, ...s.num, fontWeight: 700, paddingTop: 16 }}>{fmtNum((Number(a.capacidade_t) || 0) * (a.eficiencia == null || a.eficiencia === '' ? 1 : Number(a.eficiencia) / 100), 1)}</td>
+                    <td style={{ ...td, ...s.num, paddingTop: 10 }}>{(() => {
+                      const ef = a.eficiencia == null || a.eficiencia === '' ? 1 : Number(a.eficiencia) / 100;
+                      const kg = (Number(a.capacidade_t) || 0) * (a.capacidade_unidade === 'rolinhos' ? peso : 1000) * ef;
+                      return (<><b>{fmtNum(kg / 1000, 1)} t</b><span style={{ display: 'block', fontSize: 11.5, color: COR.suave }}>{fmtNum(kg / peso, 1)} Rolinhos</span></>);
+                    })()}</td>
+                    <td style={{ ...td, width: 80 }}><Num valor={a.transito ?? null} placeholder="1" aoMudar={(v) => setAlg(a.id, 'transito', v)} /></td>
                     <td style={{ ...td, width: 150 }}>
                       <input type="date" style={campo} value={a.inicio || ''} onChange={(e) => setAlg(a.id, 'inicio', e.target.value || null)} />
-                      {(config.transporte.inicio || sugTransp) && a.inicio !== (config.transporte.inicio || sugTransp) && (
-                        <button type="button" onClick={() => setAlg(a.id, 'inicio', config.transporte.inicio || sugTransp)} title="Dia em que a 1ª carga chega"
-                          style={{ all: 'unset', cursor: 'pointer', display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: '#9a5800' }}>
-                          sugestão: {dataCurta(config.transporte.inicio || sugTransp)} (1ª carga) →
-                        </button>
-                      )}
+                      {(() => {
+                        // sugestão: a saída da 1ª carga + o trânsito até esta algodoeira
+                        const saida = config.transporte.inicio || sugTransp;
+                        const sug = saida ? somarDiasStr(saida, a.transito == null || a.transito === '' ? 1 : Number(a.transito)) : null;
+                        return sug && a.inicio !== sug ? (
+                          <button type="button" onClick={() => setAlg(a.id, 'inicio', sug)} title={`1ª carga sai em ${fmtData(saida)} e chega depois do trânsito`}
+                            style={{ all: 'unset', cursor: 'pointer', display: 'block', marginTop: 4, fontSize: 11, fontWeight: 700, color: '#9a5800' }}>
+                            sugestão: {dataCurta(sug)} (chegada da 1ª carga) →
+                          </button>
+                        ) : null;
+                      })()}
                     </td>
                     <td style={{ ...td, width: 100 }}><Num valor={a.participacao} casas={1} sufixo="%" aoMudar={(v) => setAlg(a.id, 'participacao', v)} /></td>
                     <td style={{ ...td, width: 110 }}><Num valor={a.patio_max} placeholder="sem limite" aoMudar={(v) => setAlg(a.id, 'patio_max', v)} /></td>
@@ -526,9 +546,9 @@ function Fluxo({ sim }) {
       linhas: [`${fmtNum(r.rolinhos_viagem, 0)} Rolinhos colhidos = 1 caminhão`,
         espera ? `${diasEntre(r.inicio, r.sugestao_inicio_transporte)} d depois do início da colheita` : 'no 1º dia da colheita'] },
     { cor: '#b45309', titulo: 'Transporte', datas: `${dataCurta(r.primeiro_transporte)} → ${dataCurta(r.fim_transporte)}`, alerta: atrasoT > 0 ? motivoT : null,
-      linhas: [`${d(r.primeiro_transporte, r.fim_transporte)} dias · ${fmtNum(r.viagens, 0)} viagens`, `pico de ${fmtNum(r.pico_lavoura, 0)} Rolinhos na lavoura${r.pico_lavoura_data ? ` (${dataCurta(r.pico_lavoura_data)})` : ''}`] },
+      linhas: [`${d(r.primeiro_transporte, r.fim_transporte)} dias · ${fmtNum(r.viagens, 0)} viagens`, `última carga chega em ${dataCurta(r.fim_entrega)}`, `pico de ${fmtNum(r.pico_lavoura, 0)} Rolinhos na lavoura${r.pico_lavoura_data ? ` (${dataCurta(r.pico_lavoura_data)})` : ''}`] },
     ...sim.algodoeiras.map((a, i) => ({ cor: CORES_ALG[i % CORES_ALG.length], titulo: a.nome, datas: `${dataCurta(a.primeiro_recebimento)} → ${dataCurta(a.fim)}`,
-      linhas: [`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.capacidade_efetiva_t, 0)} t/dia`, a.dias_fila ? `fila no pátio em ${a.dias_fila} d (pico ${fmtNum(a.pico_patio, 0)})` : 'sem fila no pátio'] })),
+      linhas: [`${fmtNum(a.rolinhos, 0)} Rolinhos · ${fmtNum(a.capacidade_efetiva_t, 0)} t/dia`, `trânsito de ${a.transito} ${a.transito === 1 ? 'dia' : 'dias'}`, a.dias_fila ? `fila no pátio em ${a.dias_fila} d (pico ${fmtNum(a.pico_patio, 0)})` : 'sem fila no pátio'] })),
     { cor: COR.verdeForte, titulo: 'Pluma', datas: `até ${dataCurta(r.fim_beneficiamento)}`, linhas: [`${fmtNum(r.pluma_t, 1)} t · ${fmtNum((r.pluma_t * 1000) / 15, 0)} @`, `${r.dias} dias do início ao fim`] },
   ];
   return (
