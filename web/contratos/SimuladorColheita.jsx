@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pedir, fmtNum, fmtData, s, estiloAba, COR } from '../comum';
-import { simularColheita, simularSoColheita, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
+import { simularColheita, simularSoColheita, dimensionar, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, capacidades, CONFIG_PADRAO, PESO_ROLINHO_PADRAO } from '../../server/colheita-simulador';
 
 /**
  * Simulação da colheita (aba de Contratos, ao lado da Gestão do algodão), em blocos: 1 pivôs (plantio e colheita
@@ -116,6 +116,40 @@ function RitmoColheita({ haDia, talhoes, peso, rendimento, sim }) {
   );
 }
 
+/** Um prazo e a sugestão de dimensionamento para cumpri-lo (colhedoras ou caminhões). */
+function Sugestao({ titulo, data, aoData, r, unidade, rotuloFim, detalhe, aoAplicar }) {
+  const nome = (n) => `${n} ${n === 1 ? unidade[0] : unidade[1]}`;
+  return (
+    <div style={{ ...caixa, background: '#fff' }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, fontWeight: 700 }}>
+        {titulo}
+        <input type="date" style={{ ...campo, width: 160 }} value={data || ''} onChange={(e) => aoData(e.target.value || null)} />
+      </label>
+      {!data && <div style={{ ...s.aviso, marginTop: 8 }}>Sem prazo.</div>}
+      {data && r && r.possivel && (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 13, color: COR.suave }}>Mínimo para cumprir</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 24, fontWeight: 800, color: COR.verdeForte }}>{nome(r.n)}</span>
+            {r.n !== r.atual
+              ? <button type="button" style={{ ...s.botao, padding: '6px 14px', fontSize: 13 }} onClick={() => aoAplicar(r.n)}>Aplicar (hoje: {r.atual})</button>
+              : <span style={{ fontSize: 12.5, fontWeight: 700, color: COR.verdeForte }}>✓ é o que está informado</span>}
+          </div>
+          <div style={{ fontSize: 12.5, marginTop: 4 }}>{rotuloFim} em <b>{fmtData(r.fim)}</b>{r.fim < data ? ` (${Math.round((Date.parse(data) - Date.parse(r.fim)) / 864e5)} d de folga)` : ' (no limite)'}</div>
+          <div style={{ fontSize: 11.5, color: COR.suave, marginTop: 2 }}>{detalhe(r)}</div>
+          {r.atual > r.n && <div style={{ fontSize: 11.5, color: '#9a5800', marginTop: 2 }}>Hoje há {r.atual - r.n} a mais do que o necessário.</div>}
+        </div>
+      )}
+      {data && r && !r.possivel && (
+        <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: '#fdecea', color: COR.vermelho, fontSize: 13, fontWeight: 600 }}>
+          Não dá para cumprir: {r.motivo}.
+        </div>
+      )}
+      {data && !r && <div style={{ ...s.aviso, marginTop: 8 }}>Preencha os pivôs e as máquinas para calcular.</div>}
+    </div>
+  );
+}
+
 /** Bloco numerado da simulação. */
 function Bloco({ n, titulo, cor, nota, acoes, children }) {
   return (
@@ -178,7 +212,7 @@ export default function SimuladorColheita() {
       .then((r) => {
         const c = r.config || CONFIG_PADRAO;
         setConfig({ colheita: { ...CONFIG_PADRAO.colheita, ...(c.colheita || {}) }, transporte: { ...CONFIG_PADRAO.transporte, ...(c.transporte || {}) },
-          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {} });
+          algodoeiras: c.algodoeiras || [], pivos: c.pivos || {}, prazos: { colheita: null, entrega: null, ...(c.prazos || {}) } });
         setDestinos(r.destinos || []); setPlantios(r.plantios || {});
         setSalvo(r.atualizado_em ? { em: r.atualizado_em, por: r.atualizado_por } : null);
       })
@@ -195,6 +229,9 @@ export default function SimuladorColheita() {
   const peso = params && Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
   const sim = useMemo(() => (config && params ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
     [config, talhoes, params, peso]);
+  // dimensionamento pelos prazos (colhedoras e caminhões mínimos)
+  const dim = useMemo(() => (config && params && (config.prazos.colheita || config.prazos.entrega)
+    ? dimensionar({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null), [config, talhoes, params, peso]);
   // só a colheita (cronograma e datas dos pivôs mesmo sem transporte e algodoeiras preenchidos)
   const simCol = useMemo(() => (sim && sim.ok ? sim : config ? simularSoColheita({ talhoes, pesoRolinho: peso, config }) : null), [sim, config, talhoes, peso]);
 
@@ -216,6 +253,7 @@ export default function SimuladorColheita() {
   };
   const setColheita = (k, v) => mudar((c) => ({ ...c, colheita: { ...c.colheita, [k]: v } }));
   const setTransporte = (k, v) => mudar((c) => ({ ...c, transporte: { ...c.transporte, [k]: v } }));
+  const setPrazo = (k, v) => mudar((c) => ({ ...c, prazos: { ...c.prazos, [k]: v } }));
   const setPivo = (id, k, v) => mudar((c) => {
     const p = { ...(c.pivos[String(id)] || {}), [k]: v };
     if (!p.fora) delete p.fora;
@@ -348,14 +386,28 @@ export default function SimuladorColheita() {
         </div>
       </Bloco>
 
+      <Bloco n={2} titulo="Prazos" cor="#9a5800"
+        nota="Informe até quando quer colher e entregar: o simulador procura o mínimo de colhedoras e de caminhões que cumprem cada prazo, com os demais parâmetros como estão.">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14 }}>
+          <Sugestao titulo="Colher até" data={config.prazos.colheita} aoData={(v) => setPrazo('colheita', v)} r={dim && dim.colhedoras}
+            unidade={['colhedora', 'colhedoras']} rotuloFim="colheita termina"
+            detalhe={(x) => `${fmtNum(config.colheita.ha_dia, 1)} ha por colhedora por dia · ${fmtNum(config.colheita.eficiencia ?? 100, 0)}% de eficiência`}
+            aoAplicar={(n) => setColheita('colhedoras', n)} />
+          <Sugestao titulo="Entregar na algodoeira até" data={config.prazos.entrega} aoData={(v) => setPrazo('entrega', v)} r={dim && dim.caminhoes}
+            unidade={['caminhão', 'caminhões']} rotuloFim="último Rolinho entregue"
+            detalhe={(x) => `${fmtNum(config.transporte.viagens_semana ?? config.transporte.viagens_dia, 0)} viagens por caminhão por semana · ${fmtNum(cap.rolinhos_viagem, 0)} Rolinhos por viagem · com ${x.colhedoras} ${x.colhedoras === 1 ? 'colhedora' : 'colhedoras'}${dim && dim.colhedoras && dim.colhedoras.possivel ? ' (a sugerida)' : ''}${x.sem_algodoeira ? ' · sem algodoeira cadastrada, não conta o recebimento' : ''}`}
+            aoAplicar={(n) => setTransporte('caminhoes', n)} />
+        </div>
+      </Bloco>
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14 }}>
-        <Bloco n={2} titulo="Máquinas de colheita" cor="#3c8f25">
+        <Bloco n={3} titulo="Máquinas de colheita" cor="#3c8f25">
           <Linha rotulo="Colhedoras"><Num valor={config.colheita.colhedoras} aoMudar={(v) => setColheita('colhedoras', v)} /></Linha>
           <Linha rotulo="Área por colhedora por dia"><Num valor={config.colheita.ha_dia} casas={1} sufixo="ha" aoMudar={(v) => setColheita('ha_dia', v)} /></Linha>
           <Linha rotulo="Eficiência operacional"><Num valor={config.colheita.eficiencia} casas={1} sufixo="%" aoMudar={(v) => setColheita('eficiencia', v)} /></Linha>
           <RitmoColheita haDia={cap.colheita_ha} talhoes={talhoes} peso={peso} rendimento={params.rendimento_pluma} sim={simCol} />
         </Bloco>
-        <Bloco n={3} titulo="Transporte" cor="#b45309">
+        <Bloco n={4} titulo="Transporte" cor="#b45309">
           <Linha rotulo="Caminhões"><Num valor={config.transporte.caminhoes} aoMudar={(v) => setTransporte('caminhoes', v)} /></Linha>
           <Linha rotulo="Viagens por caminhão por semana"><Num valor={config.transporte.viagens_semana ?? config.transporte.viagens_dia} casas={1} aoMudar={(v) => setTransporte('viagens_semana', v)} /></Linha>
           <Linha rotulo="Rolinhos por viagem"><Num valor={config.transporte.rolinhos_viagem} aoMudar={(v) => setTransporte('rolinhos_viagem', v)} /></Linha>
@@ -378,7 +430,7 @@ export default function SimuladorColheita() {
         </Bloco>
       </div>
 
-      <Bloco n={4} titulo="Algodoeiras" cor="#1f6fb2"
+      <Bloco n={5} titulo="Algodoeiras" cor="#1f6fb2"
         nota="Capacidade em t de algodão em caroço por dia. A algodoeira recebe e beneficia a partir do início da operação; a participação reparte os Rolinhos (cada um vai para uma só)."
         acoes={(
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -441,7 +493,7 @@ export default function SimuladorColheita() {
         )}
       </Bloco>
 
-      <Bloco n={5} titulo="Resultado" cor={COR.texto}>
+      <Bloco n={6} titulo="Resultado" cor={COR.texto}>
         {sim && sim.ok && <Fluxo sim={sim} />}
         {simCol && simCol.ok && <Cronograma sim={sim && sim.ok ? sim : simCol} completo={Boolean(sim && sim.ok)} />}
         {!sim || !sim.ok ? (

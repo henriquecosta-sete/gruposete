@@ -27,6 +27,7 @@ const CONFIG_PADRAO = {
   // inicio: vazio = automático (primeira carga cheia); viagens por caminhão por SEMANA
   transporte: { inicio: null, caminhoes: 2, viagens_semana: 14, rolinhos_viagem: 20, eficiencia: 90 },
   algodoeiras: [],
+  prazos: { colheita: null, entrega: null }, // colher até / entregar na algodoeira até (dimensionamento)
   pivos: {}, // talhao_id → { plantio, colheita, fora } informados no portal (fora: fora da simulação)
 };
 
@@ -323,6 +324,67 @@ function sugerirInicioTransporte(sim, rolinhosViagem) {
   return sim.resumo.fim_colheita;
 }
 
+/** Menor inteiro em [1, max] para o qual ok(n) é verdadeiro (ok cresce com n); null se nem max serve. */
+function menorQueServe(ok, max) {
+  if (!ok(max)) return null;
+  let lo = 1; let hi = max;
+  while (lo < hi) { const m = Math.floor((lo + hi) / 2); if (ok(m)) hi = m; else lo = m + 1; }
+  return lo;
+}
+
+/**
+ * Dimensionamento pelos prazos: o mínimo de colhedoras para colher até prazos.colheita e o mínimo de caminhões para
+ * entregar (último Rolinho na algodoeira) até prazos.entrega, mantendo os demais parâmetros (ha por colhedora,
+ * eficiências, viagens por semana, Rolinhos por viagem, algodoeiras). Os caminhões contam com as colhedoras sugeridas
+ * (quando há prazo de colheita) ou as informadas. Sem algodoeira cadastrada, a entrega não espera recebimento.
+ */
+function dimensionar({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null, config = CONFIG_PADRAO, maxColhedoras = 60, maxCaminhoes = 300 } = {}) {
+  const prazos = config.prazos || {};
+  const r = { colhedoras: null, caminhoes: null };
+  const comCol = (n) => ({ ...config, colheita: { ...config.colheita, colhedoras: n } });
+  const ultimoPronto = () => {
+    const base = simularSoColheita({ talhoes, pesoRolinho, config: comCol(maxColhedoras) });
+    if (!base.ok) return null;
+    return base.talhoes.slice().sort((a, b) => String(b.apto).localeCompare(String(a.apto)))[0];
+  };
+  let colUsadas = num(config.colheita && config.colheita.colhedoras);
+  // sem dados para simular a colheita (pivô sem data, ha por dia zerado...): o motivo é esse
+  const teste = simularSoColheita({ talhoes, pesoRolinho, config: comCol(Math.max(colUsadas, 1)) });
+  if (!teste.ok) {
+    const motivo = teste.motivo.replace(/\.$/, '');
+    if (DATA.test(prazos.colheita || '')) r.colhedoras = { possivel: false, prazo: prazos.colheita, atual: colUsadas, motivo };
+    if (DATA.test(prazos.entrega || '')) r.caminhoes = { possivel: false, prazo: prazos.entrega, atual: num(config.transporte && config.transporte.caminhoes), colhedoras: colUsadas, motivo };
+    return r;
+  }
+  if (DATA.test(prazos.colheita || '')) {
+    const fim = (n) => { const x = simularSoColheita({ talhoes, pesoRolinho, config: comCol(n) }); return x.ok ? x.resumo.fim_colheita : null; };
+    const n = menorQueServe((k) => { const f = fim(k); return Boolean(f && f <= prazos.colheita); }, maxColhedoras);
+    if (n) { r.colhedoras = { possivel: true, n, fim: fim(n), atual: colUsadas, prazo: prazos.colheita }; colUsadas = n; } else {
+      const u = ultimoPronto();
+      r.colhedoras = { possivel: false, prazo: prazos.colheita, atual: colUsadas,
+        motivo: u && u.apto > prazos.colheita ? `${u.talhao} só fica pronto em ${u.apto.split('-').reverse().join('/')}` : `nem com ${maxColhedoras} colhedoras` };
+    }
+  }
+  if (DATA.test(prazos.entrega || '')) {
+    const semAlg = !(config.algodoeiras || []).length;
+    const cfg = (m) => ({ ...comCol(colUsadas), transporte: { ...config.transporte, caminhoes: m },
+      algodoeiras: semAlg ? [{ id: 'x', nome: 'x', capacidade_t: 1e9, eficiencia: 100, inicio: null, participacao: 100 }] : config.algodoeiras });
+    const fim = (m) => { const x = simularColheita({ talhoes, rendimentoPluma, pesoRolinho, config: cfg(m) }); return x.ok ? x.resumo.fim_transporte : null; };
+    const m = menorQueServe((k) => { const f = fim(k); return Boolean(f && f <= prazos.entrega); }, maxCaminhoes);
+    const atual = num(config.transporte && config.transporte.caminhoes);
+    const teste2 = simularColheita({ talhoes, rendimentoPluma, pesoRolinho, config: cfg(maxCaminhoes) });
+    if (!teste2.ok) r.caminhoes = { possivel: false, prazo: prazos.entrega, atual, colhedoras: colUsadas, motivo: teste2.motivo.replace(/\.$/, '') };
+    else if (m) r.caminhoes = { possivel: true, n: m, fim: fim(m), atual, prazo: prazos.entrega, colhedoras: colUsadas, sem_algodoeira: semAlg };
+    else {
+      const col = simularSoColheita({ talhoes, pesoRolinho, config: comCol(colUsadas) });
+      const motivo = col.ok && col.resumo.fim_colheita > prazos.entrega ? `a colheita só termina em ${col.resumo.fim_colheita.split('-').reverse().join('/')}`
+        : `nem com ${maxCaminhoes} caminhões: o limite está na algodoeira (início, pátio ou capacidade)`;
+      r.caminhoes = { possivel: false, prazo: prazos.entrega, atual, colhedoras: colUsadas, motivo };
+    }
+  }
+  return r;
+}
+
 /** Pluma beneficiada acumulada até a data (inclusive), em kg; antes do início, 0. */
 function plumaAte(sim, data) {
   if (!sim || !sim.ok || !data) return 0;
@@ -359,7 +421,9 @@ function validarConfig(b) {
     if (v.fora === true) p.fora = true;
     if (p.plantio || p.colheita || p.fora) pivos[id] = p;
   }
-  return { config: { colheita, transporte, algodoeiras, pivos } };
+  const pz = x.prazos && typeof x.prazos === 'object' ? x.prazos : {};
+  const prazos = { colheita: DATA.test(pz.colheita || '') ? pz.colheita : null, entrega: DATA.test(pz.entrega || '') ? pz.entrega : null };
+  return { config: { colheita, transporte, algodoeiras, pivos, prazos } };
 }
 
-module.exports = { simularColheita, simularSoColheita, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };
+module.exports = { simularColheita, simularSoColheita, dimensionar, sugerirInicioTransporte, rolinhosDoPivo, datasPivo, plumaAte, validarConfig, capacidades, somarDias, CONFIG_PADRAO, PESO_ROLINHO_PADRAO, MAX_DIAS };

@@ -3,7 +3,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { simularColheita, datasPivo, plumaAte, validarConfig, capacidades } = require('../server/colheita-simulador');
+const { simularColheita, dimensionar, datasPivo, plumaAte, validarConfig, capacidades } = require('../server/colheita-simulador');
 
 // 100 Rolinhos de 2.200 kg por dia: 10 ha/dia × 22.000 kg/ha (50 ha = 500 Rolinhos, 5 dias de colheita)
 const talhao = (id, area, rolinhosHa = 10) => ({ talhao_id: id, talhao: `T${id}`, area, producao_caroco: (area * rolinhosHa * 2200) / 15 });
@@ -192,4 +192,27 @@ test('simulador: caminhão só sai com a carga cheia; sugere o início do transp
   assert.equal(sem.dias.slice(7, 14).reduce((t, d) => t + d.viagens, 0), 3);
   // configuração antiga ("viagens_dia") vale como por semana
   assert.equal(validarConfig({ transporte: { viagens_dia: 3 } }).config.transporte.viagens_semana, 3);
+});
+
+test('simulador: dimensionamento pelos prazos (mínimo de colhedoras e de caminhões)', () => {
+  // 50 ha, 10 ha/colhedora/dia → 1 colhedora = 5 dias (01 a 05/07); colher até 03/07 → 2 colhedoras (3 dias)
+  const cfg = base({ prazos: { colheita: '2027-07-03', entrega: '2027-07-04' },
+    transporte: { caminhoes: 1, viagens_semana: 7, rolinhos_viagem: 10, eficiencia: 100 } }); // 10 Rolinhos/dia por caminhão
+  const d = dimensionar({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200, config: cfg });
+  assert.equal(d.colhedoras.possivel, true);
+  assert.equal(d.colhedoras.n, 2);
+  assert.equal(d.colhedoras.fim, '2027-07-03');
+  // com 2 colhedoras (200 Rolinhos/dia), 500 Rolinhos até 04/07 (4 dias): 125/dia → 13 caminhões
+  assert.equal(d.caminhoes.colhedoras, 2);
+  assert.equal(d.caminhoes.n, 13);
+  assert.ok(d.caminhoes.fim <= '2027-07-04');
+  const conf = simularColheita({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200,
+    config: { ...cfg, colheita: { ...cfg.colheita, colhedoras: 2 }, transporte: { ...cfg.transporte, caminhoes: 12 } } });
+  assert.ok(conf.resumo.fim_transporte > '2027-07-04'); // 12 não basta
+  // prazo antes de o pivô ficar pronto: impossível, com o motivo
+  const cedo = dimensionar({ talhoes: [talhao(1, 50)], rendimentoPluma: 40, pesoRolinho: 2200,
+    config: { ...cfg, pivos: { 1: { colheita: '2027-07-10' } }, prazos: { colheita: '2027-07-05', entrega: null } } });
+  assert.equal(cedo.colhedoras.possivel, false);
+  assert.match(cedo.colhedoras.motivo, /T1 só fica pronto em 10\/07\/2027/);
+  assert.equal(cedo.caminhoes, null);
 });
