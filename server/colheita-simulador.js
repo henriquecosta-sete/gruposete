@@ -26,7 +26,7 @@ const CONFIG_PADRAO = {
   colheita: { inicio: null, ciclo: 180, colhedoras: 1, ha_dia: 40, eficiencia: 85 },
   transporte: { caminhoes: 2, viagens_dia: 3, rolinhos_viagem: 8, eficiencia: 90 },
   algodoeiras: [],
-  pivos: {}, // talhao_id → { plantio, colheita } informados no portal
+  pivos: {}, // talhao_id → { plantio, colheita, fora } informados no portal (fora: fora da simulação)
 };
 
 const num = (v, padrao = 0) => (Number.isFinite(Number(v)) ? Number(v) : padrao);
@@ -107,7 +107,7 @@ function simularColheita({ talhoes = [], rendimentoPluma = 0, pesoRolinho = null
   algs.forEach((a) => { a.cota = somaPart > 0 ? a.participacao / somaPart : 1 / algs.length; });
 
   const vazio = (motivo) => ({ ok: false, motivo, capacidades: cap, peso_rolinho: peso, dias: [], resumo: null, algodoeiras: [], talhoes: [], avisos });
-  if (!fila.length) return vazio('Nenhum talhão com produção estimada no cálculo.');
+  if (!fila.length) return vazio('Nenhum pivô com produção estimada selecionado para a simulação.');
   if (semData.length) return vazio(`Sem data de colheita: ${semData.map((t) => t.talhao).join(', ')}. Informe a colheita do pivô, o plantio (com o ciclo) ou a data geral.`);
   if (!inicio) return vazio('Informe a data de colheita dos pivôs.');
   if (!(cap.colheita_ha > 0)) return vazio('Capacidade de colheita zerada: informe colhedoras, ha por dia e eficiência.');
@@ -304,8 +304,10 @@ function validarConfig(b) {
   if (entradas.length > 3000) return { erro: 'Pivôs demais.' };
   for (const [id, v] of entradas) {
     if (!/^\d+$/.test(id) || !v || typeof v !== 'object') continue;
+    // fora: pivô desmarcado só na simulação (a Gestão do algodão não muda)
     const p = { plantio: DATA.test(v.plantio || '') ? v.plantio : null, colheita: DATA.test(v.colheita || '') ? v.colheita : null };
-    if (p.plantio || p.colheita) pivos[id] = p;
+    if (v.fora === true) p.fora = true;
+    if (p.plantio || p.colheita || p.fora) pivos[id] = p;
   }
   return { config: { colheita, transporte, algodoeiras, pivos } };
 }

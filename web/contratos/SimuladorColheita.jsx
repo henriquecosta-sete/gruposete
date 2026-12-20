@@ -149,8 +149,10 @@ export default function SimuladorColheita() {
 
   const safraId = dados && dados.safra.id;
   // talhões marcados no cálculo da Gestão do algodão, com o plantio da SSCrop
-  const talhoes = useMemo(() => (dados ? dados.volume.talhoes.filter((t) => t.incluido)
+  const todos = useMemo(() => (dados ? dados.volume.talhoes.filter((t) => t.incluido)
     .map((t) => ({ ...t, plantio_sscrop: plantios[String(t.talhao_id)] ? plantios[String(t.talhao_id)].data : null })) : []), [dados, plantios]);
+  // pivôs selecionados para a simulação (desmarcar aqui não muda a Gestão do algodão)
+  const talhoes = useMemo(() => (config ? todos.filter((t) => !(config.pivos[String(t.talhao_id)] || {}).fora) : []), [todos, config]);
   const peso = params && Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : PESO_ROLINHO_PADRAO;
   const sim = useMemo(() => (config && params ? simularColheita({ talhoes, rendimentoPluma: params.rendimento_pluma, pesoRolinho: peso, config }) : null),
     [config, talhoes, params, peso]);
@@ -175,8 +177,19 @@ export default function SimuladorColheita() {
   const setTransporte = (k, v) => mudar((c) => ({ ...c, transporte: { ...c.transporte, [k]: v } }));
   const setPivo = (id, k, v) => mudar((c) => {
     const p = { ...(c.pivos[String(id)] || {}), [k]: v };
+    if (!p.fora) delete p.fora;
     const pivos = { ...c.pivos };
-    if (p.plantio || p.colheita) pivos[String(id)] = p; else delete pivos[String(id)];
+    if (p.plantio || p.colheita || p.fora) pivos[String(id)] = p; else delete pivos[String(id)];
+    return { ...c, pivos };
+  });
+  // marca/desmarca pivôs na simulação (um ou todos)
+  const selecionar = (ids, marcado) => mudar((c) => {
+    const pivos = { ...c.pivos };
+    for (const id of ids) {
+      const p = { ...(pivos[String(id)] || {}) };
+      if (marcado) delete p.fora; else p.fora = true;
+      if (p.plantio || p.colheita || p.fora) pivos[String(id)] = p; else delete pivos[String(id)];
+    }
     return { ...c, pivos };
   });
   const setAlg = (id, k, v) => mudar((c) => ({ ...c, algodoeiras: c.algodoeiras.map((a) => (a.id === id ? { ...a, [k]: v } : a)) }));
@@ -218,7 +231,7 @@ export default function SimuladorColheita() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', marginTop: 12, fontSize: 13.5, alignItems: 'center' }}>
-          <span><b>{fmtNum(caroco / 1000, 1)} t</b> de algodão em caroço <span style={{ color: COR.suave }}>({talhoes.length} pivôs · {fmtNum(volume.area, 0)} ha marcados na Gestão do algodão)</span></span>
+          <span><b>{fmtNum(caroco / 1000, 1)} t</b> de algodão em caroço <span style={{ color: COR.suave }}>({talhoes.length} {talhoes.length === 1 ? 'pivô' : 'pivôs'} · {fmtNum(talhoes.reduce((t, l) => t + l.area, 0), 0)} ha na simulação{talhoes.length < todos.length ? ` de ${todos.length} marcados na Gestão do algodão` : ''})</span></span>
           <span><b>{ro(Math.ceil(caroco / peso - 1e-9))}</b> Rolinhos</span>
           <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Peso do Rolinho
             <Num valor={Number(params.peso_rolinho) > 0 ? Number(params.peso_rolinho) : null} placeholder="2200" sufixo="kg" largura={120} aoMudar={(v) => v > 0 && salvarPeso(v)} />
@@ -228,7 +241,7 @@ export default function SimuladorColheita() {
       </section>
 
       <Bloco n={1} titulo="Pivôs" cor="#3c8f25"
-        nota="Plantio: o da SSCrop, ou o informado aqui. Colheita prevista: a informada, ou plantio + ciclo, ou a data geral. Cada pivô só é colhido a partir dela; os prontos vão pela data e, no empate, pela ordem da lista."
+        nota="Marque os pivôs que entram na simulação (só nesta tela; a Gestão do algodão não muda). Plantio: o da SSCrop, ou o informado aqui. Colheita prevista: a informada, ou plantio + ciclo, ou a data geral. Cada pivô só é colhido a partir dela; os prontos vão pela data e, no empate, pela ordem da lista."
         acoes={(
           <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
             <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>Ciclo (plantio → colheita)
@@ -243,6 +256,11 @@ export default function SimuladorColheita() {
           <table style={{ ...s.tabela, fontSize: 13 }}>
             <thead>
               <tr>
+                <th style={{ ...thT, width: 30 }}>
+                  <input type="checkbox" title="Marcar ou desmarcar todos na simulação" checked={talhoes.length === todos.length}
+                    ref={(el) => { if (el) el.indeterminate = talhoes.length > 0 && talhoes.length < todos.length; }}
+                    onChange={(e) => selecionar(todos.map((t) => t.talhao_id), e.target.checked)} />
+                </th>
                 <th style={thT}>Pivô</th>
                 <th style={thT}>Variedade<br />(SSCrop)</th>
                 <th style={{ ...thT, textAlign: 'right' }}>Área<br />(ha)</th>
@@ -254,14 +272,18 @@ export default function SimuladorColheita() {
               </tr>
             </thead>
             <tbody>
-              {talhoes.map((t) => {
+              {todos.map((t) => {
                 const p = config.pivos[String(t.talhao_id)] || {};
+                const dentro = !p.fora;
                 const dp = datasPivo(t, config);
                 const r = porTalhao.get(t.talhao_id);
                 const pl = plantios[String(t.talhao_id)];
                 return (
-                  <tr key={t.talhao_id}>
-                    <td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{t.talhao}</td>
+                  <tr key={t.talhao_id} style={{ opacity: dentro ? 1 : 0.45 }}>
+                    <td style={{ ...td, paddingTop: 12 }}>
+                      <input type="checkbox" checked={dentro} title={dentro ? 'Na simulação' : 'Fora da simulação'} onChange={(e) => selecionar([t.talhao_id], e.target.checked)} />
+                    </td>
+                    <td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{t.talhao}{!dentro && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: COR.suave }}>fora da simulação</span>}</td>
                     <td style={{ ...td, color: COR.suave, maxWidth: 160 }}>{(pl && pl.variedade) || '–'}</td>
                     <td style={{ ...td, ...s.num }}>{fmtNum(t.area, 1)}</td>
                     <td style={{ ...td, ...s.num }}>{fmtNum(t.produtividade, 0)}</td>
