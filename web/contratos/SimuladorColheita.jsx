@@ -46,7 +46,7 @@ function Num({ valor, aoMudar, casas = 0, placeholder = '', sufixo = null, largu
   };
   return (
     <div style={{ position: 'relative', width: largura }}>
-      <input style={{ ...campo, textAlign: 'right', paddingRight: sufixo ? 30 : 10 }} value={v} placeholder={placeholder} inputMode="decimal"
+      <input style={{ ...campo, textAlign: 'right', paddingRight: sufixo ? 16 + String(sufixo).length * 8 : 10 }} value={v} placeholder={placeholder} inputMode="decimal"
         onChange={(e) => setV(e.target.value)} onBlur={salvar} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
       {sufixo && <span style={{ position: 'absolute', right: 10, top: 10, fontSize: 13, color: COR.suave }}>{sufixo}</span>}
     </div>
