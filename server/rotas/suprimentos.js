@@ -342,7 +342,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       const ps = peds.filter((p) => p.solicitacao_id === s.id);
       const ativos = ps.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
       return { id: s.id, numero: F.numeroFmt('SC', s.numero), status: s.status, etapa: F.etapaDe(s, cot, ps), tipo: s.tipo, prioridade: s.prioridade,
-        solicitante: s.solicitante, solicitante_id: s.solicitante_id, aprovador_sol_id: porId.get(s.solicitante_id)?.aprovador_sol_id || null, comprador_id: s.comprador_id || null, comprador: s.comprador || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
+        devolvida: s.status === 'rascunho' && Boolean(s.motivo), solicitante: s.solicitante, solicitante_id: s.solicitante_id, aprovador_sol_id: porId.get(s.solicitante_id)?.aprovador_sol_id || null, comprador_id: s.comprador_id || null, comprador: s.comprador || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
         desde: desde.get(s.id) || s.criado_em, imobilizado: [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · ') || null, cotacao: cot ? F.numeroFmt('CT', cot.numero) : null,
         pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0, aprovador_atual_id: p.aprovador_atual_id || null })),
         valor_brl: ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0) };
@@ -470,6 +470,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       pedido_servico: s.tipo === 'servico' && ['aprovada', 'em_pedido'].includes(s.status) && etapa === 'servico' && F.compradorPode(u, s.comprador_id),
       comprar: Boolean(cot) && F.compradorPode(u, s.comprador_id),
       trocar_comprador: ['aprovada', 'em_cotacao', 'em_pedido'].includes(s.status) && F.tem(u, 'gestor_compras'),
+      // aprovada e ainda sem pedido (ativo): quem tem a permissão devolve ao rascunho de quem pediu (a cotação é descartada)
+      rejeitar: ['aprovada', 'em_cotacao', 'em_pedido'].includes(s.status) && !peds.some((p) => !['reprovado', 'cancelado'].includes(p.status))
+        && F.pode(u, 'rejeitar_aprovada', 'editar'),
     };
     const imobilizado = s.imobilizado_id ? (await repo.maquina(s.imobilizado_id)) || { codigo: s.imobilizado_codigo, descricao: s.imobilizado_descricao } : null;
     const logPeds = peds.some((p) => ['aprovado', 'faturado'].includes(p.status)) ? (await montarLogistica(id)).pedidos : [];
@@ -567,6 +570,17 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     } else if ((acao === 'aprovar' || acao === 'reprovar') && a.aprovar) {
       const r = await decidirSolicitacao(id, req.sup, acao, comentario, 'portal', F.descreverDispositivo(req.get('user-agent')), (req.body || {}).recusar);
       if (r.error) return res.status(r.status).json({ error: r.error });
+    } else if (acao === 'rejeitar') {
+      if (!a.rejeitar) {
+        return res.status(d.pedidos.some((p) => !['reprovado', 'cancelado'].includes(p.status)) ? 409 : 403).json({ error: d.pedidos.some((p) => !['reprovado', 'cancelado'].includes(p.status))
+          ? 'A solicitação já tem pedido: reprove ou cancele o pedido antes de rejeitar.' : 'Seu usuário não pode rejeitar solicitação aprovada.' });
+      }
+      if (!txt(comentario)) return res.status(400).json({ error: 'Informe o motivo da rejeição.' });
+      const cot = d.cotacao;
+      if (cot) await repo.cotacoes.descartar(cot.id);
+      await repo.solicitacoes.atualizar(id, { status: 'rascunho', aprovado_por: null, aprovado_em: null, enviado_em: null, motivo: txt(comentario, 1000), aprovacao_obs: null });
+      await repo.historico.add(id, 'rascunho', `Devolvida ao rascunho de ${d.solicitacao.solicitante || 'quem pediu'} depois de aprovada${cot ? ` (cotação ${cot.codigo} descartada)` : ''}`, req.sup, comentario);
+      logger.info?.(`[sscrop] suprimentos: ${d.solicitacao.codigo} rejeitada após aprovação por ${req.sup.email}`);
     } else if (acao === 'cancelar' && a.cancelar) {
       await repo.solicitacoes.atualizar(id, { status: 'cancelada', motivo: txt(comentario, 1000) });
       await repo.historico.add(id, 'cancelada', 'Solicitação cancelada', req.sup, comentario);

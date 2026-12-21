@@ -53,6 +53,8 @@ const RECURSOS = {
     ajuda: 'Incluir: abrir solicitação. Editar e excluir: rascunho ou reprovada da própria pessoa (o administrador, qualquer uma).' },
   cotacao: { nome: 'Cotação, mapa e pedidos (comprador)', acoes: ['editar'], ajuda: 'Abre a cotação, lança as propostas, escolhe no mapa e gera os pedidos.' },
   troca_comprador: { nome: 'Trocar o comprador da solicitação', acoes: ['editar'] },
+  rejeitar_aprovada: { nome: 'Rejeitar solicitação já aprovada', acoes: ['editar'],
+    ajuda: 'Devolve a solicitação aprovada ao rascunho de quem pediu (com o motivo), até gerar pedido; a cotação aberta é descartada.' },
   pedido_direto: { nome: 'Pedido direto', acoes: ['incluir', 'editar', 'excluir'], ajuda: 'Incluir: lançar pedido direto. Editar: acertar o destino (estoque ou máquina). Excluir: cancelar pedido direto.' },
   pedidos_aprovados: { nome: 'Pedidos aprovados · NF', acoes: ['ver', 'editar', 'excluir'], ajuda: 'Editar: vincular a nota fiscal. Excluir: cancelar o pedido.' },
   recebimento: { nome: 'Recebimento e envio', acoes: ['ver', 'incluir', 'editar', 'excluir'],
@@ -65,7 +67,7 @@ const RECURSOS = {
   sincronizacao: { nome: 'Sincronizar com a SSCrop', acoes: ['editar'], ajuda: 'Editar: mostra o botão "Sincronizar agora" no alto das telas (atualiza produtos, cadastros, notas, financeiro...).' },
 };
 /** Partes que fazem parte da tela Suprimentos (qualquer uma delas abre a tela). */
-const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'pedido_direto', 'pedidos_aprovados', 'recebimento'];
+const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'rejeitar_aprovada', 'pedido_direto', 'pedidos_aprovados', 'recebimento'];
 const TODAS_PERMISSOES = Object.entries(RECURSOS).flatMap(([r, x]) => x.acoes.map((a) => `${r}.${a}`));
 /**
  * Perfis criados na primeira vez (um por papel antigo, com o que cada papel já fazia) e o que vale para quem ainda não
@@ -457,6 +459,8 @@ function acaoPara(u, card) {
   if (!u || !card) return null;
   const dono = card.solicitante_id === u.id;
   if (card.status === 'reprovada') return dono ? 'Corrigir e reenviar' : null;
+  // aprovada e depois devolvida ao rascunho (rejeitar_aprovada): volta a ser pendência de quem pediu
+  if (card.status === 'rascunho') return card.devolvida && dono ? 'Corrigir e reenviar' : null;
   switch (card.etapa) {
     case 'aprovacao':
       if (card.aprovador_sol_id) return card.aprovador_sol_id === u.id ? 'Aprovar a solicitação' : null;

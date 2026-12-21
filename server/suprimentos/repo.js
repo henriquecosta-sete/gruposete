@@ -276,13 +276,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
         await q("DELETE FROM sup_anexos WHERE entidade = 'pedido' AND entidade_id = ?", [p.id]);
       }
       await q('DELETE FROM sup_pedidos WHERE solicitacao_id = ?', [id]);
-      if (cot) {
-        await q("DELETE FROM sup_anexos WHERE entidade = 'fornecedor' AND entidade_id IN (SELECT id FROM sup_cotacao_fornecedores WHERE cotacao_id = ?)", [cot.id]);
-        await q("DELETE FROM sup_anexos WHERE entidade = 'cotacao' AND entidade_id = ?", [cot.id]);
-        await q('DELETE FROM sup_cotacao_precos WHERE cotacao_id = ?', [cot.id]);
-        await q('DELETE FROM sup_cotacao_fornecedores WHERE cotacao_id = ?', [cot.id]);
-        await q('DELETE FROM sup_cotacoes WHERE id = ?', [cot.id]);
-      }
+      if (cot) await descartarCotacao(cot.id);
       await q("DELETE FROM sup_anexos WHERE entidade = 'solicitacao' AND entidade_id = ?", [id]);
       await q('DELETE FROM sup_solicitacao_itens WHERE solicitacao_id = ?', [id]);
       await q('DELETE FROM sup_historico WHERE solicitacao_id = ?', [id]);
@@ -301,8 +295,18 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
   };
 
   // --- cotações
+  /** Apaga a cotação e o que é dela (fornecedores, preços, anexos dos fornecedores e do mapa). */
+  async function descartarCotacao(cotId) {
+    await q("DELETE FROM sup_anexos WHERE entidade = 'fornecedor' AND entidade_id IN (SELECT id FROM sup_cotacao_fornecedores WHERE cotacao_id = ?)", [cotId]);
+    await q("DELETE FROM sup_anexos WHERE entidade = 'cotacao' AND entidade_id = ?", [cotId]);
+    await q('DELETE FROM sup_cotacao_precos WHERE cotacao_id = ?', [cotId]);
+    await q('DELETE FROM sup_cotacao_fornecedores WHERE cotacao_id = ?', [cotId]);
+    await q('DELETE FROM sup_cotacoes WHERE id = ?', [cotId]);
+  }
+
   const cotacoes = {
     daSolicitacao: (solId) => um('SELECT * FROM sup_cotacoes WHERE solicitacao_id = ?', [solId]),
+    descartar: descartarCotacao,
     todas: () => q('SELECT * FROM sup_cotacoes'),
     obter: (id) => um('SELECT * FROM sup_cotacoes WHERE id = ?', [id]),
     criar: async (c) => { const id = novoId(); await inserir('sup_cotacoes', { id, numero: await proximoNumero('CT'), ...c, criado_em: agora() }); return id; },

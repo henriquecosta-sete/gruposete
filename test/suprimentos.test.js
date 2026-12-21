@@ -1164,6 +1164,32 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     dsv = (await chamar('adm', 'GET', `/solicitacoes/${svId}`)).corpo;
     assert.equal(dsv.etapa, 'concluida');
     assert.ok(!(await chamar('adm', 'GET', '/logistica')).corpo.pedidos.some((p) => p.id === ps.corpo.id)); // serviço não passa pelo recebimento
+
+    // aprovada e devolvida ao rascunho (Rejeitar): só quem tem a permissão, até gerar pedido; a cotação é descartada
+    const pRej = await chamar('adm', 'POST', '/perfis', { nome: 'Rejeita aprovada', permissoes: ['rejeitar_aprovada.editar'] });
+    assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Rej', email: 'rej@x.com', senha: '123456', perfis: [pRej.corpo.id] })).status, 200);
+    assert.equal((await chamar('rej', 'POST', '/entrar', { email: 'rej@x.com', senha: '123456' })).status, 200);
+    const rj = await chamar('sol', 'POST', '/solicitacoes', { tipo: 'estoque', prioridade: 'normal', enviar: true, itens: [{ descricao: 'Parafuso', unidade: 'UN', quantidade: 10 }] });
+    assert.equal(rj.status, 200, JSON.stringify(rj.corpo));
+    const rjId = rj.corpo.id;
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${rjId}/acao`, { acao: 'aprovar' })).status, 200);
+    assert.equal((await chamar('cp1', 'POST', `/solicitacoes/${rjId}/cotacao`, {})).status, 200);
+    assert.equal((await chamar('apr', 'GET', `/solicitacoes/${rjId}`)).corpo.acoes.rejeitar, false); // sem a permissão
+    assert.equal((await chamar('apr', 'POST', `/solicitacoes/${rjId}/acao`, { acao: 'rejeitar', comentario: 'x' })).status, 403);
+    assert.equal((await chamar('rej', 'GET', `/solicitacoes/${rjId}`)).corpo.acoes.rejeitar, true);
+    assert.equal((await chamar('rej', 'POST', `/solicitacoes/${rjId}/acao`, { acao: 'rejeitar' })).status, 400); // pede motivo
+    assert.equal((await chamar('rej', 'POST', `/solicitacoes/${rjId}/acao`, { acao: 'rejeitar', comentario: 'Faltou a medida do parafuso' })).status, 200);
+    let drj = (await chamar('sol', 'GET', `/solicitacoes/${rjId}`)).corpo;
+    assert.deepEqual([drj.solicitacao.status, drj.etapa, drj.cotacao, drj.solicitacao.motivo, drj.acoes.editar, drj.acoes.enviar],
+      ['rascunho', 'rascunho', null, 'Faltou a medida do parafuso', true, true]);
+    assert.ok(drj.historico.some((h) => /^Devolvida ao rascunho de .* depois de aprovada \(cotação CT-\d+ descartada\)$/.test(h.acao) && h.usuario_nome === 'Rej'));
+    assert.equal((await chamar('sol', 'GET', '/painel')).corpo.cards.find((c) => c.id === rjId).acao, 'Corrigir e reenviar');
+    // corrige e envia de novo: volta à aprovação
+    assert.equal((await chamar('sol', 'POST', `/solicitacoes/${rjId}/acao`, { acao: 'enviar' })).status, 200);
+    drj = (await chamar('apr', 'GET', `/solicitacoes/${rjId}`)).corpo;
+    assert.deepEqual([drj.solicitacao.status, drj.acoes.aprovar], ['em_aprovacao', true]);
+    // com pedido gerado (serviço com pedido em aprovação/aprovado), não rejeita
+    assert.equal((await chamar('rej', 'POST', `/solicitacoes/${svId}/acao`, { acao: 'rejeitar', comentario: 'x' })).status, 409);
   } finally {
     srv.close();
     await db.close();

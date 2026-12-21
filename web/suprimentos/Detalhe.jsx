@@ -121,6 +121,11 @@ function ProximoPasso({ d }) {
   };
   if (sol.status === 'cancelada') return <div style={{ ...s.erro, background: COR.trilha, color: COR.suave, margin: '14px 0 0' }}>Solicitação cancelada{sol.motivo ? `: ${sol.motivo}` : ''}.</div>;
   if (sol.status === 'reprovada') return <div style={{ ...s.erro, margin: '14px 0 0' }}>Reprovada por {sol.aprovador}: {sol.motivo}. Edite e envie de novo.</div>;
+  if (sol.status === 'rascunho' && sol.motivo) {
+    // aprovada e devolvida ao rascunho (Rejeitar): quem devolveu vem do histórico
+    const h = [...d.historico].reverse().find((x) => String(x.acao || '').startsWith('Devolvida ao rascunho'));
+    return <div style={{ ...s.erro, margin: '14px 0 0' }}>Devolvida ao rascunho depois de aprovada{h?.usuario_nome ? ` por ${h.usuario_nome}` : ''}: {sol.motivo}. Edite o que for preciso e envie para aprovação de novo.</div>;
+  }
   const [t, txt] = textos[d.etapa] || [];
   if (!t) return null;
   const fim = d.etapa === 'concluida';
@@ -1257,6 +1262,9 @@ export default function Detalhe({ id, eu, cadastros, aoVoltar, aoEditar }) {
               title={marcarRecusa ? 'Para recusar só alguns itens, marque "Recusar" na lista de itens abaixo' : undefined}>{recusar.size ? `Aprovar sem ${recusar.size} ${recusar.size === 1 ? 'item' : 'itens'}` : 'Aprovar'}</button>}
             {d.acoes.aprovar && <button type="button" style={botaoPerigo} onClick={() => acao('reprovar', 'Motivo da reprovação:')}>Reprovar</button>}
             {d.acoes.cotar && <button type="button" style={s.botao} onClick={abrirCotacao}>Abrir cotação</button>}
+            {d.acoes.rejeitar && <button type="button" style={botaoPerigo}
+              title="Devolve ao rascunho de quem pediu, para corrigir e enviar de novo para aprovação"
+              onClick={() => window.confirm(`Rejeitar ${sol.codigo}, já aprovada? Ela volta ao rascunho de ${sol.solicitante || 'quem pediu'}${d.cotacao ? ` e a cotação ${d.cotacao.codigo} (fornecedores e preços lançados) é descartada` : ''}.`) && acao('rejeitar', 'Motivo da rejeição (vai para quem pediu):')}>Rejeitar</button>}
             {d.acoes.cancelar && <button type="button" style={botaoPerigo} onClick={() => window.confirm('Cancelar esta solicitação?') && acao('cancelar', 'Motivo do cancelamento:')}>Cancelar</button>}
             {d.acoes.excluir && <button type="button" style={{ ...botaoPerigo, background: '#fdecea' }} onClick={excluir} title="Apaga a solicitação e tudo dela (cotação, pedidos não aprovados, anexos, histórico)">🗑 Excluir</button>}
           </div>
