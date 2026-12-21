@@ -332,6 +332,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
 
   // --- painel do fluxo
   /** Cartões do painel (uma solicitação cada), com a ação que cabe ao usuário (acao: null se não é com ele). */
+  // máquina sem código (IMOB) na SSCrop: o cartão mostra só a descrição
   async function montarCards(u) {
     const [sols, cots, peds, hist, porId] = await Promise.all([repo.solicitacoes.listar(), repo.cotacoes.todas(), repo.pedidos.todos(), repo.historico.todos(), mapaUsuarios()]);
     const desde = new Map(); // solicitação → quando entrou na etapa atual (último registro do histórico)
@@ -342,7 +343,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       const ativos = ps.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
       return { id: s.id, numero: F.numeroFmt('SC', s.numero), status: s.status, etapa: F.etapaDe(s, cot, ps), tipo: s.tipo, prioridade: s.prioridade,
         solicitante: s.solicitante, solicitante_id: s.solicitante_id, aprovador_sol_id: porId.get(s.solicitante_id)?.aprovador_sol_id || null, comprador_id: s.comprador_id || null, comprador: s.comprador || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
-        desde: desde.get(s.id) || s.criado_em, imobilizado: s.imobilizado_codigo ? `${s.imobilizado_codigo} · ${s.imobilizado_descricao || ''}` : null, cotacao: cot ? F.numeroFmt('CT', cot.numero) : null,
+        desde: desde.get(s.id) || s.criado_em, imobilizado: [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · ') || null, cotacao: cot ? F.numeroFmt('CT', cot.numero) : null,
         pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0, aprovador_atual_id: p.aprovador_atual_id || null })),
         valor_brl: ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0) };
     });

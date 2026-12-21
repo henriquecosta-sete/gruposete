@@ -82,13 +82,13 @@ export default function PedidosAprovados({ cadastros, eu, aoAbrir, aoMudar, avis
                     {p.direto ? (
                       <>
                         <button type="button" onClick={() => setDireto(p.id)} style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer' }}><Etiqueta texto="Pedido direto" cor="#2853a8" fundo="#e6efff" /></button>
-                        <div style={{ fontSize: 12, marginTop: 4, color: p.tipo ? COR.suave : '#9a5800', fontWeight: p.tipo ? 400 : 700 }}>{p.tipo === 'aplicacao' ? `🚜 ${p.imobilizado_codigo || ''} · ${p.imobilizado_descricao || ''}` : p.tipo ? TIPO_NOME[p.tipo] : 'Destino não informado'}</div>
+                        <div style={{ fontSize: 12, marginTop: 4, color: p.tipo ? COR.suave : '#9a5800', fontWeight: p.tipo ? 400 : 700 }}>{p.tipo === 'aplicacao' ? `🚜 ${[p.imobilizado_codigo, p.imobilizado_descricao].filter(Boolean).join(' · ')}` : p.tipo ? TIPO_NOME[p.tipo] : 'Destino não informado'}</div>
                         <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>Responsável pela compra: <b style={{ color: COR.texto }}>{p.responsavel || '–'}</b></div>
                         {p.observacao && <div style={{ fontSize: 12, color: COR.suave }}>{p.observacao}</div>}
                       </>
                     ) : (<>
                     <button type="button" onClick={() => aoAbrir(p.solicitacao_id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14 }}>{p.solicitacao}</button>
-                    {p.imobilizado_codigo && <div style={{ fontSize: 12, color: COR.suave }}>🚜 {p.imobilizado_codigo} · {p.imobilizado_descricao}</div>}
+                    {(p.imobilizado_codigo || p.imobilizado_descricao) && <div style={{ fontSize: 12, color: COR.suave }}>🚜 {[p.imobilizado_codigo, p.imobilizado_descricao].filter(Boolean).join(' · ')}</div>}
                     </>)}
                   </td>
                   <td style={tdM}>{p.fornecedor}<div style={{ fontSize: 12, color: COR.suave }}>{p.documento}</div></td>

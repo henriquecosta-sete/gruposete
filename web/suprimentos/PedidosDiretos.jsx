@@ -25,7 +25,7 @@ export default function PedidosDiretos({ cadastros, eu }) {
 
   const mostrados = useMemo(() => {
     const t = busca.trim().toLowerCase();
-    return (lista || []).filter((p) => entra(p, filtro) && (!t || [p.codigo, p.fornecedor, p.documento, p.nota_numero, p.responsavel, p.aprovador, p.destino, p.imobilizado_codigo]
+    return (lista || []).filter((p) => entra(p, filtro) && (!t || [p.codigo, p.fornecedor, p.documento, p.nota_numero, p.responsavel, p.aprovador, p.destino, p.imobilizado_codigo, p.imobilizado_descricao]
       .join(' ').toLowerCase().includes(t)));
   }, [lista, filtro, busca]);
   const n = (f) => (lista || []).filter((p) => entra(p, f)).length;
@@ -57,7 +57,7 @@ export default function PedidosDiretos({ cadastros, eu }) {
                     <div style={{ fontSize: 12, color: COR.suave }}>{p.n_itens} item(ns)</div></td>
                   <td style={tdM}>{p.fornecedor}<div style={{ fontSize: 12, color: COR.suave }}>{p.documento}</div></td>
                   <td style={tdM}><div style={{ fontSize: 13, color: p.tipo ? COR.texto : '#9a5800', fontWeight: p.tipo ? 400 : 700 }}>
-                    {p.tipo === 'aplicacao' ? `${p.imobilizado_codigo || ''} · ${p.imobilizado_descricao || ''}` : p.tipo === 'estoque' ? `${TIPO_NOME.estoque}${p.ponto_estoque ? ` · ${p.ponto_estoque}` : ''}` : 'Destino não informado'}</div>
+                    {p.tipo === 'aplicacao' ? [p.imobilizado_codigo, p.imobilizado_descricao].filter(Boolean).join(' · ') : p.tipo === 'estoque' ? `${TIPO_NOME.estoque}${p.ponto_estoque ? ` · ${p.ponto_estoque}` : ''}` : 'Destino não informado'}</div>
                     {p.fazenda && <div style={{ fontSize: 12, color: COR.suave }}>{p.fazenda}</div>}</td>
                   <td style={tdM}>{p.responsavel || '–'}<div style={{ fontSize: 12, color: COR.suave }}>{fmtData(p.aprovado_em)} · {p.aprovador || '–'}</div></td>
                   <td style={tdM}>{p.nota_numero ? <Etiqueta texto={`NF ${p.nota_numero}${p.nota_serie ? `-${p.nota_serie}` : ''}`} cor={COR.verdeForte} fundo={COR.verdeClaro} /> : <Etiqueta texto="Sem NF" cor="#9a5800" fundo="#fff1dc" />}

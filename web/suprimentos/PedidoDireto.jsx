@@ -276,7 +276,7 @@ export function JanelaDetalheDireto({ id, cadastros, eu, aoFechar, aoMudar }) {
           <div style={{ background: COR.fundo, borderRadius: 12, padding: '14px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
             {campo('Destino', p.tipo ? <b>{TIPO_NOME[p.tipo]}</b> : <span style={{ color: '#9a5800', fontWeight: 700 }}>não informado</span>)}
             {p.tipo === 'estoque' && campo('Ponto de estoque', p.ponto_estoque)}
-            {p.tipo === 'aplicacao' && campo('Máquina (imobilizado)', p.imobilizado_codigo && `${p.imobilizado_codigo} · ${p.imobilizado_descricao || ''}`)}
+            {p.tipo === 'aplicacao' && campo('Máquina (imobilizado)', [p.imobilizado_codigo, p.imobilizado_descricao].filter(Boolean).join(' · '))}
             {campo('Fazenda', p.fazenda)}
             {campo('Responsável pela compra', p.responsavel)}
             {campo('Lançado', `${fmtData(p.aprovado_em)} por ${p.aprovador || '–'}`)}
