@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { COR, s, fmtNum } from '../comum';
 import { Painel } from '../ui';
-import { sup, postar, entrada, rotulo, botaoPeq, PRIORIDADE_COR, PRIORIDADE_NOME, TIPO_NOME, tdM, CampoBusca } from './base';
+import { sup, postar, entrada, rotulo, botaoPeq, PRIORIDADE_COR, PRIORIDADE_NOME, TIPO_NOME, tdM, CampoBusca, CATEGORIA } from './base';
 
 const TIPO_SISTEMA = { I: 'Insumo', F: 'Combustível', O: 'Outros' };
 // padrões da solicitação nova (pelo nome no cadastro da SSCrop)
@@ -197,8 +197,8 @@ export default function Formulario({ cadastros, inicial, aoSalvar, aoCancelar })
       {erro && <div style={s.erro}>{erro}</div>}
       <div style={{ ...rotulo, marginBottom: 16 }}>O que vai solicitar
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" style={{ ...escolha(!servico), height: 44, fontSize: 15 }} onClick={() => trocarNatureza(false)}>🔩 Peças e materiais</button>
-          <button type="button" style={{ ...escolha(servico, { texto: '#2853a8', fundo: '#e6efff' }), height: 44, fontSize: 15 }} onClick={() => trocarNatureza(true)}>🛠 Serviço</button>
+          <button type="button" style={{ ...escolha(!servico), height: 44, fontSize: 15 }} onClick={() => trocarNatureza(false)}>{CATEGORIA.pecas.icone} {CATEGORIA.pecas.nome}</button>
+          <button type="button" style={{ ...escolha(servico, { texto: '#2853a8', fundo: '#e6efff' }), height: 44, fontSize: 15 }} onClick={() => trocarNatureza(true)}>{CATEGORIA.servico.icone} {CATEGORIA.servico.nome}</button>
         </div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 16, marginBottom: 18, alignItems: 'end' }}>
