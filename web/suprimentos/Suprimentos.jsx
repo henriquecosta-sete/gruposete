@@ -95,7 +95,6 @@ export default function Suprimentos() {
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
   const [semNf, setSemNf] = useState(0);
-  const [nLog, setNLog] = useState(0);
   const [direto, setDireto] = useState(false); // janela do pedido direto
   const [novoDireto, setNovoDireto] = useState(null); // { codigo, n }: reabre Pedidos aprovados com o aviso
 
@@ -107,8 +106,6 @@ export default function Suprimentos() {
   // algo pode ter mudado no fluxo: o sino do portal confere de novo
   useEffect(() => { window.dispatchEvent(new Event('gs-pendencias')); }, [aberta, recarga]);
   useEffect(() => { if (eu && temPerm(eu, 'pedidos_aprovados.ver')) sup('/pedidos-aprovados').then((r) => setSemNf(r.pedidos.filter((p) => !p.nota_chave).length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
-  // pendências de logística: pedidos a receber + romaneios em trânsito
-  useEffect(() => { if (eu && temPerm(eu, 'recebimento.ver')) sup('/logistica').then((r) => setNLog(r.pedidos.filter((p) => p.saldos.some((x) => x.a_receber > 0)).length + r.envios.filter((e) => e.status === 'em_transito').length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
   // guarda a tela na URL (voltar/atualizar mantém onde estava)
   useEffect(() => {
     const u = new URLSearchParams(window.location.search);
@@ -153,7 +150,7 @@ export default function Suprimentos() {
         {pode('pedido_direto.incluir') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
         <button type="button" style={estiloAba(aba === 'lista')} title="Todas as solicitações e todos os pedidos, em lista" onClick={() => { setAba('lista'); setAberta(null); setEditando(null); }}>Lista geral</button>
         {verDiretos && <button type="button" style={estiloAba(aba === 'logistica')} title="Todos os pedidos aprovados (com solicitação e diretos), a nota fiscal, o recebimento no CD e o envio ao destino"
-          onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Pedidos · recebimento e envio{semNf || nLog ? ` (${[semNf && `${semNf} sem NF`, nLog && `${nLog} na logística`].filter(Boolean).join(' · ')})` : ''}</button>}
+          onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Pedidos · recebimento e envio</button>}
       </div>
 
       {aba === 'lista' && <ListaGeral aoAbrir={(id) => abrir(id)} />}

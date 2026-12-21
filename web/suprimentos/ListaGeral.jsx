@@ -94,7 +94,6 @@ function TabelaSolicitacoes({ lista, aoAbrir }) {
               <td style={td}>
                 <EtiquetaStatus st={c.status} />
                 {c.devolvida && <div style={{ ...pequeno, color: COR.vermelho }}>devolvida</div>}
-                {c.acao && <div style={{ ...pequeno, color: '#9a5800', fontWeight: 700 }}>com você: {c.acao}</div>}
               </td>
               <td style={td}><EtiquetaPrioridade p={c.prioridade} /></td>
               <td style={td}><Categoria tipo={c.tipo} />{c.tipo !== 'servico' && <div style={pequeno}>{TIPO_NOME[c.tipo] || c.tipo}</div>}</td>
