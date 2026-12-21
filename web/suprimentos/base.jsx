@@ -18,6 +18,13 @@ export const PRIORIDADE_COR = {
 };
 export const PRIORIDADE_NOME = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
 export const TIPO_NOME = { aplicacao: 'Aplicação direta', estoque: 'Estoque', servico: 'Serviço' };
+/** Categoria padrão da compra (cartão do fluxo, listas e pedidos): peças e materiais (aplicação direta ou estoque) ou serviço. */
+export const CATEGORIA = {
+  pecas: { icone: '🔩', nome: 'Peças e materiais', cor: '#2f7a1c', fundo: '#e9f5e2' },
+  servico: { icone: '🛠', nome: 'Serviço', cor: '#6b3fa0', fundo: '#f1eafa' },
+};
+export const categoriaDe = (tipo) => CATEGORIA[tipo === 'servico' ? 'servico' : 'pecas'];
+export const EtiquetaCategoria = ({ tipo }) => { const c = categoriaDe(tipo); return <Etiqueta texto={`${c.icone} ${c.nome}`} cor={c.cor} fundo={c.fundo} />; };
 export const STATUS_PEDIDO = {
   em_aprovacao: ['Em aprovação', '#9a5800', '#fff1dc'], aprovado: ['Aprovado · aguardando NF', '#2853a8', '#e6efff'],
   reprovado: ['Reprovado', COR.vermelho, '#fdecea'], faturado: ['NF anexada', COR.verdeForte, COR.verdeClaro], cancelado: ['Cancelado', COR.suave, COR.trilha],

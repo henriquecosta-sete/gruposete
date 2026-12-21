@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Kpi, Painel, TopoTela, useSincronizacao, naUrl } from '../ui';
-import { sup, postar, temPerm, entrada, rotulo, botaoPeq, TIPO_NOME, EtiquetaPrioridade } from './base';
+import { sup, postar, temPerm, entrada, rotulo, botaoPeq, TIPO_NOME, EtiquetaPrioridade, categoriaDe } from './base';
 import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import Logistica from './Logistica';
@@ -43,15 +43,10 @@ export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' 
   );
 }
 
-// categoria da solicitação no alto do cartão: peças e materiais (aplicação direta ou estoque) ou serviço
-const CATEGORIA = {
-  pecas: { icone: '🔩', nome: 'Peças e materiais', cor: '#2f7a1c', fundo: '#e9f5e2' },
-  servico: { icone: '🛠', nome: 'Serviço', cor: '#6b3fa0', fundo: '#f1eafa' },
-};
 
 /** Cartão de uma solicitação no quadro do fluxo: só a categoria, o nº, a máquina (quando tem) e a data de necessidade. */
 function Cartao({ c, aoAbrir }) {
-  const cat = CATEGORIA[c.tipo === 'servico' ? 'servico' : 'pecas'];
+  const cat = categoriaDe(c.tipo);
   // "IMOB0037 · PLATAFORMA DRAPER…" → nome e código separados
   const maq = c.imobilizado ? (() => { const [cod, ...resto] = String(c.imobilizado).split(' · '); const nome = resto.join(' · ').trim();
     return nome ? { nome, codigo: cod } : { nome: cod, codigo: null }; })() : null;

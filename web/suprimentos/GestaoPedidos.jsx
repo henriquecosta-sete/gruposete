@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum, estiloAba } from '../comum';
 import { Painel, BarraAndamento } from '../ui';
-import { sup, postar, urlSup, temPerm, TIPO_NOME, Etiqueta, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
+import { sup, postar, urlSup, temPerm, TIPO_NOME, Etiqueta, EtiquetaCategoria, categoriaDe, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
 import { JanelaNotas } from './Detalhe';
 import { JanelaDetalheDireto } from './PedidoDireto';
 
@@ -38,7 +38,7 @@ export default function GestaoPedidos({ cadastros, eu, aoAbrir, aoMudar, avisoIn
     const t = busca.trim().toLowerCase();
     return (lista || []).filter((p) => (!origem || (origem === 'direto') === Boolean(p.direto))
       && (!t || [p.codigo, p.solicitacao, p.fornecedor, p.documento, p.nota_numero, p.imobilizado_codigo, p.imobilizado_descricao, p.responsavel, p.solicitante,
-        p.destino, p.direto ? 'pedido direto' : ''].join(' ').toLowerCase().includes(t)));
+        p.destino, categoriaDe(p.tipo).nome, p.direto ? 'pedido direto' : ''].join(' ').toLowerCase().includes(t)));
   }, [lista, origem, busca]);
   const mostrados = base.filter((p) => entra(p, filtro));
   const n = (f) => base.filter((p) => entra(p, f)).length;
@@ -97,7 +97,7 @@ export default function GestaoPedidos({ cadastros, eu, aoAbrir, aoMudar, avisoIn
                     <td style={tdM}>
                       {p.direto ? <button type="button" title="Abrir o pedido direto" style={link} onClick={() => setDireto(p.id)}>{p.codigo}</button>
                         : <button type="button" title="Abrir a solicitação" style={link} onClick={() => aoAbrir(p.solicitacao_id)}>{p.codigo}</button>}
-                      <div style={{ fontSize: 12, color: COR.suave }}>{p.tipo === 'servico' ? 'Serviço' : 'Peças'}{p.tipo && p.tipo !== 'servico' ? ` · ${TIPO_NOME[p.tipo]}` : ''}</div>
+                      <div style={{ marginTop: 4 }}><EtiquetaCategoria tipo={p.tipo} /></div>{p.tipo && p.tipo !== 'servico' && <div style={{ fontSize: 12, color: COR.suave }}>{TIPO_NOME[p.tipo]}</div>}
                       {p.prioridade && <div style={{ marginTop: 4 }}><EtiquetaPrioridade p={p.prioridade} /></div>}
                     </td>
                     <td style={tdM}>

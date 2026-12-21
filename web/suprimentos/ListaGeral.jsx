@@ -1,7 +1,7 @@
 import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum, estiloAba } from '../comum';
 import { Painel } from '../ui';
-import { sup, entrada, TIPO_NOME, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, STATUS_SOL } from './base';
+import { sup, entrada, TIPO_NOME, Etiqueta, EtiquetaCategoria, categoriaDe, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, STATUS_SOL } from './base';
 
 /**
  * Lista geral: todas as solicitações e todos os pedidos, uma linha cada.
@@ -15,10 +15,7 @@ const linha = { cursor: 'pointer' };
 const pequeno = { fontSize: 12, color: COR.suave };
 const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const maquina = (cod, desc) => [cod, desc].filter(Boolean).join(' · ');
-/** Peças (estoque, aplicação direta) ou serviço. */
-const Categoria = ({ tipo }) => (tipo === 'servico'
-  ? <Etiqueta texto="Serviço" cor="#6b3fa0" fundo="#f1e8fb" />
-  : <Etiqueta texto="Peças" cor="#2853a8" fundo="#e6efff" />);
+const Categoria = EtiquetaCategoria;
 
 export default function ListaGeral({ aoAbrir }) {
   const [dados, setDados] = useState(null);
@@ -35,7 +32,7 @@ export default function ListaGeral({ aoAbrir }) {
     const t = norm(busca.trim());
     return (dados?.solicitacoes || []).filter((c) => (!status || c.status === status)
       && (!t || norm([c.numero, c.solicitante, c.comprador, c.aprovador, c.cotacao, c.imobilizado, TIPO_NOME[c.tipo],
-        c.tipo === 'servico' ? 'servico' : 'pecas', ...c.pedidos.flatMap((p) => [p.numero, p.fornecedor])].join(' ')).includes(t)))
+        categoriaDe(c.tipo).nome, ...c.pedidos.flatMap((p) => [p.numero, p.fornecedor])].join(' ')).includes(t)))
       .sort((a, b) => String(b.numero).localeCompare(String(a.numero), 'pt-BR', { numeric: true }));
   }, [dados, busca, status]);
 
@@ -43,7 +40,7 @@ export default function ListaGeral({ aoAbrir }) {
     const t = norm(busca.trim());
     return (dados?.pedidos || []).filter((p) => (!status || p.status === status)
       && (!t || norm([p.codigo, p.solicitacao, p.fornecedor, p.documento, p.comprador, p.solicitante, p.responsavel, p.aprovador,
-        p.nota_numero, p.imobilizado_codigo, p.imobilizado_descricao, p.direto ? 'direto' : 'normal', p.tipo === 'servico' ? 'servico' : 'pecas'].join(' ')).includes(t)));
+        p.nota_numero, p.imobilizado_codigo, p.imobilizado_descricao, p.direto ? 'direto' : 'normal', categoriaDe(p.tipo).nome].join(' ')).includes(t)));
   }, [dados, busca, status]);
 
   if (erro) return <div style={s.erro}>{erro}</div>;
@@ -82,7 +79,7 @@ function TabelaSolicitacoes({ lista, aoAbrir }) {
       <table style={s.tabela}>
         <thead>
           <tr>
-            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Prioridade</th><th style={th}>Peças / serviço</th><th style={th}>Solicitante</th>
+            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Prioridade</th><th style={th}>Categoria</th><th style={th}>Solicitante</th>
             <th style={th}>Criada</th><th style={th}>Necessária até</th><th style={th}>Aprovada por</th><th style={th}>Comprador</th>
             <th style={th}>Cotação</th><th style={th}>Pedidos</th><th style={{ ...th, textAlign: 'right' }}>Itens</th><th style={{ ...th, textAlign: 'right' }}>Valor (R$)</th>
           </tr>
@@ -128,7 +125,7 @@ function TabelaPedidos({ lista, aberto, setAberto, aoAbrir }) {
       <table style={s.tabela}>
         <thead>
           <tr>
-            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Pedido</th><th style={th}>Peças / serviço</th><th style={th}>Solicitação</th><th style={th}>Fornecedor</th><th style={th}>Comprador</th>
+            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Pedido</th><th style={th}>Categoria</th><th style={th}>Solicitação</th><th style={th}>Fornecedor</th><th style={th}>Comprador</th>
             <th style={th}>Criado</th><th style={th}>Aprovado</th><th style={th}>Nota fiscal</th><th style={th}>Prazo</th>
             <th style={{ ...th, textAlign: 'right' }}>Valor</th><th style={{ ...th, textAlign: 'right' }}>Em R$</th>
           </tr>
