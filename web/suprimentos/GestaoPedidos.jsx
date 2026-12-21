@@ -26,7 +26,8 @@ const TITULO = { todos: ['Todos os pedidos', 'Pedidos aprovados, da solicitaçã
   cancelado: ['Pedidos cancelados', 'Pedidos diretos cancelados, com o motivo.'] };
 
 /** lista e aoRecarregar vêm de Recebimento e envio (que conta os pedidos de cada guia). */
-export default function GestaoPedidos({ lista, erroLista = '', filtro = 'todos', cadastros, eu, aoAbrir, aoRecarregar, avisoInicial = '' }) {
+export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, aoAbrir, aoRecarregar, avisoInicial = '' }) {
+  const [filtro, setFiltro] = useState('todos');
   const [origem, setOrigem] = useState('');
   const [busca, setBusca] = useState('');
   const [janela, setJanela] = useState(null); // { p, notas }
@@ -64,6 +65,11 @@ export default function GestaoPedidos({ lista, erroLista = '', filtro = 'todos',
     <Painel titulo={(TITULO[filtro] || TITULO.todos)[0]} subtitulo={(TITULO[filtro] || TITULO.todos)[1]}
       acoes={(
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <select style={{ ...entrada, width: 170 }} value={filtro} onChange={(e) => setFiltro(e.target.value)} aria-label="Mostrar">
+            {[['todos', 'Todos'], ['servico', 'Serviços'], ['sem_nf', 'Sem NF'], ['cancelado', 'Cancelados']].map(([k, v]) => (
+              <option key={k} value={k}>{v}{lista ? ` (${(lista || []).filter((p) => entraPedido(p, k)).length})` : ''}</option>
+            ))}
+          </select>
           <select style={{ ...entrada, width: 160 }} value={origem} onChange={(e) => setOrigem(e.target.value)} aria-label="Origem">
             <option value="">Normais e diretos</option><option value="normal">Só normais</option><option value="direto">Só diretos</option>
           </select>

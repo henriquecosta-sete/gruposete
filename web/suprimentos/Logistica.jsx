@@ -405,18 +405,17 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar, avisoInicia
 
   // uma linha só de guias: as da lista de pedidos (Todos, Sem NF, Serviços, Cancelados) e as da logística
   const nPed = (f) => (listaPed ? ` (${listaPed.filter((p) => entraPedido(p, f)).length})` : '');
-  const GUIAS_PEDIDO = ['pedidos', 'sem_nf', 'servico', 'cancelado'];
   const abas = [['pedidos', `Pedidos${nPed('todos')}`],
     ...(veLog ? [['receber', `A receber${dados ? ` (${aReceber.length})` : ''}`], ['almox', `No CD${dados ? ` (${grupos.length})` : ''}`],
-      ['transito', `Em trânsito${dados ? ` (${transito.length})` : ''}`], ['entregues', 'Entregues']] : []),
-    ['servico', `Serviços${nPed('servico')}`], ['sem_nf', `Sem NF${nPed('sem_nf')}`], ['cancelado', `Cancelados${nPed('cancelado')}`]];
+      ['transito', `Em trânsito${dados ? ` (${transito.length})` : ''}`], ['entregues', 'Entregues']] : [])];
+  // Serviços, Sem NF e Cancelados: seletor dentro de Pedidos
   const seletor = abas.length > 1 && (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
       {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
     </div>
   );
-  if (GUIAS_PEDIDO.includes(aba)) {
-    return <>{seletor}<GestaoPedidos key={aba} lista={listaPed} erroLista={listaPed ? '' : erro} filtro={aba === 'pedidos' ? 'todos' : aba} cadastros={cadastros} eu={eu} aoAbrir={aoAbrir} aoRecarregar={mudou} avisoInicial={aba === 'pedidos' ? avisoInicial : ''} /></>;
+  if (aba === 'pedidos') {
+    return <>{seletor}<GestaoPedidos lista={listaPed} erroLista={listaPed ? '' : erro} cadastros={cadastros} eu={eu} aoAbrir={aoAbrir} aoRecarregar={mudou} avisoInicial={avisoInicial} /></>;
   }
   if (!dados) return <>{seletor}<Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel></>;
 
