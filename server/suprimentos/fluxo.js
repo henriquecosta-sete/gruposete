@@ -57,8 +57,11 @@ const RECURSOS = {
     ajuda: 'Devolve a solicitação aprovada ao rascunho de quem pediu (com o motivo), até gerar pedido; a cotação aberta é descartada.' },
   pedido_direto: { nome: 'Pedido direto', acoes: ['incluir', 'editar', 'excluir'], ajuda: 'Incluir: lançar pedido direto. Editar: acertar o destino (estoque ou máquina). Excluir: cancelar pedido direto.' },
   pedidos_aprovados: { nome: 'Pedidos aprovados · NF', acoes: ['ver', 'editar', 'excluir'], ajuda: 'Editar: vincular a nota fiscal. Excluir: cancelar o pedido.' },
-  recebimento: { nome: 'Recebimento e envio', acoes: ['ver', 'incluir', 'editar', 'excluir'],
-    ajuda: 'Incluir: receber no CD, montar o envio (romaneio) e informar entrega direto na fazenda (compradores e almoxarife). Editar: confirmar o recebimento no destino final, na fazenda (só o almoxarife). Excluir: cancelar envio.' },
+  // recebimento: duas partes separadas (no CD e na fazenda), para pedido com solicitação e pedido direto
+  recebimento_cd: { nome: 'Recebimento no CD e envio', acoes: ['ver', 'incluir', 'excluir'],
+    ajuda: 'Ver: a aba Recebimento e envio. Incluir: receber no CD, montar e enviar o romaneio e informar entrega direto na fazenda. Excluir: cancelar envio. Pedido com solicitação e pedido direto.' },
+  recebimento_fazenda: { nome: 'Recebimento na fazenda', acoes: ['ver', 'incluir'],
+    ajuda: 'Ver: a aba Recebimento e envio. Incluir: confirmar o recebimento na fazenda (entrega direta ou chegada do romaneio); recebe o alerta do romaneio. Pedido com solicitação e pedido direto.' },
   lavouras: { nome: 'Lavouras', acoes: ['ver', 'editar'], ajuda: 'Editar: apontar a colheita e fechar talhão.' },
   contratos: { nome: 'Contratos', acoes: ['ver'] },
   compras: { nome: 'Compras', acoes: ['ver'] },
@@ -67,22 +70,38 @@ const RECURSOS = {
   sincronizacao: { nome: 'Sincronizar com a SSCrop', acoes: ['editar'], ajuda: 'Editar: mostra o botão "Sincronizar agora" no alto das telas (atualiza produtos, cadastros, notas, financeiro...).' },
 };
 /** Partes que fazem parte da tela Suprimentos (qualquer uma delas abre a tela). */
-const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'rejeitar_aprovada', 'pedido_direto', 'pedidos_aprovados', 'recebimento'];
+const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'rejeitar_aprovada', 'pedido_direto', 'pedidos_aprovados', 'recebimento_cd', 'recebimento_fazenda'];
 const TODAS_PERMISSOES = Object.entries(RECURSOS).flatMap(([r, x]) => x.acoes.map((a) => `${r}.${a}`));
+/**
+ * Recebimento: a linha antiga "Recebimento e envio" (recebimento.ver/incluir/editar/excluir) virou duas. Os perfis
+ * gravados com as marcas antigas valem como as novas (sem mexer no banco), e as regras do servidor seguem perguntando
+ * pelas chaves internas recebimento.* (incluir = no CD; editar = na fazenda; excluir = cancelar envio).
+ */
+const ANTIGA_PARA_NOVA = { 'recebimento.ver': ['recebimento_cd.ver'], 'recebimento.incluir': ['recebimento_cd.incluir'],
+  'recebimento.excluir': ['recebimento_cd.excluir'], 'recebimento.editar': ['recebimento_fazenda.ver', 'recebimento_fazenda.incluir'] };
+const NOVA_PARA_INTERNA = { 'recebimento_cd.ver': ['recebimento.ver'], 'recebimento_fazenda.ver': ['recebimento.ver'],
+  'recebimento_cd.incluir': ['recebimento.ver', 'recebimento.incluir'], 'recebimento_cd.excluir': ['recebimento.excluir'],
+  'recebimento_fazenda.incluir': ['recebimento.ver', 'recebimento.editar'] };
+const expandirPermissoes = (lst) => {
+  const s = new Set(lst);
+  for (const x of [...s]) (ANTIGA_PARA_NOVA[x] || []).forEach((y) => s.add(y));
+  for (const x of [...s]) (NOVA_PARA_INTERNA[x] || []).forEach((y) => s.add(y));
+  return s;
+};
 /**
  * Perfis criados na primeira vez (um por papel antigo, com o que cada papel já fazia) e o que vale para quem ainda não
  * tem perfil (cadastro antigo: papéis). Depois o administrador edita, cria outros e marca nos usuários.
  */
-const SUP_VER = ['solicitacoes.ver', 'pedidos_aprovados.ver', 'recebimento.ver'];
+const SUP_VER = ['solicitacoes.ver', 'pedidos_aprovados.ver', 'recebimento_cd.ver'];
 const SOL_TUDO = ['solicitacoes.ver', 'solicitacoes.incluir', 'solicitacoes.editar', 'solicitacoes.excluir'];
 const PERFIS_PADRAO = {
-  solicitante: { nome: 'Solicitante', permissoes: [...SOL_TUDO, 'pedidos_aprovados.ver', 'recebimento.ver'] },
+  solicitante: { nome: 'Solicitante', permissoes: [...SOL_TUDO, 'pedidos_aprovados.ver', 'recebimento_cd.ver'] },
   aprovador: { nome: 'Aprovador de solicitações', permissoes: SUP_VER },
   aprovador_pedido: { nome: 'Aprovador de pedidos', permissoes: SUP_VER },
   comprador: { nome: 'Comprador', permissoes: [...SOL_TUDO, 'cotacao.editar', 'pedido_direto.incluir', 'pedido_direto.editar', 'pedido_direto.excluir',
-    'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'pedidos_aprovados.excluir', 'recebimento.ver', 'recebimento.incluir'] },
+    'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'pedidos_aprovados.excluir', 'recebimento_cd.ver', 'recebimento_cd.incluir'] },
   gestor_compras: { nome: 'Gestor de compras', permissoes: [...SUP_VER, 'troca_comprador.editar'] },
-  almoxarife: { nome: 'Almoxarife', permissoes: [...SUP_VER, 'recebimento.incluir', 'recebimento.editar', 'recebimento.excluir'] },
+  almoxarife: { nome: 'Almoxarife', permissoes: [...SUP_VER, 'recebimento_cd.incluir', 'recebimento_cd.excluir', 'recebimento_fazenda.ver', 'recebimento_fazenda.incluir'] },
   suprimentos: { nome: 'Consulta de suprimentos', permissoes: SUP_VER },
   lavouras: { nome: 'Lavouras', permissoes: ['lavouras.ver', 'lavouras.editar'] },
   comercial: { nome: 'Comercial', permissoes: ['contratos.ver'] },
@@ -100,9 +119,9 @@ const papeisCadastro = (u) => {
 /** Permissões (recurso.ação) do usuário: as dos perfis (repo: u.permissoes) ou, sem perfil, as dos papéis antigos. */
 const permissoesDe = (u) => {
   if (!u) return new Set();
-  if (lista(u.papeis).includes('admin')) return new Set(TODAS_PERMISSOES);
-  if (u.perfis != null) return new Set(lista(u.permissoes));
-  return new Set(lista(u.papeis).flatMap((p) => PERFIS_PADRAO[p]?.permissoes || []));
+  if (lista(u.papeis).includes('admin')) return expandirPermissoes(TODAS_PERMISSOES);
+  if (u.perfis != null) return expandirPermissoes(lista(u.permissoes));
+  return expandirPermissoes(lista(u.papeis).flatMap((p) => PERFIS_PADRAO[p]?.permissoes || []));
 };
 /** O usuário pode fazer `acao` em `recurso`? (administrador: sempre) */
 const pode = (u, recurso, acao) => permissoesDe(u).has(`${recurso}.${acao}`);
@@ -122,7 +141,8 @@ const veSuprimentos = (u) => {
   return p.has('suprimentos') || PAPEIS_SUPRIMENTOS.some((x) => p.has(x));
 };
 /** Lista de permissões válidas (descarta o que não existe na tabela). */
-const permissoesValidas = (lst) => [...new Set([].concat(lst || []).map(String).filter((x) => TODAS_PERMISSOES.includes(x)))].join(',');
+const permissoesValidas = (lst) => [...expandirPermissoes([].concat(lst || []).flatMap((x) => String(x).split(',')).map((x) => x.trim()))]
+  .filter((x) => TODAS_PERMISSOES.includes(x)).join(',');
 
 /** Etapa da solicitação no painel, pelo status dela, da cotação e dos pedidos. */
 function etapaDe(sol, cotacao, pedidos = []) {

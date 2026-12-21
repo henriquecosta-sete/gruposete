@@ -446,7 +446,8 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('adm', 'POST', '/perfis', { nome: 'consulta RECEBIMENTO' })).status, 409); // nome repetido
     assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Rec', email: 'rec@x.com', senha: '123456', perfis: [perf.corpo.id] })).status, 200);
     assert.equal((await chamar('rec', 'POST', '/entrar', { email: 'rec@x.com', senha: '123456' })).status, 200);
-    assert.deepEqual((await chamar('rec', 'GET', '/sessao')).corpo.usuario.permissoes, ['recebimento.ver']);
+    // a marca antiga (recebimento.ver) foi gravada como a nova (Recebimento no CD e envio · Ver); a chave interna vem junto
+    assert.deepEqual((await chamar('rec', 'GET', '/sessao')).corpo.usuario.permissoes.sort(), ['recebimento.ver', 'recebimento_cd.ver']);
     assert.equal((await chamar('rec', 'GET', '/logistica')).status, 200);
     assert.equal((await chamar('rec', 'GET', '/pedidos-aprovados')).status, 403);
     assert.equal((await chamar('rec', 'POST', '/envios', {})).status, 403);
@@ -1329,4 +1330,15 @@ test('busca de fornecedores: notas de compra e cadastro de pessoas da SSCrop (fo
   assert.deepEqual(await nomes('00.000.802/0053-22'), ['Hc Pneus S/A']);
   assert.deepEqual(await nomes('111.222'), []);
   await db.close();
+});
+
+test('recebimento em duas linhas do perfil (no CD / na fazenda); marcas antigas valem como as novas', () => {
+  const comPerfil = (permissoes) => ({ papeis: '', perfis: 'p1', permissoes });
+  const cd = comPerfil('recebimento_cd.ver,recebimento_cd.incluir');
+  assert.deepEqual([F.pode(cd, 'recebimento', 'ver'), F.pode(cd, 'recebimento', 'incluir'), F.pode(cd, 'recebimento', 'editar')], [true, true, false]);
+  const faz = comPerfil('recebimento_fazenda.incluir');
+  assert.deepEqual([F.pode(faz, 'recebimento', 'ver'), F.pode(faz, 'recebimento', 'incluir'), F.pode(faz, 'recebimento', 'editar'), F.tem(faz, 'almoxarife')], [true, false, true, true]);
+  // perfil antigo: "Recebimento e envio · Editar" vira "Recebimento na fazenda"
+  assert.deepEqual(F.permissoesValidas('recebimento.ver,recebimento.editar').split(',').sort(), ['recebimento_cd.ver', 'recebimento_fazenda.incluir', 'recebimento_fazenda.ver']);
+  assert.ok(!F.RECURSOS.recebimento && F.RECURSOS.recebimento_cd && F.RECURSOS.recebimento_fazenda);
 });

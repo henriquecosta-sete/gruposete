@@ -358,7 +358,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
   const [conferir, setConferir] = useState(null);
   const [romaneio, setRomaneio] = useState(null);
   const [aviso, setAviso] = useState(null);
-  // perfil: dar entrada no recebimento e gerar romaneio (Recebimento e envio · incluir)
+  // perfil: dar entrada no recebimento e gerar romaneio (Recebimento no CD e envio · Incluir)
   const almox = temPerm(eu, 'recebimento.incluir');
   // recebimento (no CD) e chegada (no destino): o almoxarifado, também no pedido direto
   const podeReceber = (p) => podeReceberPedido(eu, p);
@@ -458,7 +458,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
             <button type="button" style={{ ...botaoPeq, marginLeft: 'auto' }} onClick={() => setAviso(null)}>×</button>
           </div>
         )}
-        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>No CD, quem recebe e gera os romaneios são os compradores e o almoxarifado; no destino final (fazenda), quem confirma é o almoxarifado. Você pode acompanhar.</div>}
+        {!almox && <div style={{ ...s.aviso, marginBottom: 10 }}>Quem recebe no CD e monta o romaneio tem "Recebimento no CD e envio"; quem confirma na fazenda tem "Recebimento na fazenda". Você pode acompanhar.</div>}
 
         {aba === 'receber' && (aReceber.filter((p) => casa(p.codigo, p.solicitacao, p.fornecedor, p.destino)).length === 0
           ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhum pedido aguardando recebimento.</div>
