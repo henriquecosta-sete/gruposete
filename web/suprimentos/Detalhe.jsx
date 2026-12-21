@@ -1029,7 +1029,7 @@ function Cotacao({ d, eu, aoMudar, setErro, idx }) {
         {comprador && !fechada && (
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div ref={campoForn} style={{ ...rotulo, flex: 2, minWidth: 260, position: 'relative' }}>Fornecedor
-              <CampoBusca value={novo.nome} placeholder="Buscar fornecedor: nome ou CNPJ (das notas de compra)"
+              <CampoBusca value={novo.nome} placeholder="Buscar fornecedor: nome ou CNPJ (notas de compra e cadastro da SSCrop)"
                 onFocus={() => setListaForn(true)} onBlur={() => setTimeout(() => setListaForn(false), 200)}
                 onChange={(e) => { setNovo((n) => ({ ...n, nome: e.target.value })); setListaForn(true); }} />
               {mostraLista && posLista && (

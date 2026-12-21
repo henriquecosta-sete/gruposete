@@ -212,12 +212,35 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return { fazendas, safras, pontos_estoque: pontosEstoque };
   };
   const dolarPtax = async () => Number((await um("SELECT valor FROM sscrop_dolar WHERE codigo = 'PTAX' AND excluido_em IS NULL"))?.valor) || null;
-  /** Fornecedores conhecidos (das notas de compra): nome e CNPJ, os mais recentes primeiro. */
-  const fornecedoresConhecidos = (texto = '') => {
-    const t = `%${String(texto).trim().toLowerCase()}%`;
-    return q(`SELECT fornecedor AS nome, fornecedor_doc AS documento, MAX(emissao) AS ultima FROM sscrop_notas_compra
-      WHERE excluido_em IS NULL AND fornecedor IS NOT NULL AND (LOWER(fornecedor) LIKE ? OR fornecedor_doc LIKE ?)
-      GROUP BY fornecedor, fornecedor_doc ORDER BY MAX(emissao) DESC LIMIT 20`, [t, t]);
+  /**
+   * Fornecedores para a cotação: os das notas de compra (com a data da última compra, primeiro) e os do cadastro de
+   * pessoas da SSCrop do tipo fornecedor (V) ou transportadora (T), para achar quem foi cadastrado e ainda não vendeu.
+   * Funcionários (E) e clientes (C) ficam fora. CNPJ busca com ou sem pontuação; um CNPJ aparece uma vez só.
+   */
+  const fornecedoresConhecidos = async (texto = '') => {
+    const bruto = String(texto).trim().toLowerCase();
+    const t = `%${bruto}%`;
+    const dig = bruto.replace(/\D/g, '');
+    const d = dig.length >= 4 ? `%${dig}%` : '#'; // '#' não casa com nenhum documento
+    const so = (col) => `REPLACE(REPLACE(REPLACE(COALESCE(${col}, ''), '.', ''), '/', ''), '-', '')`;
+    const [notas, pessoas] = await Promise.all([
+      q(`SELECT fornecedor AS nome, fornecedor_doc AS documento, MAX(emissao) AS ultima FROM sscrop_notas_compra
+        WHERE excluido_em IS NULL AND fornecedor IS NOT NULL AND (LOWER(fornecedor) LIKE ? OR fornecedor_doc LIKE ? OR ${so('fornecedor_doc')} LIKE ?)
+        GROUP BY fornecedor, fornecedor_doc ORDER BY MAX(emissao) DESC LIMIT 20`, [t, t, d]),
+      q(`SELECT nome, documento FROM sscrop_pessoas
+        WHERE excluido_em IS NULL AND tipo IN ('V', 'T') AND nome IS NOT NULL AND (LOWER(nome) LIKE ? OR documento LIKE ? OR ${so('documento')} LIKE ?)
+        ORDER BY nome LIMIT 40`, [t, t, d]),
+    ]);
+    const chave = (f) => String(f.documento || '').replace(/\D/g, '') || `nome:${String(f.nome).trim().toLowerCase()}`;
+    const vistos = new Set();
+    const lista = [];
+    for (const f of [...notas, ...pessoas.map((p) => ({ ...p, ultima: null }))]) {
+      const k = chave(f);
+      if (vistos.has(k)) continue;
+      vistos.add(k);
+      lista.push(f);
+    }
+    return lista.slice(0, 20);
   };
 
   // --- solicitações

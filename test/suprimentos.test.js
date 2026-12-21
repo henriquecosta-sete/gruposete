@@ -1266,3 +1266,23 @@ test('cotação em imagem: leitura pela IA (cliente falso), mesmo formato do PDF
   assert.deepEqual([naoFecha.itens[0].preco_unitario, naoFecha.itens[0].desconto, naoFecha.condicoes.valor_desconto], [90, undefined, null]);
 });
 
+
+test('busca de fornecedores: notas de compra e cadastro de pessoas da SSCrop (fornecedor/transportadora), sem repetir CNPJ', async () => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { criarRepoSuprimentos } = require('../server/suprimentos/repo');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  await query(`INSERT INTO sscrop_notas_compra (chave, tipo, numero, emissao, fornecedor, fornecedor_doc, valor_total)
+    VALUES ('N1', 'nfe', 1, '2026-12-01', 'Oeste Pneus Ltda', '13536803000530', 100)`);
+  await query(`INSERT INTO sscrop_pessoas (id, nome, documento, tipo) VALUES
+    (1, 'Hc Pneus S/A', '00.000.802/0053-22', 'V'), (2, 'Oeste Pneus Ltda', '13.536.803/0005-30', 'V'),
+    (3, 'Funcionario Pneus', '111.222.333-44', 'E'), (4, 'Cliente Pneus', '22.333.444/0001-55', 'C'), (5, 'Transportes Pneus', '33.444.555/0001-66', 'T')`);
+  const repo = criarRepoSuprimentos({ query });
+  const nomes = async (t) => (await repo.fornecedoresConhecidos(t)).map((f) => f.nome);
+  assert.deepEqual(await nomes('pneus'), ['Oeste Pneus Ltda', 'Hc Pneus S/A', 'Transportes Pneus']); // compra antes; sem funcionário/cliente; sem repetir
+  assert.deepEqual(await nomes('00000802005322'), ['Hc Pneus S/A']);
+  assert.deepEqual(await nomes('00.000.802/0053-22'), ['Hc Pneus S/A']);
+  assert.deepEqual(await nomes('111.222'), []);
+  await db.close();
+});
