@@ -14,9 +14,19 @@ const Var = ({ v }) => (v == null ? <span style={{ color: COR.suave }}>–</span
 const textoVar = (v, base) => (v == null ? null : `${v > 0 ? '▲ +' : v < 0 ? '▼ ' : ''}${fmtNum(v, 2)}% ${base}`);
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const mesAno = (iso) => `${MESES[Number(iso.slice(5, 7)) - 1]}/${iso.slice(2, 4)}`;
+// tabela do dólar futuro: muitas colunas, menos espaço dos lados para caber sem rolar
+const thF = { ...s.th, padding: '10px 7px' };
+const tdF = { ...s.td, padding: '11px 7px' };
 const hora = (txt) => (txt ? `${fmtData(txt.slice(0, 10))} ${txt.slice(11, 16)}` : '–');
-/** Número como a B3 manda (ponto decimal, sem separador de milhar): 5666.417. */
-const cru = (v) => (v == null ? '–' : String(v));
+/** Pontos da B3 (R$ por US$ 1.000) escritos como nas plataformas: 5.728,385. */
+const pts = (v) => (v == null ? null : `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} pts`);
+/** Preço do dólar futuro: R$ por US$ 1 em cima e, embaixo, o número da B3 em pontos. */
+const Preco = ({ r, pts: p, forte = false }) => (r == null ? <span style={{ color: COR.suave }}>–</span> : (
+  <span style={{ whiteSpace: 'nowrap' }}>
+    <span style={{ fontWeight: forte ? 700 : 400 }}>{R(r)}</span>
+    {p != null && <span style={{ display: 'block', fontSize: 11, color: COR.suave, marginTop: 1 }}>{pts(p)}</span>}
+  </span>
+));
 
 /**
  * Meses visíveis de um quadro, guardados neste navegador (por quadro). Guardado o mês (DOLF27), e não a posição:
@@ -61,7 +71,6 @@ export default function CotacaoDolar() {
   // antes dos retornos abaixo: hooks sempre na mesma ordem
   const vencHook = dados && !dados.futuro?.erro ? dados.futuro.vencimentos : [];
   const futMeses = useMeses('dolar.meses.futuro', vencHook);
-  const bmfMeses = useMeses('dolar.meses.bmf', vencHook);
 
   if (erro && !dados) return <div style={s.erro}>Não foi possível buscar a cotação do dólar: {erro}</div>;
   if (!dados) return <div style={s.aviso}>Buscando a cotação do dólar…</div>;
@@ -94,7 +103,7 @@ export default function CotacaoDolar() {
           corNota={p0 ? corVar(p0.variacao_pct) : COR.vermelho} />
         <Kpi rotulo={primeiro ? `Dólar futuro ${primeiro.simbolo} (${mesAno(primeiro.vencimento)})` : 'Dólar futuro'} icone="dinheiro"
           valor={primeiro ? R(primeiro.ultimo ?? primeiro.ajuste_anterior) : '–'}
-          nota={!primeiro ? `Indisponível: ${f.erro}` : primeiro.ultimo == null ? 'Sem negócio hoje · ajuste do pregão anterior'
+          nota={!primeiro ? `Indisponível: ${f.erro}` : primeiro.ultimo == null ? 'Sem negócio hoje · último ajuste'
             : textoVar(primeiro.variacao_pct, 'sobre o ajuste anterior')}
           corNota={!primeiro ? COR.vermelho : corVar(primeiro.variacao_pct)} />
       </div>
@@ -117,91 +126,61 @@ export default function CotacaoDolar() {
         </Painel>
       )}
 
-      <Painel titulo="Dólar futuro (B3)"
-        subtitulo={f.erro ? null : `Contratos DOL por vencimento, em R$ por US$ 1 · B3 com atraso de cerca de 15 minutos · ${hora(f.hora)}`}
+      <Painel titulo="Dólar futuro (B3 · BM&F)"
+        subtitulo={f.erro ? null : `DOL por vencimento · ${hora(f.hora)} (atraso de ~15 min) · em R$ por US$ 1; embaixo, como vem da B3: pontos (R$ por US$ 1.000) ÷ 1.000`}
         acoes={futMeses.seletor}>
         {f.erro ? <div style={s.erro}>Dólar futuro indisponível: {f.erro}</div> : (
-          <table style={s.tabela}>
-            <thead><tr>
-              <th style={s.th}>Contrato</th>
-              <th style={s.th}>Vencimento</th>
-              <th style={{ ...s.th, ...s.num }} title="Último negócio do dia">Último</th>
-              <th style={{ ...s.th, ...s.num }} title="Variação do último negócio sobre o ajuste do pregão anterior">Variação</th>
-              <th style={{ ...s.th, ...s.num }} title="Preço de ajuste do pregão anterior: é o que converte os contratos em US$ (sincronização)">Ajuste anterior</th>
-              <th style={{ ...s.th, ...s.num }}>Mínima</th>
-              <th style={{ ...s.th, ...s.num }}>Máxima</th>
-              <th style={{ ...s.th, ...s.num }} title="Último (ou ajuste, sem negócio) sobre o dólar comercial de agora">Sobre o comercial</th>
-              <th style={{ ...s.th, ...s.num }} title="Contratos negociados hoje">Negociados</th>
-              <th style={{ ...s.th, ...s.num }} title="Contratos em aberto">Em aberto</th>
-            </tr></thead>
-            <tbody>
-              {mostrados.map((v) => {
-                const preco = v.ultimo ?? v.ajuste_anterior;
-                const premio = base && preco ? ((preco / base - 1) * 100) : null;
-                return (
-                  <tr key={v.simbolo}>
-                    <td style={{ ...s.td, fontWeight: 700 }}>{v.simbolo}</td>
-                    <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{fmtData(v.vencimento)} <span style={{ color: COR.suave }}>· {mesAno(v.vencimento)}</span></td>
-                    <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{v.ultimo == null ? <span style={{ color: COR.suave, fontWeight: 400 }}>sem negócio</span> : R(v.ultimo)}</td>
-                    <td style={{ ...s.td, ...s.num }}><Var v={v.variacao_pct} /></td>
-                    <td style={{ ...s.td, ...s.num }}>{R(v.ajuste_anterior)}</td>
-                    <td style={{ ...s.td, ...s.num }}>{R(v.minima)}</td>
-                    <td style={{ ...s.td, ...s.num }}>{R(v.maxima)}</td>
-                    <td style={{ ...s.td, ...s.num, color: COR.suave }}>{premio == null ? '–' : `${premio > 0 ? '+' : ''}${fmtNum(premio, 2)}%`}</td>
-                    <td style={{ ...s.td, ...s.num }}>{v.contratos == null ? '–' : fmtNum(v.contratos, 0)}</td>
-                    <td style={{ ...s.td, ...s.num }}>{v.em_aberto == null ? '–' : fmtNum(v.em_aberto, 0)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </Painel>
-
-      <Painel titulo="Dólar BMF (como vem da B3)"
-        subtitulo={f.erro ? null : 'A B3 cota o DOL em pontos: reais por US$ 1.000 (um contrato é de US$ 50.000). O valor em R$ por US$ 1 é o número da B3 ÷ 1.000.'}
-        acoes={bmfMeses.seletor}>
-        {f.erro ? <div style={s.erro}>Dólar BMF indisponível: {f.erro}</div> : (
           <>
             <table style={s.tabela}>
               <thead><tr>
-                <th style={s.th}>Contrato</th>
-                <th style={s.th}>Vencimento</th>
-                <th style={{ ...s.th, ...s.num }} title="curPrc: último negócio, como vem da B3">Último (B3)</th>
-                <th style={{ ...s.th, ...s.num }}>÷ 1.000</th>
-                <th style={{ ...s.th, ...s.num }} title="prvsDayAdjstmntPric: ajuste do pregão anterior, como vem da B3">Ajuste anterior (B3)</th>
-                <th style={{ ...s.th, ...s.num }}>÷ 1.000</th>
-                <th style={{ ...s.th, ...s.num }} title="minPric / maxPric, como vêm da B3">Mínima / máxima (B3)</th>
-                <th style={{ ...s.th, ...s.num }} title="buyOffer / sellOffer: melhor oferta de compra e de venda, como vêm da B3">Compra / venda (B3)</th>
-                <th style={{ ...s.th, ...s.num }} title="bottomLmtPric / topLmtPric: limites de oscilação do dia, como vêm da B3">Limites do dia (B3)</th>
+                <th style={thF}>Contrato</th>
+                <th style={thF}>Vencimento</th>
+                <th style={{ ...thF, ...s.num }} title="Último negócio do dia; sem negócio, o último ajuste">Cotação</th>
+                <th style={{ ...thF, ...s.num }} title="Último negócio sobre o ajuste do pregão anterior">Variação</th>
+                <th style={{ ...thF, ...s.num }} title="Preço de ajuste do pregão anterior (fechamento): é o que converte os contratos em US$ (sincronização)">Ajuste anterior</th>
+                <th style={{ ...thF, ...s.num }}>Mínima</th>
+                <th style={{ ...thF, ...s.num }}>Máxima</th>
+                <th style={{ ...thF, ...s.num }} title="Melhor oferta de compra">Compra</th>
+                <th style={{ ...thF, ...s.num }} title="Melhor oferta de venda">Venda</th>
+                <th style={{ ...thF, ...s.num }} title="Cotação sobre o dólar comercial de agora">× comercial</th>
+                <th style={{ ...thF, ...s.num }} title="Contratos negociados hoje">Negociados</th>
+                <th style={{ ...thF, ...s.num }} title="Contratos em aberto">Em aberto</th>
               </tr></thead>
               <tbody>
-                {bmfMeses.visiveis.map((v) => {
+                {mostrados.map((v) => {
                   const b = v.bruto || {};
-                  const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13 };
+                  const semNegocio = v.ultimo == null;
+                  const preco = v.ultimo ?? v.ajuste_anterior;
+                  const premio = base && preco ? ((preco / base - 1) * 100) : null;
                   return (
                     <tr key={v.simbolo}>
-                      <td style={{ ...s.td, fontWeight: 700 }}>{v.simbolo}</td>
-                      <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{fmtData(v.vencimento)} <span style={{ color: COR.suave }}>· {mesAno(v.vencimento)}</span></td>
-                      <td style={{ ...s.td, ...s.num, ...mono }}>{b.ultimo == null ? <span style={{ color: COR.suave }}>sem negócio</span> : cru(b.ultimo)}</td>
-                      <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{R(v.ultimo)}</td>
-                      <td style={{ ...s.td, ...s.num, ...mono }}>{cru(b.ajuste_anterior)}</td>
-                      <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{R(v.ajuste_anterior)}</td>
-                      <td style={{ ...s.td, ...s.num, ...mono }}>{cru(b.minima)} / {cru(b.maxima)}</td>
-                      <td style={{ ...s.td, ...s.num, ...mono }}>{cru(b.compra)} / {cru(b.venda)}</td>
-                      <td style={{ ...s.td, ...s.num, ...mono, color: COR.suave }}>{cru(b.limite_inferior)} / {cru(b.limite_superior)}</td>
+                      <td style={{ ...tdF, fontWeight: 700 }}>{v.simbolo}</td>
+                      <td style={{ ...tdF, whiteSpace: 'nowrap' }}>{fmtData(v.vencimento)} <span style={{ color: COR.suave }}>· {mesAno(v.vencimento)}</span></td>
+                      <td style={{ ...tdF, ...s.num }}>
+                        <Preco r={preco} pts={semNegocio ? b.ajuste_anterior : b.ultimo} forte />
+                        {semNegocio && <span style={{ display: 'block', fontSize: 11, color: COR.laranja, marginTop: 1 }}>sem negócio · último ajuste</span>}
+                      </td>
+                      <td style={{ ...tdF, ...s.num }}><Var v={v.variacao_pct} /></td>
+                      <td style={{ ...tdF, ...s.num }}><Preco r={v.ajuste_anterior} pts={b.ajuste_anterior} /></td>
+                      <td style={{ ...tdF, ...s.num }}>{R(v.minima)}</td>
+                      <td style={{ ...tdF, ...s.num }}>{R(v.maxima)}</td>
+                      <td style={{ ...tdF, ...s.num }}>{R(v.compra)}</td>
+                      <td style={{ ...tdF, ...s.num }}>{R(v.venda)}</td>
+                      <td style={{ ...tdF, ...s.num, color: COR.suave }}>{premio == null ? '–' : `${premio > 0 ? '+' : ''}${fmtNum(premio, 2)}%`}</td>
+                      <td style={{ ...tdF, ...s.num }}>{v.contratos == null ? '–' : fmtNum(v.contratos, 0)}</td>
+                      <td style={{ ...tdF, ...s.num }}>{v.em_aberto == null ? '–' : fmtNum(v.em_aberto, 0)}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            {bmfMeses.visiveis[0]?.original && (
+            {mostrados[0]?.original && (
               <details style={{ marginTop: 14 }}>
                 <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: COR.verdeForte }}>
-                  Ver o registro original da B3 ({bmfMeses.visiveis[0].simbolo})
+                  Ver o registro original da B3 ({mostrados[0].simbolo})
                 </summary>
                 <pre style={{ background: COR.fundo, border: `1px solid ${COR.borda}`, borderRadius: 10, padding: 14, fontSize: 12, overflowX: 'auto', margin: '10px 0 0' }}>
-                  {JSON.stringify(bmfMeses.visiveis[0].original, null, 2)}
+                  {JSON.stringify(mostrados[0].original, null, 2)}
                 </pre>
               </details>
             )}
