@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Kpi, Painel, TopoTela, useSincronizacao, naUrl } from '../ui';
 import { sup, postar, temPerm, entrada, rotulo, botaoPeq, TIPO_NOME, EtiquetaPrioridade, categoriaDe } from './base';
@@ -16,6 +16,8 @@ import { EsqueciSenha } from '../Senha';
  */
 
 const ORDEM_PRIORIDADE = { urgente: 0, alta: 1, normal: 2, baixa: 3 };
+/** Em andamento e a data de necessidade já passou (a mesma regra do ⚠ no cartão). */
+const vencida = (c) => Boolean(c.necessidade_em && c.etapa && c.etapa !== 'concluida' && c.necessidade_em.slice(0, 10) < new Date().toISOString().slice(0, 10));
 
 /** Login (também usado pelo portal publicado, em web/Portal.jsx: os usuários são os mesmos). */
 export function Entrar({ configurar, aoEntrar, titulo = 'Entrar em Suprimentos' }) {
@@ -94,7 +96,8 @@ export default function Suprimentos() {
   const [verFim, setVerFim] = useState(false);
   const [erro, setErro] = useState('');
   const [recarga, setRecarga] = useState(0);
-  const [semNf, setSemNf] = useState(0);
+  const [soAtrasadas, setSoAtrasadas] = useState(false);
+  const quadro = useRef(null);
   const [direto, setDireto] = useState(false); // janela do pedido direto
   const [novoDireto, setNovoDireto] = useState(null); // { codigo, n }: reabre Pedidos aprovados com o aviso
 
@@ -105,7 +108,6 @@ export default function Suprimentos() {
   useEffect(() => { if (eu && aba === 'fluxo' && !aberta) sup('/painel').then(setPainel).catch((e) => setErro(e.message)); }, [eu?.id, aba, aberta, recarga]);
   // algo pode ter mudado no fluxo: o sino do portal confere de novo
   useEffect(() => { window.dispatchEvent(new Event('gs-pendencias')); }, [aberta, recarga]);
-  useEffect(() => { if (eu && temPerm(eu, 'pedidos_aprovados.ver')) sup('/pedidos-aprovados').then((r) => setSemNf(r.pedidos.filter((p) => !p.nota_chave).length)).catch(() => {}); }, [eu?.id, aba, aberta, recarga]);
   // guarda a tela na URL (voltar/atualizar mantém onde estava)
   useEffect(() => {
     const u = new URLSearchParams(window.location.search);
@@ -122,9 +124,11 @@ export default function Suprimentos() {
   const cards = useMemo(() => {
     const t = busca.trim().toLowerCase();
     return (painel?.cards || []).filter((c) => (!t || [c.numero, c.solicitante, ...c.pedidos.map((p) => p.fornecedor)].join(' ').toLowerCase().includes(t))
-      && (!minhas || c.acao))
+      && (!minhas || c.acao) && (!soAtrasadas || vencida(c)))
       .sort((a, b) => (ORDEM_PRIORIDADE[a.prioridade] - ORDEM_PRIORIDADE[b.prioridade]) || String(a.desde).localeCompare(String(b.desde)));
-  }, [painel, busca, minhas, eu]);
+  }, [painel, busca, minhas, soAtrasadas, eu]);
+  // concluídas: a coluna é a última do quadro; ao ligar, rola até ela
+  useEffect(() => { if (verFim && quadro.current) quadro.current.scrollTo({ left: quadro.current.scrollWidth, behavior: 'smooth' }); }, [verFim, painel]);
 
   if (!sessao) return <div style={s.pagina}>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</div>;
   if (!eu) return <div style={s.pagina}><TopoTela titulo="Suprimentos" descricao="Fluxo de compras" sync={sync} /><Entrar configurar={sessao.configurar} aoEntrar={carregarSessao} /></div>;
@@ -172,9 +176,12 @@ export default function Suprimentos() {
             <Kpi rotulo="Aguardando você" valor={pendentes.length} icone="sino" nota={pendentes.length ? 'clique em “Minhas pendências”' : 'nada pendente'} />
             <Kpi rotulo="Pedidos em aprovação" valor={abertos.filter((c) => c.etapa === 'aprovacao_pedido').length} icone="relogio"
               nota={fmtMoeda(abertos.filter((c) => c.etapa === 'aprovacao_pedido').reduce((t, c) => t + c.valor_brl, 0), 'R$', { compacto: true })} />
-            {pode('pedidos_aprovados.ver') && <div role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => setAba('logistica')} onKeyDown={(e) => { if (e.key === 'Enter') setAba('logistica'); }}>
-              <Kpi rotulo="Pedidos aprovados sem NF" valor={semNf} icone="caminhao" nota="clique para buscar a nota" />
-            </div>}
+            {/* em andamento com a data de necessidade vencida: clicar mostra só elas no quadro */}
+            <div role="button" tabIndex={0} style={{ cursor: 'pointer', borderRadius: 16, outline: soAtrasadas ? `2px solid ${COR.vermelho}` : 'none' }}
+              onClick={() => setSoAtrasadas((v) => !v)} onKeyDown={(e) => { if (e.key === 'Enter') setSoAtrasadas((v) => !v); }}>
+              <Kpi rotulo="Necessidade vencida" valor={abertos.filter(vencida).length} icone="calendario" corNota={COR.vermelho}
+                nota={soAtrasadas ? 'mostrando só elas · clique para ver todas' : 'em andamento e já passou a data · clique para ver'} />
+            </div>
           </div>
           <Painel titulo="Fluxo das solicitações" subtitulo="Cada coluna é uma etapa; os cartões vêm por prioridade e tempo na etapa. Clique para abrir."
             acoes={(
@@ -187,7 +194,7 @@ export default function Suprimentos() {
             {!painel && <div style={s.aviso}>Carregando…</div>}
             {painel && !painel.cards.length && <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhuma solicitação ainda. Comece em “+ Nova solicitação”.</div>}
             {painel && painel.cards.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${colunas.length}, minmax(190px, 1fr))`, gap: 10, overflowX: 'auto', paddingBottom: 6 }}>
+              <div ref={quadro} style={{ display: 'grid', gridTemplateColumns: `repeat(${colunas.length}, minmax(190px, 1fr))`, gap: 10, overflowX: 'auto', paddingBottom: 6 }}>
                 {colunas.map((e) => {
                   const lista = porEtapa(e.id);
                   return (
