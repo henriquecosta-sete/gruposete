@@ -60,4 +60,74 @@ function escolherCotacao(cotacoes, data, hoje) {
   return { codigo: escolhida.codigo, tipo: escolhida.tipo, valor: Number(escolhida.valor), vencimento: escolhida.vencimento, referencia: escolhida.referencia };
 }
 
-module.exports = { buscarDolar, escolherCotacao, URL_B3, URL_PTAX };
+/* ---------- Tela "Cotação do dólar" (Contratos › aba Cotação do dólar): leitura ao vivo, sem gravar nada ---------- */
+
+// Dólar comercial (compra/venda do momento, com máxima, mínima e variação do dia): AwesomeAPI, pública e sem chave.
+const URL_COMERCIAL = 'https://economia.awesomeapi.com.br/json/last/USD-BRL';
+
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const milhar = (v) => (num(v) == null || !(Number(v) > 0) ? null : Number((Number(v) / 1000).toFixed(6)));
+const pct = (a, b) => (a != null && b ? Number(((a / b - 1) * 100).toFixed(2)) : null);
+
+/** { compra, venda, maxima, minima, variacao, variacao_pct, hora } da AwesomeAPI (USDBRL). */
+function lerComercial(json) {
+  const d = json?.USDBRL;
+  if (!d || !(num(d.bid) > 0)) throw new Error('a cotação do dólar comercial veio vazia');
+  return {
+    compra: num(d.bid), venda: num(d.ask), maxima: num(d.high), minima: num(d.low),
+    variacao: num(d.varBid), variacao_pct: num(d.pctChange), hora: String(d.create_date || '') || null,
+  };
+}
+
+/**
+ * Vencimentos do DOL na B3 (R$ por US$ 1), do mais próximo ao mais distante; vencimento já passado fica de fora.
+ * ultimo: último negócio do dia (null sem negócio); ajuste_anterior: preço de ajuste do pregão anterior (o que a
+ * sincronização grava para os contratos); variacao_pct: último × ajuste anterior.
+ */
+function lerFuturos(json, hoje) {
+  const lista = [];
+  for (const s of json?.Scty || []) {
+    const q = s?.SctyQtn || {};
+    const r = s?.asset?.AsstSummry || {};
+    const venc = String(r.mtrtyCode || '');
+    if (s?.mkt?.cd !== 'FUT' || !/^DOL[FGHJKMNQUVXZ]\d\d$/.test(String(s.symb)) || !/^\d{4}-\d{2}-\d{2}$/.test(venc)) continue;
+    if (hoje && venc < hoje) continue;
+    const ultimo = milhar(q.curPrc);
+    const ajuste = milhar(q.prvsDayAdjstmntPric);
+    lista.push({
+      simbolo: s.symb, vencimento: venc, ultimo, ajuste_anterior: ajuste, variacao_pct: pct(ultimo, ajuste),
+      compra: milhar(s?.buyOffer?.price), venda: milhar(s?.sellOffer?.price),
+      abertura: milhar(q.opngPric), minima: milhar(q.minPric), maxima: milhar(q.maxPric),
+      contratos: num(r.traddCtrctsQty), em_aberto: num(r.opnCtrcts),
+    });
+  }
+  if (!lista.length) throw new Error('a B3 não devolveu cotações do dólar futuro');
+  return { hora: String(json?.Msg?.dtTm || '') || null, vencimentos: lista.sort((a, b) => a.vencimento.localeCompare(b.vencimento)) };
+}
+
+/** Fechamentos da PTAX, do mais recente ao mais antigo, com a variação da venda sobre o dia anterior. */
+function lerPtax(json) {
+  const dias = (json?.value || [])
+    .filter((v) => num(v.cotacaoVenda) > 0)
+    .map((v) => ({ dia: String(v.dataHoraCotacao).slice(0, 10), hora: String(v.dataHoraCotacao).slice(11, 16), compra: num(v.cotacaoCompra), venda: num(v.cotacaoVenda) }))
+    .sort((a, b) => b.dia.localeCompare(a.dia));
+  if (!dias.length) throw new Error('o Banco Central não devolveu a PTAX dos últimos dias');
+  return dias.map((d, i) => ({ ...d, variacao_pct: pct(d.venda, dias[i + 1]?.venda) }));
+}
+
+/** As três fontes ao mesmo tempo; a que falhar volta com { erro } e as outras aparecem normalmente. */
+async function cotacaoDolarAoVivo({ fetch: fetchFn = globalThis.fetch, agora = new Date() } = {}) {
+  const hoje = new Date(agora.getTime() - 3 * 3600e3).toISOString().slice(0, 10); // Brasília (UTC−3)
+  const inicio = new Date(agora);
+  inicio.setDate(inicio.getDate() - 15);
+  const urlPtax = `${URL_PTAX}?@dataInicial='${mdy(inicio)}'&@dataFinalCotacao='${mdy(agora)}'&$format=json`;
+  const [comercial, futuro, ptax] = await Promise.allSettled([
+    lerJson(fetchFn, URL_COMERCIAL).then(lerComercial),
+    lerJson(fetchFn, URL_B3).then((j) => lerFuturos(j, hoje)),
+    lerJson(fetchFn, urlPtax).then(lerPtax),
+  ]);
+  const ou = (r) => (r.status === 'fulfilled' ? r.value : { erro: r.reason?.message || 'falha ao consultar' });
+  return { consultado_em: agora.toISOString(), hoje, comercial: ou(comercial), futuro: ou(futuro), ptax: ou(ptax) };
+}
+
+module.exports = { buscarDolar, escolherCotacao, cotacaoDolarAoVivo, lerComercial, lerFuturos, lerPtax, URL_B3, URL_PTAX, URL_COMERCIAL };

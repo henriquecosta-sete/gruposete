@@ -5,6 +5,7 @@ const { montarContratos, filtrarContratos, compensarEntregas } = require('../con
 const { filtrosPadrao, produtoDaCultura } = require('../padrao');
 const algodao = require('../algodao');
 const simulador = require('../colheita-simulador');
+const { cotacaoDolarAoVivo } = require('../cambio');
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const numero = (v, min, max) => (v == null || v === '' ? null : (Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : NaN));
@@ -102,6 +103,18 @@ function rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos
       // dólar futuro (B3) e PTAX, para a tela converter o R$ de cada mês pelo dólar do mês
       cotacoes_dolar: cotacoes.map((c) => ({ codigo: c.codigo, tipo: c.tipo, vencimento: String(c.vencimento).slice(0, 10), valor: Number(c.valor), referencia: String(c.referencia || '').slice(0, 10) })) };
   }
+
+  // Cotação do dólar ao vivo (comercial, PTAX e futuro B3). Guardada 1 minuto, para a tela aberta em várias
+  // máquinas não consultar as fontes a cada atualização; consulta com falha não fica guardada.
+  let dolarCache = null;
+  router.get('/contratos/dolar', exigir(async (req, res) => {
+    if (!dolarCache || Date.now() - dolarCache.em > 60e3) {
+      const r = await cotacaoDolarAoVivo();
+      dolarCache = r.comercial.erro || r.futuro.erro || r.ptax.erro ? null : { em: Date.now(), r };
+      return res.json(r);
+    }
+    return res.json(dolarCache.r);
+  }));
 
   router.get('/contratos/algodao', exigir(async (req, res) => {
     const r = await dadosAlgodao(req.query.safra_id);
