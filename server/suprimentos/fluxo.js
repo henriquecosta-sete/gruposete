@@ -101,7 +101,8 @@ const PERFIS_PADRAO = {
   comprador: { nome: 'Comprador', permissoes: [...SOL_TUDO, 'cotacao.editar', 'pedido_direto.incluir', 'pedido_direto.editar', 'pedido_direto.excluir',
     'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'pedidos_aprovados.excluir', 'recebimento_cd.ver', 'recebimento_cd.incluir'] },
   gestor_compras: { nome: 'Gestor de compras', permissoes: [...SUP_VER, 'troca_comprador.editar'] },
-  almoxarife: { nome: 'Almoxarife', permissoes: [...SUP_VER, 'recebimento_cd.incluir', 'recebimento_cd.excluir', 'recebimento_fazenda.ver', 'recebimento_fazenda.incluir'] },
+  // almoxarife: confirma o recebimento na fazenda e acompanha o fluxo todo (não recebe no CD nem monta romaneio)
+  almoxarife: { nome: 'Almoxarife', permissoes: [...SUP_VER, 'recebimento_fazenda.ver', 'recebimento_fazenda.incluir'] },
   suprimentos: { nome: 'Consulta de suprimentos', permissoes: SUP_VER },
   lavouras: { nome: 'Lavouras', permissoes: ['lavouras.ver', 'lavouras.editar'] },
   comercial: { nome: 'Comercial', permissoes: ['contratos.ver'] },

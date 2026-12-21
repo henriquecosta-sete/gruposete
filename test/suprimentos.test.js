@@ -708,7 +708,10 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.ok(impresso.includes('Aprovado no sistema em'));
 
     // fase 2: recebimento no almoxarifado (por item, parcial vale) e romaneio ao destino
-    assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Almox', email: 'alm@x.com', senha: '123456', papeis: ['almoxarife'] })).status, 200);
+    // quem recebe no CD e também confirma na fazenda (o perfil Almoxarife padrão agora só confirma na fazenda)
+    const pCdFaz = await chamar('adm', 'POST', '/perfis', { nome: 'CD e fazenda', permissoes: ['solicitacoes.ver', 'pedidos_aprovados.ver', 'recebimento_cd.ver',
+      'recebimento_cd.incluir', 'recebimento_cd.excluir', 'recebimento_fazenda.ver', 'recebimento_fazenda.incluir'] });
+    assert.equal((await chamar('adm', 'POST', '/usuarios', { nome: 'Almox', email: 'alm@x.com', senha: '123456', perfis: [pCdFaz.corpo.id] })).status, 200);
     assert.equal((await chamar('alm', 'POST', '/entrar', { email: 'alm@x.com', senha: '123456' })).status, 200);
     let log = (await chamar('alm', 'GET', '/logistica')).corpo;
     let lp = log.pedidos.find((p) => p.id === p1.id);
