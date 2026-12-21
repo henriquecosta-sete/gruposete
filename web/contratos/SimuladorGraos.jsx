@@ -22,6 +22,21 @@ const STATUS = {
   incompleto: { cor: '#9a5800', fundo: '#fff1dc' },
   'sem prazo': { cor: COR.suave, fundo: COR.trilha },
 };
+/** Números do bloco em destaque: [valor, unidade, legenda]. */
+function Destaques({ itens, cor }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))', gap: 8, marginBottom: 14 }}>
+      {itens.map(([valor, unidade, legenda]) => (
+        <div key={unidade + legenda} style={{ background: '#eef6ea', borderLeft: `4px solid ${cor}`, borderRadius: 10, padding: '10px 12px' }}>
+          <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.15, color: '#1f3b17' }}>
+            {valor} <span style={{ fontSize: 13, fontWeight: 700, color: cor }}>{unidade}</span>
+          </div>
+          <div style={{ fontSize: 12, color: COR.suave, marginTop: 2 }}>{legenda}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 const sc = (v) => (v == null ? '–' : `${fmtNum(Math.round(Number(v) || 0), 0)} sc`);
 const dataCurta = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '–');
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -197,7 +212,12 @@ export default function SimuladorGraos() {
 
       {/* 2 colheita, 3 transporte, 4 armazéns */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 14, marginBottom: 14 }}>
-        <Bloco n={2} cor="#3c8f25" titulo="Colheita" nota={`${fmtNum(haDia, 0)} ha/dia · ${sc(haDia * (area ? producao / area : 0))}/dia na média · ${area && haDia ? fmtNum(area / haDia, 0) : '–'} dias de máquina`}>
+        <Bloco n={2} cor="#3c8f25" titulo="Colheita" nota="Ritmo das colhedoras com a eficiência; sacas pela estimativa média dos pivôs na simulação.">
+          <Destaques cor="#3c8f25" itens={[
+            [fmtNum(haDia, 0), 'ha/dia', 'área colhida'],
+            [fmtNum(Math.round(haDia * (area ? producao / area : 0)), 0), 'sc/dia', 'na média'],
+            [area && haDia ? fmtNum(Math.ceil(area / haDia), 0) : '–', 'dias', 'de máquina'],
+          ]} />
           <Linha rotulo="Início geral" nota="se o ciclo ficar em branco"><input type="date" style={campo} value={col.inicio || ''} onChange={(e) => setColheita('inicio', e.target.value || null)} /></Linha>
           <Linha rotulo="Ciclo" nota="plantio → colheita"><Num valor={col.ciclo} sufixo="dias" aoMudar={(v) => setColheita('ciclo', v)} /></Linha>
           <Linha rotulo="Colhedoras"><Num valor={col.colhedoras} aoMudar={(v) => setColheita('colhedoras', v)} /></Linha>
