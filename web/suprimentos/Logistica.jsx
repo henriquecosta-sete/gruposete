@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtHora, fmtNum, estiloAba } from '../comum';
 import { Kpi, Painel, BarraAndamento } from '../ui';
 import { JanelaDetalheDireto } from './PedidoDireto';
-import GestaoPedidos from './GestaoPedidos';
+import GestaoPedidos, { entraPedido } from './GestaoPedidos';
 import { sup, postar, urlSup, temPerm, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, ObsItem, ObsSolicitacao } from './base';
 
 /**
@@ -356,6 +356,9 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar, avisoInicia
   // a lista dos pedidos (todos, com a etapa e a NF) vem primeiro; recebimento, CD e romaneios só com Recebimento e envio · Ver
   const veLog = temPerm(eu, 'recebimento.ver');
   const [aba, setAba] = useState('pedidos');
+  const [listaPed, setListaPed] = useState(null); // todos os pedidos (guias Todos, Sem NF, Serviços, Cancelados)
+  const carregarPed = () => sup('/gestao-pedidos').then((r) => setListaPed(r.pedidos)).catch((e) => setErro(e.message));
+  useEffect(() => { carregarPed(); }, []);
   const [busca, setBusca] = useState('');
   const [conferir, setConferir] = useState(null);
   const [romaneio, setRomaneio] = useState(null);
@@ -372,7 +375,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar, avisoInicia
 
   const carregar = () => sup('/logistica').then(setDados).catch((e) => setErro(e.message));
   useEffect(() => { if (veLog) carregar(); }, []);
-  const mudou = () => { if (veLog) carregar(); if (aoMudar) aoMudar(); };
+  const mudou = () => { carregarPed(); if (veLog) carregar(); if (aoMudar) aoMudar(); };
 
   const t = busca.trim().toLowerCase();
   const casa = (...campos) => !t || campos.join(' ').toLowerCase().includes(t);
@@ -400,14 +403,21 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar, avisoInicia
   const nDiverg = pedidos.reduce((n, p) => n + p.recebimentos.reduce((m, r) => m + r.itens.filter((i) => i.divergencia !== 'ok').length, 0), 0)
     + (dados?.envios || []).reduce((n, e) => n + (e.itens || []).filter((i) => i.divergencia && i.divergencia !== 'ok').length, 0);
 
-  const abas = [['pedidos', 'Pedidos'], ...(veLog ? [['receber', `A receber${dados ? ` (${aReceber.length})` : ''}`], ['almox', `No CD${dados ? ` (${grupos.length})` : ''}`],
-    ['transito', `Em trânsito${dados ? ` (${transito.length})` : ''}`], ['entregues', 'Romaneios entregues']] : [])];
+  // uma linha só de guias: as da lista de pedidos (Todos, Sem NF, Serviços, Cancelados) e as da logística
+  const nPed = (f) => (listaPed ? ` (${listaPed.filter((p) => entraPedido(p, f)).length})` : '');
+  const GUIAS_PEDIDO = ['pedidos', 'sem_nf', 'servico', 'cancelado'];
+  const abas = [['pedidos', `Todos${nPed('todos')}`], ['sem_nf', `Sem NF${nPed('sem_nf')}`],
+    ...(veLog ? [['receber', `A receber${dados ? ` (${aReceber.length})` : ''}`], ['almox', `No CD${dados ? ` (${grupos.length})` : ''}`],
+      ['transito', `Em trânsito${dados ? ` (${transito.length})` : ''}`], ['entregues', 'Entregues']] : []),
+    ['servico', `Serviços${nPed('servico')}`], ['cancelado', `Cancelados${nPed('cancelado')}`]];
   const seletor = abas.length > 1 && (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
       {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
     </div>
   );
-  if (aba === 'pedidos') return <>{seletor}<GestaoPedidos cadastros={cadastros} eu={eu} aoAbrir={aoAbrir} aoMudar={mudou} avisoInicial={avisoInicial} /></>;
+  if (GUIAS_PEDIDO.includes(aba)) {
+    return <>{seletor}<GestaoPedidos key={aba} lista={listaPed} erroLista={listaPed ? '' : erro} filtro={aba === 'pedidos' ? 'todos' : aba} cadastros={cadastros} eu={eu} aoAbrir={aoAbrir} aoRecarregar={mudou} avisoInicial={aba === 'pedidos' ? avisoInicial : ''} /></>;
+  }
   if (!dados) return <>{seletor}<Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel></>;
 
   const linkDireto = (p) => <button type="button" title="Abrir o pedido direto" onClick={() => setDireto(p.id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit', textDecoration: 'underline' }}>{p.codigo}</button>;
