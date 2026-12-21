@@ -82,7 +82,8 @@ function lerComercial(json) {
 /**
  * Vencimentos do DOL na B3 (R$ por US$ 1), do mais próximo ao mais distante; vencimento já passado fica de fora.
  * ultimo: último negócio do dia (null sem negócio); ajuste_anterior: preço de ajuste do pregão anterior (o que a
- * sincronização grava para os contratos); variacao_pct: último × ajuste anterior.
+ * sincronização grava para os contratos); variacao_pct: último × ajuste anterior. bruto: os preços como a B3 manda
+ * (R$ por US$ 1.000); original: o registro da B3 sem mexer.
  */
 function lerFuturos(json, hoje) {
   const lista = [];
@@ -99,6 +100,13 @@ function lerFuturos(json, hoje) {
       compra: milhar(s?.buyOffer?.price), venda: milhar(s?.sellOffer?.price),
       abertura: milhar(q.opngPric), minima: milhar(q.minPric), maxima: milhar(q.maxPric),
       contratos: num(r.traddCtrctsQty), em_aberto: num(r.opnCtrcts),
+      // como a B3 manda (pontos = R$ por US$ 1.000), para o quadro "Dólar BMF"
+      bruto: {
+        ultimo: num(q.curPrc), ajuste_anterior: num(q.prvsDayAdjstmntPric), abertura: num(q.opngPric), minima: num(q.minPric),
+        maxima: num(q.maxPric), media: num(q.avrgPric), compra: num(s?.buyOffer?.price), venda: num(s?.sellOffer?.price),
+        limite_inferior: num(q.bottomLmtPric), limite_superior: num(q.topLmtPric),
+      },
+      original: s,
     });
   }
   if (!lista.length) throw new Error('a B3 não devolveu cotações do dólar futuro');

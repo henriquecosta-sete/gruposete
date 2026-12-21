@@ -28,6 +28,9 @@ test('dólar futuro: R$ por US$ 1, do vencimento mais próximo, sem vencidos nem
   assert.equal(fev.variacao_pct, 0.17);
   assert.equal(fev.compra, 5.708);
   assert.equal(fev.contratos, 2080);
+  assert.equal(fev.bruto.ultimo, 5711);
+  assert.equal(fev.bruto.ajuste_anterior, 5701.03);
+  assert.equal(fev.original.symb, 'DOLG27');
   assert.throws(() => lerFuturos({ Scty: [] }, '2026-12-21'), /dólar futuro/);
 });
 
