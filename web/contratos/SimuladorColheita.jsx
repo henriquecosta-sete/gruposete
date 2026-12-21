@@ -18,15 +18,15 @@ const GARGALO = {
 };
 const CORES_ALG = ['#1f6fb2', '#b3261e', '#6b3fa0', '#0f766e', '#a16207', '#be185d'];
 
-const campo = {
+export const campo = {
   boxSizing: 'border-box', height: 38, width: '100%', padding: '0 10px', borderRadius: 8, border: `1px solid ${COR.borda}`,
   fontSize: 14, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', background: '#fff', color: COR.texto,
 };
-const thT = { ...s.th, whiteSpace: 'normal', verticalAlign: 'bottom', padding: '8px 8px', lineHeight: 1.3 };
-const td = { ...s.td, padding: '7px 8px' };
-const tdM = { ...td, verticalAlign: 'middle' }; // linha com campos: texto e campos centralizados na altura
-const caixa = { background: '#f8faf8', border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '14px 16px' };
-const rotCaixa = { fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 };
+export const thT = { ...s.th, whiteSpace: 'normal', verticalAlign: 'bottom', padding: '8px 8px', lineHeight: 1.3 };
+export const td = { ...s.td, padding: '7px 8px' };
+export const tdM = { ...td, verticalAlign: 'middle' }; // linha com campos: texto e campos centralizados na altura
+export const caixa = { background: '#f8faf8', border: `1px solid ${COR.borda}`, borderRadius: 12, padding: '14px 16px' };
+export const rotCaixa = { fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 };
 const t1 = (kg) => `${fmtNum((Number(kg) || 0) / 1000, 1)} t`;
 const ro = (n) => fmtNum(Math.round(Number(n) || 0), 0);
 const pctTxt = (v) => (v == null ? '–' : `${fmtNum(v * 100, 0)}%`);
@@ -36,7 +36,7 @@ const diaSemana = (d) => DIAS_SEMANA[new Date(`${d}T12:00:00Z`).getUTCDay()];
 const novaId = () => `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
 /** Número digitado (vírgula ou ponto); grava ao sair do campo. */
-function Num({ valor, aoMudar, casas = 0, placeholder = '', sufixo = null, largura }) {
+export function Num({ valor, aoMudar, casas = 0, placeholder = '', sufixo = null, largura }) {
   const [v, setV] = useState(valor == null ? '' : String(valor).replace('.', ','));
   useEffect(() => { setV(valor == null ? '' : String(valor).replace('.', ',')); }, [valor]);
   const salvar = () => {
@@ -54,7 +54,7 @@ function Num({ valor, aoMudar, casas = 0, placeholder = '', sufixo = null, largu
   );
 }
 
-function Linha({ rotulo, children, nota }) {
+export function Linha({ rotulo, children, nota }) {
   return (
     <label style={{ display: 'grid', gridTemplateColumns: '1fr 150px', alignItems: 'center', gap: 10, marginBottom: 8, fontSize: 13 }}>
       <span>{rotulo}{nota && <span style={{ display: 'block', fontSize: 11, color: COR.suave }}>{nota}</span>}</span>
@@ -63,7 +63,7 @@ function Linha({ rotulo, children, nota }) {
   );
 }
 
-function Resultado({ rotulo, valor, nota, cor }) {
+export function Resultado({ rotulo, valor, nota, cor }) {
   return (
     <div style={{ ...caixa, background: '#fff', padding: '12px 14px' }}>
       <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: COR.suave }}>{rotulo}</div>
@@ -172,7 +172,7 @@ function Metas({ metas, dim, setMeta, tirarMeta, aplicar }) {
 }
 
 /** Bloco numerado da simulação. */
-function Bloco({ n, titulo, cor, nota, acoes, children }) {
+export function Bloco({ n, titulo, cor, nota, acoes, children }) {
   return (
     <section style={{ ...s.painel, padding: '18px 22px', marginBottom: 14 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -191,7 +191,7 @@ function Bloco({ n, titulo, cor, nota, acoes, children }) {
 }
 
 /** Data de um pivô: a informada (preta) ou a calculada (cinza, com a origem); ✕ volta à calculada. */
-function CampoData({ informada, calculada, origem, aoMudar }) {
+export function CampoData({ informada, calculada, origem, aoMudar }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
       <input type="date" style={{ ...campo, width: 150, color: informada ? COR.texto : COR.suave, fontStyle: informada ? 'normal' : 'italic' }}

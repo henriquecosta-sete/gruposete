@@ -569,6 +569,18 @@ function criarRepo({ query, dialeto = 'postgres' }) {
       ${upsertSql('safra_id', ['config', 'atualizado_em', 'atualizado_por'])}`, [Number(safraId), JSON.stringify(config), agoraISO(), quemDe(usuario)]);
   }
 
+  /** Simulação dos grãos: configuração gravada da safra e cultura (objeto) ou null. */
+  async function graosSimulador(safraId, culturaId) {
+    const r = await q('SELECT config, atualizado_em, atualizado_por FROM sscrop_graos_simulador WHERE safra_id = ? AND cultura_id = ?', [Number(safraId), Number(culturaId)]);
+    if (!r.length) return null;
+    try { return { config: JSON.parse(r[0].config), atualizado_em: r[0].atualizado_em, atualizado_por: r[0].atualizado_por }; } catch { return null; }
+  }
+
+  async function salvarGraosSimulador(safraId, culturaId, config, usuario) {
+    await q(`INSERT INTO sscrop_graos_simulador (safra_id, cultura_id, config, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?, ?)
+      ${upsertSql('safra_id, cultura_id', ['config', 'atualizado_em', 'atualizado_por'])}`, [Number(safraId), Number(culturaId), JSON.stringify(config), agoraISO(), quemDe(usuario)]);
+  }
+
   /**
    * Plantio do algodão de cada talhão na SSCrop (primeira data e variedades) → { talhao_id: { data, variedade } }. Só os
    * plantios de variedade de algodão: o milheto, a crotalária e o capim plantados no mesmo talhão não contam.
@@ -990,7 +1002,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
     financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,
     reclassificacoes, parcelasDosLancamentos, confirmarSafra, desfazerConfirmacao, desfazerPorAutor,
-    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoSimulador, salvarAlgodaoSimulador, algodaoDestinos, algodaoPlantios, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
+    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoSimulador, salvarAlgodaoSimulador, graosSimulador, salvarGraosSimulador, algodaoDestinos, algodaoPlantios, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
     desfazerContratosMes, contratosDistribuicao, salvarContratoDistribuicao, comprasFixadas, salvarCompraFixada, excluirCompraFixada,
   };
 }

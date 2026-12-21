@@ -4,6 +4,7 @@ import { Kpi, Painel, TopoTela, SeletorMultiplo, BarraAndamento, useSincronizaca
 import GestaoAlgodao from './GestaoAlgodao';
 import SimuladorColheita from './SimuladorColheita';
 import CotacaoDolar from './CotacaoDolar';
+import SimuladorGraos from './SimuladorGraos';
 
 /**
  * Contratos de venda (SSCrop): quanto foi vendido, entregue e falta entregar, por produto e por contrato, e como
@@ -30,9 +31,9 @@ const qtd = (v, unidade) => (v != null && unidade === 't' ? (
 ) : qtdTexto(v, unidade));
 
 /** Abas da tela: os contratos de venda, a gestão do algodão (?aba=algodao), a simulação da colheita (?aba=simulacao)
- * e a cotação do dólar (?aba=dolar). */
+ * a simulação dos grãos (?aba=graos) e a cotação do dólar (?aba=dolar). */
 export default function Contratos() {
-  const [aba, setAba] = useState(() => (['algodao', 'simulacao', 'dolar'].includes(naUrl().get('aba')) ? naUrl().get('aba') : 'contratos'));
+  const [aba, setAba] = useState(() => (['algodao', 'simulacao', 'graos', 'dolar'].includes(naUrl().get('aba')) ? naUrl().get('aba') : 'contratos'));
   const trocar = (nova) => {
     setAba(nova);
     const u = new URL(window.location.href);
@@ -44,11 +45,13 @@ export default function Contratos() {
       <button type="button" style={estiloAba(aba === 'contratos')} onClick={() => trocar('contratos')}>Contratos de venda</button>
       <button type="button" style={estiloAba(aba === 'algodao')} onClick={() => trocar('algodao')}>Gestão do algodão</button>
       <button type="button" style={estiloAba(aba === 'simulacao')} onClick={() => trocar('simulacao')}>Simulação da colheita</button>
+      <button type="button" style={estiloAba(aba === 'graos')} onClick={() => trocar('graos')}>Simulação dos grãos</button>
       <button type="button" style={estiloAba(aba === 'dolar')} onClick={() => trocar('dolar')}>Cotação do dólar</button>
     </div>
   );
   if (aba === 'simulacao') return <PaginaAlgodao abas={abas} simulacao />;
   if (aba === 'dolar') return <PaginaDolar abas={abas} />;
+  if (aba === 'graos') return <PaginaGraos abas={abas} />;
   return aba === 'algodao' ? <PaginaAlgodao abas={abas} /> : <ContratosVenda abas={abas} />;
 }
 
@@ -59,6 +62,17 @@ function PaginaAlgodao({ abas, simulacao = false }) {
       <TopoTela titulo="Contratos de venda" descricao="Contratos × área × produtividade e o casamento das entregas com as compras" sync={sync} />
       {abas}
       {simulacao ? <SimuladorColheita /> : <GestaoAlgodao />}
+    </div>
+  );
+}
+
+function PaginaGraos({ abas }) {
+  const sync = useSincronizacao();
+  return (
+    <div style={s.pagina}>
+      <TopoTela titulo="Contratos de venda" descricao="Simulação da colheita dos grãos: talhões, máquinas, transporte, armazéns e contratos" sync={sync} />
+      {abas}
+      <SimuladorGraos />
     </div>
   );
 }

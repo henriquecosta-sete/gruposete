@@ -968,3 +968,14 @@ CREATE TABLE IF NOT EXISTS auditoria_classificacoes (
   criado_em            VARCHAR(30)   NOT NULL,
   criado_por           VARCHAR(255)
 ) DEFAULT CHARSET = utf8mb4;
+
+-- Contratos › Simulação dos grãos: configuração por safra e cultura em JSON (colheita, transporte, armazéns,
+-- estimativa sc/ha e datas dos talhões, prazo de entrega e recebimento dos contratos). Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_graos_simulador (
+  safra_id           BIGINT        NOT NULL,
+  cultura_id         BIGINT        NOT NULL,
+  config             TEXT          NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255),
+  PRIMARY KEY (safra_id, cultura_id)
+) DEFAULT CHARSET = utf8mb4;

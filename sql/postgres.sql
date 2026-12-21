@@ -1024,3 +1024,14 @@ ALTER TABLE sup_cotacao_precos ADD COLUMN IF NOT EXISTS preco_cheio NUMERIC(18,6
 ALTER TABLE sup_pedido_itens ADD COLUMN IF NOT EXISTS preco_cheio NUMERIC(18,6);
 -- solicitação de serviço: horas da máquina (horímetro) no pedido do serviço
 ALTER TABLE sup_solicitacoes ADD COLUMN IF NOT EXISTS horimetro NUMERIC(14,1);
+
+-- Contratos › Simulação dos grãos: configuração por safra e cultura em JSON (colheita, transporte, armazéns,
+-- estimativa sc/ha e datas dos talhões, prazo de entrega e recebimento dos contratos). Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_graos_simulador (
+  safra_id           BIGINT        NOT NULL,
+  cultura_id         BIGINT        NOT NULL,
+  config             TEXT          NOT NULL,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255),
+  PRIMARY KEY (safra_id, cultura_id)
+);
