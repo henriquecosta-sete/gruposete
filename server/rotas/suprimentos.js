@@ -342,7 +342,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       const ps = peds.filter((p) => p.solicitacao_id === s.id);
       const ativos = ps.filter((p) => !['reprovado', 'cancelado'].includes(p.status));
       return { id: s.id, numero: F.numeroFmt('SC', s.numero), status: s.status, etapa: F.etapaDe(s, cot, ps), tipo: s.tipo, prioridade: s.prioridade,
-        devolvida: s.status === 'rascunho' && Boolean(s.motivo), solicitante: s.solicitante, solicitante_id: s.solicitante_id, aprovador_sol_id: porId.get(s.solicitante_id)?.aprovador_sol_id || null, comprador_id: s.comprador_id || null, comprador: s.comprador || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
+        devolvida: s.status === 'rascunho' && Boolean(s.motivo), solicitante: s.solicitante, solicitante_id: s.solicitante_id, aprovador_sol_id: porId.get(s.solicitante_id)?.aprovador_sol_id || null, comprador_id: s.comprador_id || null, comprador: s.comprador || null, aprovador: s.aprovador || null, aprovado_em: s.aprovado_em || null, enviado_em: s.enviado_em || null, n_itens: Number(s.n_itens) || 0, necessidade_em: s.necessidade_em, criado_em: s.criado_em,
         desde: desde.get(s.id) || s.criado_em, imobilizado: [s.imobilizado_codigo, s.imobilizado_descricao].filter(Boolean).join(' · ') || null, cotacao: cot ? F.numeroFmt('CT', cot.numero) : null,
         pedidos: ativos.map((p) => ({ numero: F.numeroFmt('PC', p.numero), fornecedor: p.fornecedor, status: p.status, valor_brl: Number(p.valor_brl) || 0, aprovador_atual_id: p.aprovador_atual_id || null })),
         valor_brl: ativos.reduce((t, p) => t + (Number(p.valor_brl) || 0), 0) };
@@ -355,6 +355,27 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     // sem "Ver" das solicitações: só as que são dela ou estão com ela (aprovar, corrigir)
     const cards = (await montarCards(req.sup)).filter((c) => F.pode(req.sup, 'solicitacoes', 'ver') || c.acao || c.solicitante_id === req.sup.id);
     res.json({ cards, etapas: F.ETAPAS, usuario: { ...req.sup, papeis: [...F.papeisDe(req.sup)], permissoes: [...F.permissoesDe(req.sup)] } });
+  }));
+
+  /**
+   * Lista geral: todas as solicitações e todos os pedidos, em linhas. Solicitações com a mesma regra do painel.
+   * Pedidos: quem vê as solicitações, compra, aprova pedido ou mexe com pedido direto/NF/recebimento vê todos;
+   * os outros, só os pedidos das solicitações que já enxergam.
+   */
+  const veTodosPedidos = (u) => F.pode(u, 'solicitacoes', 'ver') || F.tem(u, 'comprador') || F.tem(u, 'aprovador_pedido') || autorizado(u, VER_DIRETOS);
+  async function listaGeral(u) {
+    const cards = (await montarCards(u)).filter((c) => F.pode(u, 'solicitacoes', 'ver') || c.acao || c.solicitante_id === u.id);
+    const minhas = new Set(cards.map((c) => c.id));
+    const todos = veTodosPedidos(u);
+    const pedidos = (await repo.pedidos.lista()).filter((p) => todos || (p.solicitacao_id && minhas.has(p.solicitacao_id)))
+      .map((p) => ({ ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: p.sol_numero ? F.numeroFmt('SC', p.sol_numero) : null, direto: Boolean(Number(p.direto)) }));
+    return { solicitacoes: cards.map((c) => ({ ...c, status_nome: STATUS_SOL_NOME[c.status] || c.status })), pedidos };
+  }
+  router.get('/sup/lista', logado(async (req, res) => res.json(await listaGeral(req.sup))));
+  router.get('/sup/lista/pedidos/:id/itens', logado(async (req, res) => {
+    const p = (await listaGeral(req.sup)).pedidos.find((x) => String(x.id) === String(req.params.id));
+    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    return res.json({ itens: await repo.pedidos.itens(p.id) });
   }));
 
   /** Etapas que chegaram para o usuário (sino do portal): as mais urgentes e antigas primeiro. */

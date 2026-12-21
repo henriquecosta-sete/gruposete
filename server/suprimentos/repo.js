@@ -353,6 +353,17 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_usuarios sa ON sa.id = s.aprovado_por LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave
       LEFT JOIN sup_usuarios fc ON fc.id = p.fazenda_confirmador_id LEFT JOIN sup_usuarios fi ON fi.id = p.fazenda_informado_por
       WHERE p.status IN ('aprovado', 'faturado') ORDER BY p.aprovado_em DESC`),
+    /** Todos os pedidos (do fluxo e diretos, qualquer situação) para a lista geral, com pessoas, solicitação e nota. */
+    lista: () => q(`SELECT p.id, p.numero, p.solicitacao_id, p.direto, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status,
+        p.criado_em, p.aprovado_em, p.nota_chave, p.nota_em, p.prazo_entrega_dias, p.condicao_pagamento, p.frete, p.valor_frete, p.valor_desconto,
+        p.motivo, p.observacao, COALESCE(p.tipo, s.tipo) AS tipo, COALESCE(p.imobilizado_codigo, s.imobilizado_codigo) AS imobilizado_codigo,
+        COALESCE(p.imobilizado_descricao, s.imobilizado_descricao) AS imobilizado_descricao,
+        c.nome AS comprador, a.nome AS aprovador, aa.nome AS aprovador_atual, r.nome AS responsavel, s.numero AS sol_numero, u.nome AS solicitante,
+        n.numero AS nota_numero, n.serie AS nota_serie, n.emissao AS nota_emissao, n.valor_total AS nota_valor
+      FROM sup_pedidos p LEFT JOIN sup_solicitacoes s ON s.id = p.solicitacao_id LEFT JOIN sup_usuarios c ON c.id = p.criado_por
+      LEFT JOIN sup_usuarios a ON a.id = p.aprovado_por LEFT JOIN sup_usuarios aa ON aa.id = p.aprovador_atual_id
+      LEFT JOIN sup_usuarios u ON u.id = s.solicitante_id LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id
+      LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave ORDER BY p.numero DESC`),
     itens: (id) => q('SELECT * FROM sup_pedido_itens WHERE pedido_id = ? ORDER BY ordem', [id]),
     itensDe: (ids) => (ids.length ? q(`SELECT * FROM sup_pedido_itens WHERE pedido_id IN (${ids.map(() => '?').join(', ')}) ORDER BY pedido_id, ordem`, ids) : Promise.resolve([])),
     criar: async (p, itens) => {

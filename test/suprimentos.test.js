@@ -1190,6 +1190,22 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.deepEqual([drj.solicitacao.status, drj.acoes.aprovar], ['em_aprovacao', true]);
     // com pedido gerado (serviço com pedido em aprovação/aprovado), não rejeita
     assert.equal((await chamar('rej', 'POST', `/solicitacoes/${svId}/acao`, { acao: 'rejeitar', comentario: 'x' })).status, 409);
+
+    // lista geral: o administrador vê tudo; o solicitante, as dele e os pedidos delas; sem acesso, nada
+    const lAdm = (await chamar('adm', 'GET', '/lista')).corpo;
+    assert.equal(lAdm.solicitacoes.length, (await chamar('adm', 'GET', '/painel')).corpo.cards.length);
+    const lPs = lAdm.pedidos.find((p) => p.id === ps.corpo.id);
+    assert.deepEqual([lPs.fornecedor, lPs.direto, lPs.status, /^SC-/.test(lPs.solicitacao), /^PC-/.test(lPs.codigo)], ['Oficina X', false, 'aprovado', true, true]);
+    assert.equal(lAdm.solicitacoes.find((c) => c.id === rjId).status_nome, 'Em aprovação');
+    const lSol = (await chamar('sol', 'GET', '/lista')).corpo;
+    assert.ok(lSol.solicitacoes.every((c) => c.solicitante === 'sol@x.com' || c.acao));
+    assert.ok(lSol.pedidos.some((p) => p.id === ps.corpo.id));
+    const itPs = await chamar('sol', 'GET', `/lista/pedidos/${ps.corpo.id}/itens`);
+    assert.equal(itPs.status, 200);
+    assert.equal(itPs.corpo.itens.length, 1);
+    const lRej = (await chamar('rej', 'GET', '/lista')).corpo;
+    assert.deepEqual([lRej.solicitacoes.length, lRej.pedidos.length], [0, 0]);
+    assert.equal((await chamar('rej', 'GET', `/lista/pedidos/${ps.corpo.id}/itens`)).status, 404);
   } finally {
     srv.close();
     await db.close();
