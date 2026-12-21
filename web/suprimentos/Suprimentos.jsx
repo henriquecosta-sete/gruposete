@@ -4,8 +4,6 @@ import { Kpi, Painel, TopoTela, useSincronizacao, naUrl } from '../ui';
 import { sup, postar, temPerm, entrada, rotulo, botaoPeq, TIPO_NOME, EtiquetaPrioridade } from './base';
 import Formulario from './Formulario';
 import Detalhe from './Detalhe';
-import PedidosAprovados from './PedidosAprovados';
-import PedidosDiretos from './PedidosDiretos';
 import Logistica from './Logistica';
 import ListaGeral from './ListaGeral';
 import JanelaPedidoDireto from './PedidoDireto';
@@ -93,7 +91,7 @@ export default function Suprimentos() {
   const [cad, setCad] = useState(null);
   const [painel, setPainel] = useState(null);
   // (a aba Usuários virou a tela Usuários do menu principal: web/usuarios/)
-  const [aba, setAba] = useState(() => { const a = naUrl().get('aba'); return a && a !== 'usuarios' ? a : 'fluxo'; });
+  const [aba, setAba] = useState(() => { const a = naUrl().get('aba'); if (a === 'aprovados' || a === 'diretos') return 'logistica'; return a && a !== 'usuarios' ? a : 'fluxo'; });
   const [aberta, setAberta] = useState(() => naUrl().get('sol') || null);
   const [editando, setEditando] = useState(null);
   const [busca, setBusca] = useState('');
@@ -159,18 +157,15 @@ export default function Suprimentos() {
         {pode('solicitacoes.incluir') && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
         {pode('pedido_direto.incluir') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
         <button type="button" style={estiloAba(aba === 'lista')} title="Todas as solicitações e todos os pedidos, em lista" onClick={() => { setAba('lista'); setAberta(null); setEditando(null); }}>Lista geral</button>
-        {pode('pedidos_aprovados.ver') && <button type="button" style={estiloAba(aba === 'aprovados')} onClick={() => { setAba('aprovados'); setAberta(null); setEditando(null); }}>Pedidos aprovados · NF{semNf ? ` (${semNf} sem NF)` : ''}</button>}
-        {verDiretos && <button type="button" style={estiloAba(aba === 'diretos')} onClick={() => { setAba('diretos'); setAberta(null); setEditando(null); }}>Pedidos diretos</button>}
-        {pode('recebimento.ver') && <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio{nLog ? ` (${nLog})` : ''}</button>}
+        {verDiretos && <button type="button" style={estiloAba(aba === 'logistica')} title="Todos os pedidos aprovados (com solicitação e diretos), a nota fiscal, o recebimento no CD e o envio ao destino"
+          onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Pedidos · recebimento e envio{semNf || nLog ? ` (${[semNf && `${semNf} sem NF`, nLog && `${nLog} na logística`].filter(Boolean).join(' · ')})` : ''}</button>}
       </div>
 
       {aba === 'lista' && <ListaGeral aoAbrir={(id) => abrir(id)} />}
-      {aba === 'diretos' && verDiretos && <PedidosDiretos cadastros={cad} eu={eu} />}
-      {aba === 'logistica' && pode('recebimento.ver') && <Logistica eu={eu} cadastros={cad} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
-      {aba === 'aprovados' && pode('pedidos_aprovados.ver') && <PedidosAprovados key={novoDireto?.n || 0} cadastros={cad} eu={eu} avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''}
+      {aba === 'logistica' && verDiretos && <Logistica key={novoDireto?.n || 0} eu={eu} cadastros={cad} avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''}
         aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {direto && <JanelaPedidoDireto cadastros={cad} aoFechar={() => setDireto(false)}
-        aoCriar={(r) => { setDireto(false); setNovoDireto({ codigo: r.codigo, n: Date.now() }); setAba('aprovados'); setAberta(null); setEditando(null); setRecarga((x) => x + 1); }} />}
+        aoCriar={(r) => { setDireto(false); setNovoDireto({ codigo: r.codigo, n: Date.now() }); setAba('logistica'); setAberta(null); setEditando(null); setRecarga((x) => x + 1); }} />}
       {((aba === 'nova' && pode('solicitacoes.incluir')) || editando) && (
         <Formulario cadastros={cad} inicial={editando} aoCancelar={() => { setEditando(null); setAba('fluxo'); }}
           aoSalvar={(id) => { setEditando(null); setAba('fluxo'); setAberta(id); setRecarga((r) => r + 1); }} />
@@ -185,7 +180,7 @@ export default function Suprimentos() {
             <Kpi rotulo="Aguardando você" valor={pendentes.length} icone="sino" nota={pendentes.length ? 'clique em “Minhas pendências”' : 'nada pendente'} />
             <Kpi rotulo="Pedidos em aprovação" valor={abertos.filter((c) => c.etapa === 'aprovacao_pedido').length} icone="relogio"
               nota={fmtMoeda(abertos.filter((c) => c.etapa === 'aprovacao_pedido').reduce((t, c) => t + c.valor_brl, 0), 'R$', { compacto: true })} />
-            {pode('pedidos_aprovados.ver') && <div role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => setAba('aprovados')} onKeyDown={(e) => { if (e.key === 'Enter') setAba('aprovados'); }}>
+            {pode('pedidos_aprovados.ver') && <div role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={() => setAba('logistica')} onKeyDown={(e) => { if (e.key === 'Enter') setAba('logistica'); }}>
               <Kpi rotulo="Pedidos aprovados sem NF" valor={semNf} icone="caminhao" nota="clique para buscar a nota" />
             </div>}
           </div>

@@ -1,7 +1,7 @@
 import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum, estiloAba } from '../comum';
 import { Painel } from '../ui';
-import { sup, entrada, TIPO_NOME, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, STATUS_SOL } from './base';
+import { sup, entrada, TIPO_NOME, Etiqueta, EtiquetaPrioridade, EtiquetaStatus, STATUS_PEDIDO, STATUS_SOL } from './base';
 
 /**
  * Lista geral: todas as solicitações e todos os pedidos, uma linha cada.
@@ -15,6 +15,10 @@ const linha = { cursor: 'pointer' };
 const pequeno = { fontSize: 12, color: COR.suave };
 const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const maquina = (cod, desc) => [cod, desc].filter(Boolean).join(' · ');
+/** Peças (estoque, aplicação direta) ou serviço. */
+const Categoria = ({ tipo }) => (tipo === 'servico'
+  ? <Etiqueta texto="Serviço" cor="#6b3fa0" fundo="#f1e8fb" />
+  : <Etiqueta texto="Peças" cor="#2853a8" fundo="#e6efff" />);
 
 export default function ListaGeral({ aoAbrir }) {
   const [dados, setDados] = useState(null);
@@ -31,7 +35,7 @@ export default function ListaGeral({ aoAbrir }) {
     const t = norm(busca.trim());
     return (dados?.solicitacoes || []).filter((c) => (!status || c.status === status)
       && (!t || norm([c.numero, c.solicitante, c.comprador, c.aprovador, c.cotacao, c.imobilizado, TIPO_NOME[c.tipo],
-        ...c.pedidos.flatMap((p) => [p.numero, p.fornecedor])].join(' ')).includes(t)))
+        c.tipo === 'servico' ? 'servico' : 'pecas', ...c.pedidos.flatMap((p) => [p.numero, p.fornecedor])].join(' ')).includes(t)))
       .sort((a, b) => String(b.numero).localeCompare(String(a.numero), 'pt-BR', { numeric: true }));
   }, [dados, busca, status]);
 
@@ -39,7 +43,7 @@ export default function ListaGeral({ aoAbrir }) {
     const t = norm(busca.trim());
     return (dados?.pedidos || []).filter((p) => (!status || p.status === status)
       && (!t || norm([p.codigo, p.solicitacao, p.fornecedor, p.documento, p.comprador, p.solicitante, p.responsavel, p.aprovador,
-        p.nota_numero, p.imobilizado_codigo, p.imobilizado_descricao, p.direto ? 'direto' : ''].join(' ')).includes(t)));
+        p.nota_numero, p.imobilizado_codigo, p.imobilizado_descricao, p.direto ? 'direto' : 'normal', p.tipo === 'servico' ? 'servico' : 'pecas'].join(' ')).includes(t)));
   }, [dados, busca, status]);
 
   if (erro) return <div style={s.erro}>{erro}</div>;
@@ -78,7 +82,7 @@ function TabelaSolicitacoes({ lista, aoAbrir }) {
       <table style={s.tabela}>
         <thead>
           <tr>
-            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Prioridade</th><th style={th}>Tipo</th><th style={th}>Solicitante</th>
+            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Prioridade</th><th style={th}>Peças / serviço</th><th style={th}>Solicitante</th>
             <th style={th}>Criada</th><th style={th}>Necessária até</th><th style={th}>Aprovada por</th><th style={th}>Comprador</th>
             <th style={th}>Cotação</th><th style={th}>Pedidos</th><th style={{ ...th, textAlign: 'right' }}>Itens</th><th style={{ ...th, textAlign: 'right' }}>Valor (R$)</th>
           </tr>
@@ -96,7 +100,7 @@ function TabelaSolicitacoes({ lista, aoAbrir }) {
                 {c.acao && <div style={{ ...pequeno, color: '#9a5800', fontWeight: 700 }}>com você: {c.acao}</div>}
               </td>
               <td style={td}><EtiquetaPrioridade p={c.prioridade} /></td>
-              <td style={td}>{TIPO_NOME[c.tipo] || c.tipo}</td>
+              <td style={td}><Categoria tipo={c.tipo} />{c.tipo !== 'servico' && <div style={pequeno}>{TIPO_NOME[c.tipo] || c.tipo}</div>}</td>
               <td style={td}>{c.solicitante || '–'}</td>
               <td style={td}>{fmtData(c.criado_em)}</td>
               <td style={td}>{fmtData(c.necessidade_em)}</td>
@@ -118,13 +122,13 @@ function TabelaSolicitacoes({ lista, aoAbrir }) {
 
 function TabelaPedidos({ lista, aberto, setAberto, aoAbrir }) {
   if (!lista.length) return <div style={{ ...s.aviso, padding: 16 }}>Nenhum pedido com esse filtro.</div>;
-  const colunas = 11;
+  const colunas = 13;
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={s.tabela}>
         <thead>
           <tr>
-            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Origem</th><th style={th}>Fornecedor</th><th style={th}>Comprador</th>
+            <th style={th}>Nº</th><th style={th}>Situação</th><th style={th}>Pedido</th><th style={th}>Peças / serviço</th><th style={th}>Solicitação</th><th style={th}>Fornecedor</th><th style={th}>Comprador</th>
             <th style={th}>Criado</th><th style={th}>Aprovado</th><th style={th}>Nota fiscal</th><th style={th}>Prazo</th>
             <th style={{ ...th, textAlign: 'right' }}>Valor</th><th style={{ ...th, textAlign: 'right' }}>Em R$</th>
           </tr>
@@ -140,7 +144,9 @@ function TabelaPedidos({ lista, aberto, setAberto, aoAbrir }) {
                     <EtiquetaStatus st={p.status} mapa={STATUS_PEDIDO} />
                     {p.status === 'em_aprovacao' && p.aprovador_atual && <div style={pequeno}>com {p.aprovador_atual}</div>}
                   </td>
-                  <td style={td}>{p.direto ? <span style={{ fontWeight: 700 }}>Pedido direto</span> : (p.solicitacao || '–')}
+                  <td style={td}>{p.direto ? <Etiqueta texto="Direto" cor="#6b3fa0" fundo="#f1e8fb" /> : <Etiqueta texto="Normal" cor="#2853a8" fundo="#e6efff" />}</td>
+                  <td style={td}><Categoria tipo={p.tipo} /></td>
+                  <td style={td}>{p.direto ? '–' : (p.solicitacao || '–')}
                     {p.solicitante && <div style={pequeno}>{p.solicitante}</div>}
                   </td>
                   <td style={td}>{p.fornecedor || '–'}{p.documento && <div style={pequeno}>{p.documento}</div>}</td>
@@ -149,7 +155,7 @@ function TabelaPedidos({ lista, aberto, setAberto, aoAbrir }) {
                   <td style={td}>{p.aprovado_em ? <>{fmtData(p.aprovado_em)}{p.aprovador && <div style={pequeno}>{p.aprovador}</div>}</> : '–'}</td>
                   <td style={td}>{p.nota_numero ? <>NF {p.nota_numero}{p.nota_serie ? `/${p.nota_serie}` : ''}<div style={pequeno}>{fmtData(p.nota_emissao)}</div></> : (p.nota_chave ? 'anexada' : '–')}</td>
                   <td style={td}>{p.prazo_entrega_dias != null && p.prazo_entrega_dias !== '' ? `${p.prazo_entrega_dias} dias` : '–'}</td>
-                  <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtMoeda(p.valor_total, p.moeda === 'USD' ? 'US$' : 'R$')}</td>
+                  <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtMoeda(p.valor_total, p.moeda || 'R$')}</td>
                   <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{fmtMoeda(p.valor_brl, '').trim()}</td>
                 </tr>
                 {aberta && <tr><td colSpan={colunas} style={{ ...td, background: COR.fundo, padding: '12px 16px' }}><DetalhePedido p={p} aoAbrir={aoAbrir} /></td></tr>}
@@ -166,7 +172,7 @@ function DetalhePedido({ p, aoAbrir }) {
   const [itens, setItens] = useState(null);
   const [erro, setErro] = useState('');
   useEffect(() => { sup(`/lista/pedidos/${p.id}/itens`).then((r) => setItens(r.itens)).catch((e) => setErro(e.message)); }, [p.id]);
-  const moeda = p.moeda === 'USD' ? 'US$' : 'R$';
+  const moeda = p.moeda || 'R$';
   const info = [
     ['Tipo', TIPO_NOME[p.tipo] || p.tipo],
     ['Máquina', maquina(p.imobilizado_codigo, p.imobilizado_descricao)],

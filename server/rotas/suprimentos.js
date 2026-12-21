@@ -2019,6 +2019,26 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     });
   }, 'recebimento.ver'));
 
+  /**
+   * Gestão dos pedidos (aba Recebimento e envio): todos os pedidos aprovados, da solicitação e diretos (os diretos
+   * cancelados também), com a NF e onde estão: a receber, recebido em parte, no CD, em trânsito, entregue; serviço à parte.
+   */
+  router.get('/sup/gestao-pedidos', logado(async (req, res) => {
+    const [doFluxo, diretos, log] = await Promise.all([repo.pedidos.aprovados(), repo.pedidos.diretos({ todos: true }), montarLogistica()]);
+    const porId = new Map(log.pedidos.map((p) => [p.id, p]));
+    const lista = [...doFluxo.map((p) => ({ ...p, direto: false })), ...diretos.map((p) => ({ ...p, direto: true }))].map((p) => {
+      const l = porId.get(p.id);
+      const cancelado = !['aprovado', 'faturado'].includes(p.status);
+      const situacao = cancelado ? 'cancelado' : p.tipo === 'servico' ? 'servico' : l ? l.situacao : 'a_receber';
+      const recebido = l ? l.saldos.reduce((t, x) => t + (Number(x.recebida) || 0), 0) : 0;
+      const total = l ? l.saldos.reduce((t, x) => t + (Number(x.pedida) || Number(x.quantidade) || 0), 0) : 0;
+      return { ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: p.sol_numero ? F.numeroFmt('SC', p.sol_numero) : null, situacao,
+        destino: l?.destino || null, fazenda_confirmador_id: l?.fazenda_confirmador_id || p.fazenda_confirmador_id || null,
+        pct_recebido: total > 0 ? Math.min(100, (recebido / total) * 100) : 0 };
+    }).sort((a, b) => String(b.aprovado_em || '').localeCompare(String(a.aprovado_em || '')));
+    res.json({ pedidos: lista });
+  }, VER_DIRETOS));
+
   /** Recebimento (conferência por item; parcial vale). */
   router.post('/sup/pedidos/:id/recebimentos', logado(async (req, res) => {
     const { pedidos } = await montarLogistica();

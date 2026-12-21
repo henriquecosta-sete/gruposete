@@ -1206,6 +1206,10 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const lRej = (await chamar('rej', 'GET', '/lista')).corpo;
     assert.deepEqual([lRej.solicitacoes.length, lRej.pedidos.length], [0, 0]);
     assert.equal((await chamar('rej', 'GET', `/lista/pedidos/${ps.corpo.id}/itens`)).status, 404);
+    // gestão dos pedidos (Pedidos · recebimento e envio): todos os aprovados, com a etapa; serviço à parte; sem permissão, 403
+    const gp = (await chamar('adm', 'GET', '/gestao-pedidos')).corpo.pedidos.find((p) => p.id === ps.corpo.id);
+    assert.deepEqual([gp.situacao, gp.direto, /^SC-/.test(gp.solicitacao)], ['servico', false, true]);
+    assert.equal((await chamar('rej', 'GET', '/gestao-pedidos')).status, 403);
   } finally {
     srv.close();
     await db.close();

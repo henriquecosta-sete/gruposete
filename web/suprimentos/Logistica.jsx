@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtHora, fmtNum, estiloAba } from '../comum';
 import { Kpi, Painel, BarraAndamento } from '../ui';
 import { JanelaDetalheDireto } from './PedidoDireto';
+import GestaoPedidos from './GestaoPedidos';
 import { sup, postar, urlSup, temPerm, lerArquivo, perguntar, Janela, Etiqueta, entrada, rotulo, botaoPeq, botaoPeqVerde, botaoPerigo, diasDesde, tdM, ObsItem, ObsSolicitacao } from './base';
 
 /**
@@ -348,11 +349,13 @@ export function TabelaSaldos({ p }) {
 
 const pct = (p) => { const t = soma(p.saldos, 'pedida'); return t ? Math.min(100, (soma(p.saldos, 'recebida') / t) * 100) : 0; };
 
-export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
+export default function Logistica({ eu, cadastros, aoAbrir, aoMudar, avisoInicial = '' }) {
   const [direto, setDireto] = useState(null); // pedido direto aberto (a tela do pedido lançado)
   const [dados, setDados] = useState(null);
   const [erro, setErro] = useState('');
-  const [aba, setAba] = useState('receber');
+  // a lista dos pedidos (todos, com a etapa e a NF) vem primeiro; recebimento, CD e romaneios só com Recebimento e envio · Ver
+  const veLog = temPerm(eu, 'recebimento.ver');
+  const [aba, setAba] = useState('pedidos');
   const [busca, setBusca] = useState('');
   const [conferir, setConferir] = useState(null);
   const [romaneio, setRomaneio] = useState(null);
@@ -368,8 +371,8 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
   };
 
   const carregar = () => sup('/logistica').then(setDados).catch((e) => setErro(e.message));
-  useEffect(() => { carregar(); }, []);
-  const mudou = () => { carregar(); if (aoMudar) aoMudar(); };
+  useEffect(() => { if (veLog) carregar(); }, []);
+  const mudou = () => { if (veLog) carregar(); if (aoMudar) aoMudar(); };
 
   const t = busca.trim().toLowerCase();
   const casa = (...campos) => !t || campos.join(' ').toLowerCase().includes(t);
@@ -397,9 +400,16 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
   const nDiverg = pedidos.reduce((n, p) => n + p.recebimentos.reduce((m, r) => m + r.itens.filter((i) => i.divergencia !== 'ok').length, 0), 0)
     + (dados?.envios || []).reduce((n, e) => n + (e.itens || []).filter((i) => i.divergencia && i.divergencia !== 'ok').length, 0);
 
-  if (!dados) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel>;
+  const abas = [['pedidos', 'Pedidos'], ...(veLog ? [['receber', `A receber${dados ? ` (${aReceber.length})` : ''}`], ['almox', `No CD${dados ? ` (${grupos.length})` : ''}`],
+    ['transito', `Em trânsito${dados ? ` (${transito.length})` : ''}`], ['entregues', 'Romaneios entregues']] : [])];
+  const seletor = abas.length > 1 && (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+      {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
+    </div>
+  );
+  if (aba === 'pedidos') return <>{seletor}<GestaoPedidos cadastros={cadastros} eu={eu} aoAbrir={aoAbrir} aoMudar={mudou} avisoInicial={avisoInicial} /></>;
+  if (!dados) return <>{seletor}<Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel></>;
 
-  const abas = [['receber', `A receber (${aReceber.length})`], ['almox', `No CD (${grupos.length})`], ['transito', `Em trânsito (${transito.length})`], ['entregues', 'Entregues']];
   const linkDireto = (p) => <button type="button" title="Abrir o pedido direto" onClick={() => setDireto(p.id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit', textDecoration: 'underline' }}>{p.codigo}</button>;
   const linkSol = (id, cod) => <button type="button" onClick={() => aoAbrir(id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit' }}>{cod}</button>;
   const linhaEnvio = (e) => {
@@ -427,6 +437,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
 
   return (
     <>
+      {seletor}
       <div style={s.cartoes}>
         <Kpi rotulo="Pedidos a receber" valor={aReceber.length} icone="caminhao" nota={`${aReceber.filter((p) => soma(p.saldos, 'recebida') > 0).length} recebido(s) em parte`} />
         <Kpi rotulo="No CD, a enviar" valor={grupos.length} icone="balanca" nota={grupos.length ? 'prontos para romaneio' : 'nada parado'} />
@@ -436,7 +447,6 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
       <Painel titulo="Recebimento e envio" subtitulo="O pedido aprovado (também o pedido direto) chega no CD, onde o almoxarifado confere item a item; de lá segue ao destino num romaneio de saída, e o almoxarifado confirma a chegada."
         acoes={(
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
             <input style={{ ...entrada, width: 220 }} placeholder="Procurar nº, fornecedor, destino" value={busca} onChange={(e) => setBusca(e.target.value)} />
           </div>
         )}>
