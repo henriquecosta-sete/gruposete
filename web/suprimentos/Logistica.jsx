@@ -406,10 +406,10 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar, avisoInicia
   // uma linha só de guias: as da lista de pedidos (Todos, Sem NF, Serviços, Cancelados) e as da logística
   const nPed = (f) => (listaPed ? ` (${listaPed.filter((p) => entraPedido(p, f)).length})` : '');
   const GUIAS_PEDIDO = ['pedidos', 'sem_nf', 'servico', 'cancelado'];
-  const abas = [['pedidos', `Todos${nPed('todos')}`], ['sem_nf', `Sem NF${nPed('sem_nf')}`],
+  const abas = [['pedidos', `Pedidos${nPed('todos')}`],
     ...(veLog ? [['receber', `A receber${dados ? ` (${aReceber.length})` : ''}`], ['almox', `No CD${dados ? ` (${grupos.length})` : ''}`],
       ['transito', `Em trânsito${dados ? ` (${transito.length})` : ''}`], ['entregues', 'Entregues']] : []),
-    ['servico', `Serviços${nPed('servico')}`], ['cancelado', `Cancelados${nPed('cancelado')}`]];
+    ['servico', `Serviços${nPed('servico')}`], ['sem_nf', `Sem NF${nPed('sem_nf')}`], ['cancelado', `Cancelados${nPed('cancelado')}`]];
   const seletor = abas.length > 1 && (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
       {abas.map(([k, v]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => setAba(k)}>{v}</button>)}
