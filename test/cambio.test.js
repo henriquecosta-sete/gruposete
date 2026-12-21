@@ -3,7 +3,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cotacaoDolarAoVivo, lerFuturos, lerPtax, lerComercial, URL_B3, URL_COMERCIAL } = require('../server/cambio');
+const { cotacaoDolarAoVivo, lerFuturos, lerPtax, lerComercial, URL_B3, URL_COMERCIAL, URL_COMERCIAL_RESERVA, _zerarBloqueio } = require('../server/cambio');
 
 const B3 = {
   Msg: { dtTm: '2026-12-21 11:17:37' },
@@ -53,8 +53,9 @@ test('dólar comercial: textos da AwesomeAPI viram números', () => {
 });
 
 test('uma fonte fora do ar não derruba as outras', async () => {
+  _zerarBloqueio();
   const fetch = async (url) => {
-    if (url === URL_COMERCIAL) return { ok: false, status: 429 };
+    if (url === URL_COMERCIAL || url === URL_COMERCIAL_RESERVA) return { ok: false, status: 429 };
     if (url === URL_B3) return { ok: true, json: async () => B3 };
     return { ok: true, json: async () => ({ value: [{ cotacaoCompra: 5.68, cotacaoVenda: 5.681, dataHoraCotacao: '2026-12-18 13:04:25' }] }) };
   };
@@ -63,4 +64,26 @@ test('uma fonte fora do ar não derruba as outras', async () => {
   assert.match(r.comercial.erro, /429/);
   assert.equal(r.futuro.vencimentos.length, 2);
   assert.equal(r.ptax[0].venda, 5.681);
+});
+
+test('dólar comercial: AwesomeAPI com 429 → Yahoo Finance, e 10 minutos sem insistir na AwesomeAPI', async () => {
+  _zerarBloqueio();
+  const pedidas = [];
+  const yahoo = { chart: { result: [{ meta: { regularMarketPrice: 5.6562, regularMarketDayHigh: 5.69, regularMarketDayLow: 5.65, fulldayChange: -0.022, fulldayChangePercent: -0.3874, regularMarketTime: 1797882097 } }] } };
+  const fetch = async (url) => {
+    pedidas.push(url);
+    if (url === URL_COMERCIAL) return { ok: false, status: 429 };
+    if (url === URL_COMERCIAL_RESERVA) return { ok: true, json: async () => yahoo };
+    if (url === URL_B3) return { ok: true, json: async () => B3 };
+    return { ok: true, json: async () => ({ value: [{ cotacaoCompra: 5.68, cotacaoVenda: 5.681, dataHoraCotacao: '2026-12-18 13:04:25' }] }) };
+  };
+  const agora = new Date('2026-12-21T18:00:00Z');
+  const r = await cotacaoDolarAoVivo({ fetch, agora });
+  assert.equal(r.comercial.fonte, 'Yahoo Finance');
+  assert.equal(r.comercial.venda, 5.6562);
+  assert.equal(r.comercial.compra, null);
+  pedidas.length = 0;
+  await cotacaoDolarAoVivo({ fetch, agora: new Date(agora.getTime() + 5 * 60e3) });
+  assert.ok(!pedidas.includes(URL_COMERCIAL), 'não volta à AwesomeAPI antes de 10 minutos');
+  _zerarBloqueio();
 });

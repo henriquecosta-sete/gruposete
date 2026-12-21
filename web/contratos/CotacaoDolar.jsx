@@ -96,8 +96,9 @@ export default function CotacaoDolar() {
 
       <div style={s.cartoes}>
         <Kpi rotulo="Dólar comercial (venda)" icone="dinheiro" valor={c.erro ? '–' : R(c.venda)}
-          nota={c.erro ? `Indisponível: ${c.erro}` : `${textoVar(c.variacao_pct, 'no dia')} · compra ${R(c.compra)}`}
-          corNota={c.erro ? COR.vermelho : corVar(c.variacao_pct)} />
+          nota={c.erro ? `Indisponível: ${c.erro}` : c.guardada_em ? `Última leitura, às ${new Date(c.guardada_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} (fonte fora do ar agora)`
+            : [textoVar(c.variacao_pct, 'no dia'), c.compra != null ? `compra ${R(c.compra)}` : null].filter(Boolean).join(' · ')}
+          corNota={c.erro || c.guardada_em ? COR.vermelho : corVar(c.variacao_pct)} />
         <Kpi rotulo="Dólar PTAX (venda)" icone="dinheiro" valor={p0 ? R(p0.venda) : '–'}
           nota={p0 ? `Fechamento de ${fmtData(p0.dia)}${p0.variacao_pct != null ? ` · ${textoVar(p0.variacao_pct, 'sobre o anterior')}` : ''}` : `Indisponível: ${ptax.erro}`}
           corNota={p0 ? corVar(p0.variacao_pct) : COR.vermelho} />
@@ -109,7 +110,7 @@ export default function CotacaoDolar() {
       </div>
 
       {!c.erro && (
-        <Painel titulo="Dólar do dia" subtitulo={`Dólar comercial (AwesomeAPI) · cotação de ${hora(c.hora)}`}>
+        <Painel titulo="Dólar do dia" subtitulo={`Dólar comercial (${c.fonte || 'AwesomeAPI'}${c.compra == null ? ', preço único: sem compra e venda separadas' : ''}) · cotação de ${hora(c.hora)}${c.guardada_em ? ' · última leitura guardada: a fonte não respondeu agora' : ''}`}>
           <table style={s.tabela}>
             <thead><tr>
               {['Compra', 'Venda', 'Mínima do dia', 'Máxima do dia', 'Variação (R$)', 'Variação (%)'].map((h) => <th key={h} style={{ ...s.th, ...s.num }}>{h}</th>)}

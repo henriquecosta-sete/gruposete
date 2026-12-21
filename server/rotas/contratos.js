@@ -178,16 +178,23 @@ function rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos
     return res.json({ ok: true, config: v.config });
   }));
 
-  // Cotação do dólar ao vivo (comercial, PTAX e futuro B3). Guardada 1 minuto, para a tela aberta em várias
-  // máquinas não consultar as fontes a cada atualização; consulta com falha não fica guardada.
+  // Cotação do dólar ao vivo (comercial, PTAX e futuro B3). Guardada 1 minuto (com ou sem falha), para a tela aberta
+  // em várias máquinas não consultar as fontes a cada atualização. Fonte fora do ar: vale a última leitura boa dela
+  // (até 6 horas), marcada com `guardada_em`.
   let dolarCache = null;
+  const ultimaBoa = {};
   router.get('/contratos/dolar', exigir(async (req, res) => {
-    if (!dolarCache || Date.now() - dolarCache.em > 60e3) {
-      const r = await cotacaoDolarAoVivo();
-      dolarCache = r.comercial.erro || r.futuro.erro || r.ptax.erro ? null : { em: Date.now(), r };
-      return res.json(r);
+    if (dolarCache && Date.now() - dolarCache.em <= 60e3) return res.json(dolarCache.r);
+    const r = await cotacaoDolarAoVivo();
+    for (const k of ['comercial', 'futuro', 'ptax']) {
+      if (!r[k].erro) ultimaBoa[k] = { em: Date.now(), v: r[k] };
+      else if (ultimaBoa[k] && Date.now() - ultimaBoa[k].em < 6 * 3600e3) {
+        const v = ultimaBoa[k].v;
+        r[k] = Array.isArray(v) ? v : { ...v, guardada_em: new Date(ultimaBoa[k].em).toISOString(), erro_agora: r[k].erro };
+      }
     }
-    return res.json(dolarCache.r);
+    dolarCache = { em: Date.now(), r };
+    return res.json(r);
   }));
 
   router.get('/contratos/algodao', exigir(async (req, res) => {

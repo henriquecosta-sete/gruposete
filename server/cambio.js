@@ -63,7 +63,10 @@ function escolherCotacao(cotacoes, data, hoje) {
 /* ---------- Tela "Cotação do dólar" (Contratos › aba Cotação do dólar): leitura ao vivo, sem gravar nada ---------- */
 
 // Dólar comercial (compra/venda do momento, com máxima, mínima e variação do dia): AwesomeAPI, pública e sem chave.
+// Ela limita as consultas por endereço (429), e a Vercel divide endereço com outros sites: na falha, o Yahoo Finance
+// (preço único, sem compra/venda separadas).
 const URL_COMERCIAL = 'https://economia.awesomeapi.com.br/json/last/USD-BRL';
+const URL_COMERCIAL_RESERVA = 'https://query1.finance.yahoo.com/v8/finance/chart/BRL=X?interval=1d&range=1d';
 
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const milhar = (v) => (num(v) == null || !(Number(v) > 0) ? null : Number((Number(v) / 1000).toFixed(6)));
@@ -75,8 +78,36 @@ function lerComercial(json) {
   if (!d || !(num(d.bid) > 0)) throw new Error('a cotação do dólar comercial veio vazia');
   return {
     compra: num(d.bid), venda: num(d.ask), maxima: num(d.high), minima: num(d.low),
-    variacao: num(d.varBid), variacao_pct: num(d.pctChange), hora: String(d.create_date || '') || null,
+    variacao: num(d.varBid), variacao_pct: num(d.pctChange), hora: String(d.create_date || '') || null, fonte: 'AwesomeAPI',
   };
+}
+
+/** Mesmo formato, do Yahoo Finance (BRL=X): um preço só (vai em venda), hora em Brasília. */
+function lerComercialReserva(json) {
+  const m = json?.chart?.result?.[0]?.meta;
+  if (!m || !(num(m.regularMarketPrice) > 0)) throw new Error('a cotação do dólar comercial (reserva) veio vazia');
+  const t = num(m.regularMarketTime);
+  const hora = t ? new Date(t * 1000 - 3 * 3600e3).toISOString().slice(0, 19).replace('T', ' ') : null;
+  return {
+    compra: null, venda: num(m.regularMarketPrice), maxima: num(m.regularMarketDayHigh), minima: num(m.regularMarketDayLow),
+    variacao: num(m.fulldayChange ?? m.regularMarketChange), variacao_pct: num(m.fulldayChangePercent ?? m.regularMarketChangePercent), hora, fonte: 'Yahoo Finance',
+  };
+}
+
+// depois de um 429 da AwesomeAPI, 10 minutos direto na reserva (insistir só prolonga o bloqueio)
+let awesomeBloqueadaAte = 0;
+async function lerDolarComercial(fetchFn, agora) {
+  const principal = () => lerJson(fetchFn, URL_COMERCIAL).then(lerComercial);
+  const reserva = () => lerJson(fetchFn, URL_COMERCIAL_RESERVA).then(lerComercialReserva);
+  if (agora.getTime() < awesomeBloqueadaAte) {
+    try { return await reserva(); } catch { return principal(); }
+  }
+  try {
+    return await principal();
+  } catch (e) {
+    if (/ 429$/.test(e.message)) awesomeBloqueadaAte = agora.getTime() + 10 * 60e3;
+    try { return await reserva(); } catch (e2) { throw new Error(`${e.message}; reserva: ${e2.message}`); }
+  }
 }
 
 /**
@@ -130,7 +161,7 @@ async function cotacaoDolarAoVivo({ fetch: fetchFn = globalThis.fetch, agora = n
   inicio.setDate(inicio.getDate() - 15);
   const urlPtax = `${URL_PTAX}?@dataInicial='${mdy(inicio)}'&@dataFinalCotacao='${mdy(agora)}'&$format=json`;
   const [comercial, futuro, ptax] = await Promise.allSettled([
-    lerJson(fetchFn, URL_COMERCIAL).then(lerComercial),
+    lerDolarComercial(fetchFn, agora),
     lerJson(fetchFn, URL_B3).then((j) => lerFuturos(j, hoje)),
     lerJson(fetchFn, urlPtax).then(lerPtax),
   ]);
@@ -138,4 +169,5 @@ async function cotacaoDolarAoVivo({ fetch: fetchFn = globalThis.fetch, agora = n
   return { consultado_em: agora.toISOString(), hoje, comercial: ou(comercial), futuro: ou(futuro), ptax: ou(ptax) };
 }
 
-module.exports = { buscarDolar, escolherCotacao, cotacaoDolarAoVivo, lerComercial, lerFuturos, lerPtax, URL_B3, URL_PTAX, URL_COMERCIAL };
+module.exports = { buscarDolar, escolherCotacao, cotacaoDolarAoVivo, lerComercial, lerComercialReserva, lerFuturos, lerPtax, URL_B3, URL_PTAX, URL_COMERCIAL, URL_COMERCIAL_RESERVA,
+  _zerarBloqueio: () => { awesomeBloqueadaAte = 0; } };
