@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { pedir, fmtNum, fmtData, fmtMoeda, s, COR } from '../comum';
-import { simularGraos, completarConfig, datasTalhao, scHa, naSimulacao, prazoContrato, CONFIG_PADRAO } from '../../server/colheita-graos';
+import { simularGraos, completarConfig, datasTalhao, scHa, naSimulacao, plantado, prazoContrato, CONFIG_PADRAO } from '../../server/colheita-graos';
 import { campo, thT, td, tdM, caixa, rotCaixa, Num, Linha, Resultado, Bloco, CampoData } from './SimuladorColheita';
 
 /**
@@ -44,6 +44,7 @@ export default function SimuladorGraos() {
   const [erro, setErro] = useState('');
   const [salvo, setSalvo] = useState(null);
   const [visao, setVisao] = useState('semanal');
+  const [verNaoPlantados, setVerNaoPlantados] = useState(false);
   const timer = useRef(null);
 
   const carregar = (safraId, culturaId) => {
@@ -105,6 +106,10 @@ export default function SimuladorGraos() {
   const talhoesSim = new Map((sim?.talhoes || []).map((t) => [t.talhao_id, t]));
   const contratosSim = new Map((sim?.contratos || []).map((k) => [Number(k.id), k]));
   const incluidos = dados.talhoes.filter((t) => naSimulacao(t, config));
+  // só os pivôs plantados aparecem; os outros ficam num botão (para lançar o plantio de algum)
+  const plantados = dados.talhoes.filter((t) => plantado(t, config));
+  const naoPlantados = dados.talhoes.length - plantados.length;
+  const visiveis = verNaoPlantados ? dados.talhoes : plantados;
   const producao = incluidos.reduce((x, t) => x + t.area * scHa(t, config), 0);
   const area = incluidos.reduce((x, t) => x + t.area, 0);
   const vendido = dados.contratos.filter((k) => !(config.contratos[String(k.id)] || {}).fora).reduce((x, k) => x + (k.a_entregar || 0), 0);
@@ -131,10 +136,22 @@ export default function SimuladorGraos() {
 
       {/* 1 talhões */}
       <Bloco n={1} cor="#3c8f25" titulo="Talhões e estimativa"
-        nota={`${dados.talhoes.length} talhões de ${dados.cultura.nome} na SSCrop · ${fmtNum(area, 1)} ha na simulação · ${sc(producao)} estimadas (${fmtNum(area ? producao / area : 0, 1)} sc/ha). Estimativa em branco = produtividade padrão (bloco 2).`}>
+        nota={`${plantados.length} pivôs plantados de ${dados.cultura.nome}${naoPlantados ? ` (${naoPlantados} sem plantio na SSCrop ficam fora)` : ''} · ${fmtNum(area, 1)} ha na simulação · ${sc(producao)} estimadas (${fmtNum(area ? producao / area : 0, 1)} sc/ha). Estimativa do pivô em branco = estimativa geral.`}
+        acoes={(
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ ...s.campo, flexDirection: 'row', alignItems: 'center', gap: 8, fontWeight: 700 }}>Estimativa geral
+              <span style={{ width: 130 }}><Num valor={col.produtividade} casas={1} sufixo="sc/ha" aoMudar={(v) => setColheita('produtividade', v)} /></span>
+            </label>
+            {naoPlantados > 0 && (
+              <button type="button" style={{ ...s.botaoSec, padding: '6px 12px', fontSize: 13 }} onClick={() => setVerNaoPlantados((v) => !v)}>
+                {verNaoPlantados ? 'Esconder os não plantados' : `Mostrar os ${naoPlantados} não plantados`}
+              </button>
+            )}
+          </div>
+        )}>
         {sim?.sem_data?.length > 0 && (
           <div style={{ ...s.erro, background: '#fff1dc', color: '#9a5800' }}>
-            {sim.sem_data.length} talhão(ões) sem data de colheita ficam fora do cálculo: informe a colheita, o plantio ou a data geral de início (bloco 2).
+            {sim.sem_data.length} pivô(s) plantado(s) sem data de colheita ficam fora do cálculo: informe a colheita, o ciclo ou o início geral (bloco 2).
           </div>
         )}
         <div style={{ overflowX: 'auto' }}>
@@ -150,15 +167,16 @@ export default function SimuladorGraos() {
               <th style={thT}>Colhido na simulação</th>
             </tr></thead>
             <tbody>
-              {dados.talhoes.map((t) => {
+              {visiveis.map((t) => {
                 const p = config.pivos[String(t.talhao_id)] || {};
                 const dentro = naSimulacao(t, config);
+                const semPlantio = !plantado(t, config);
                 const d = datasTalhao(t, config);
                 const x = talhoesSim.get(t.talhao_id);
                 const calcColheita = d.colheita_origem === 'informada' ? null : d.colheita;
                 return (
                   <tr key={t.talhao_id} style={{ opacity: dentro ? 1 : 0.5 }}>
-                    <td style={tdM}><input type="checkbox" checked={dentro} onChange={(e) => setPivo(t.talhao_id, 'fora', !e.target.checked || null)} style={{ accentColor: COR.verde }} /></td>
+                    <td style={tdM}><input type="checkbox" checked={dentro} disabled={semPlantio} title={semPlantio ? 'Sem plantio: lance o plantio para entrar na simulação' : undefined} onChange={(e) => setPivo(t.talhao_id, 'fora', !e.target.checked || null)} style={{ accentColor: COR.verde }} /></td>
                     <td style={{ ...tdM, fontWeight: 600 }}>{t.talhao}{t.variedades?.length ? <span style={{ display: 'block', fontSize: 11, color: COR.suave, fontWeight: 400 }}>{t.variedades.join(', ')}</span> : null}</td>
                     <td style={{ ...tdM, ...s.num }}>{fmtNum(t.area, 1)} ha</td>
                     <td style={tdM}><CampoData informada={p.plantio} calculada={t.plantio_sscrop} origem={p.plantio ? null : t.plantio_sscrop ? 'SSCrop' : null} aoMudar={(v) => setPivo(t.talhao_id, 'plantio', v)} /></td>
@@ -180,12 +198,11 @@ export default function SimuladorGraos() {
       {/* 2 colheita, 3 transporte, 4 armazéns */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 14, marginBottom: 14 }}>
         <Bloco n={2} cor="#3c8f25" titulo="Colheita" nota={`${fmtNum(haDia, 0)} ha/dia · ${sc(haDia * (area ? producao / area : 0))}/dia na média · ${area && haDia ? fmtNum(area / haDia, 0) : '–'} dias de máquina`}>
-          <Linha rotulo="Início geral" nota="talhão sem plantio nem data"><input type="date" style={campo} value={col.inicio || ''} onChange={(e) => setColheita('inicio', e.target.value || null)} /></Linha>
+          <Linha rotulo="Início geral" nota="se o ciclo ficar em branco"><input type="date" style={campo} value={col.inicio || ''} onChange={(e) => setColheita('inicio', e.target.value || null)} /></Linha>
           <Linha rotulo="Ciclo" nota="plantio → colheita"><Num valor={col.ciclo} sufixo="dias" aoMudar={(v) => setColheita('ciclo', v)} /></Linha>
           <Linha rotulo="Colhedoras"><Num valor={col.colhedoras} aoMudar={(v) => setColheita('colhedoras', v)} /></Linha>
           <Linha rotulo="Por colhedora"><Num valor={col.ha_dia} sufixo="ha/dia" aoMudar={(v) => setColheita('ha_dia', v)} /></Linha>
           <Linha rotulo="Eficiência" nota="chuva, manutenção, umidade"><Num valor={col.eficiencia} sufixo="%" aoMudar={(v) => setColheita('eficiencia', v)} /></Linha>
-          <Linha rotulo="Produtividade padrão"><Num valor={col.produtividade} casas={1} sufixo="sc/ha" aoMudar={(v) => setColheita('produtividade', v)} /></Linha>
         </Bloco>
         <Bloco n={3} cor="#b45309" titulo="Transporte" nota={`A mesma frota leva ao armazém e ao cliente · ${fmtNum(camDia, 1)} caminhões/dia · até ${sc(camDia * (tr.viagens_armazem || 0) * (tr.sc_viagem || 0))}/dia ao armazém ou ${sc(camDia * (tr.viagens_cliente || 0) * (tr.sc_viagem || 0))}/dia ao cliente`}>
           <Linha rotulo="Caminhões"><Num valor={tr.caminhoes} aoMudar={(v) => setTransporte('caminhoes', v)} /></Linha>

@@ -77,7 +77,12 @@ function scHa(t, config) {
   const p = (config.pivos || {})[String(t.talhao_id)] || {};
   return p.sc_ha != null && p.sc_ha !== '' ? num(p.sc_ha) : num(config.colheita.produtividade);
 }
-const naSimulacao = (t, config) => !((config.pivos || {})[String(t.talhao_id)] || {}).fora;
+/** Plantado: tem plantio na SSCrop ou plantio/colheita lançados no portal. Talhão sem plantio fica fora da simulação. */
+function plantado(t, config) {
+  const p = (config.pivos || {})[String(t.talhao_id)] || {};
+  return DATA.test(p.plantio || '') || DATA.test(p.colheita || '') || DATA.test(t.plantio_sscrop || '');
+}
+const naSimulacao = (t, config) => !((config.pivos || {})[String(t.talhao_id)] || {}).fora && plantado(t, config);
 
 /** Prazo final de entrega: informado no portal; vazio = vencimento da SSCrop (sugestão). */
 function prazoContrato(c, config) {
@@ -369,4 +374,4 @@ function validarConfig(b) {
   }
 }
 
-module.exports = { simularGraos, validarConfig, completarConfig, datasTalhao, scHa, naSimulacao, prazoContrato, somarDias, CONFIG_PADRAO };
+module.exports = { simularGraos, validarConfig, completarConfig, datasTalhao, scHa, naSimulacao, plantado, prazoContrato, somarDias, CONFIG_PADRAO };

@@ -3,7 +3,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { simularGraos, validarConfig, prazoContrato, completarConfig } = require('../server/colheita-graos');
+const { simularGraos, validarConfig, prazoContrato, completarConfig, naSimulacao } = require('../server/colheita-graos');
 
 const perto = (a, b, tol = 0.01) => assert.ok(Math.abs(a - b) <= tol, `${a} ≠ ${b}`);
 
@@ -18,7 +18,7 @@ const base = (extra = {}) => ({
 });
 
 test('sem contrato: tudo vai ao armazém e a colheita anda no ritmo das colhedoras', () => {
-  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 200 }], config: base() });
+  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 200, plantio_sscrop: '2026-09-01' }], config: base() });
   assert.equal(r.resumo.fim_colheita, '2027-01-05');
   perto(r.resumo.colhido, 10000);
   perto(r.resumo.ao_armazem, 10000);
@@ -26,7 +26,7 @@ test('sem contrato: tudo vai ao armazém e a colheita anda no ritmo das colhedor
 });
 
 test('armazém cheio e sem contrato: colheita para, sobra "sem destino"', () => {
-  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 300 }], config: base() });
+  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 300, plantio_sscrop: '2026-09-01' }], config: base() });
   perto(r.resumo.colhido, 10000);
   perto(r.resumo.sem_destino, 5000);
   assert.equal(r.dias[r.dias.length - 1].gargalo, 'armazem');
@@ -38,7 +38,7 @@ test('acima do limite do armazém a colheita vai direto ao contrato de prazo mai
     { id: 2, documento: 'C2', a_entregar: 3000, preco: 100, moeda: 'R$', vencimento: '2027-01-31' },
   ];
   // limite 20% de 10.000 = 2.000 no armazém; os outros 3.000 do dia 1 vão direto ao C2 (prazo mais próximo)
-  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 100 }], contratos, config: base({ armazem_limite: 20 }) });
+  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 100, plantio_sscrop: '2026-09-01' }], contratos, config: base({ armazem_limite: 20 }) });
   const d1 = r.dias[0];
   perto(d1.ao_armazem, 2000);
   perto(d1.direto, 3000);
@@ -51,7 +51,7 @@ test('acima do limite do armazém a colheita vai direto ao contrato de prazo mai
 
 test('falta caminhão: colheita limitada pelo transporte', () => {
   const cfg = base({ transporte: { caminhoes: 2, sc_viagem: 500, viagens_armazem: 2, viagens_cliente: 1, eficiencia: 100 } });
-  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 100 }], config: cfg });
+  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 100, plantio_sscrop: '2026-09-01' }], config: cfg });
   perto(r.dias[0].colhido, 2000); // 2 caminhões × 2 viagens × 500
   assert.equal(r.dias[0].gargalo, 'transporte');
 });
@@ -62,7 +62,7 @@ test('recebimento: total só quando termina; parcial pelo entregue em cada dia, 
     { id: 2, documento: 'P', a_entregar: 7000, preco: 25, moeda: 'US$', vencimento: '2027-03-02' },
   ];
   const cfg = base({ armazens: [], contratos: { 2: { regra: 'parcial', prazo: 5 } }, recebimento: { regra: 'total', prazo: 3 } });
-  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 300 }], contratos, config: cfg });
+  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 300, plantio_sscrop: '2026-09-01' }], contratos, config: cfg });
   const t = r.contratos.find((k) => k.id === 1);
   assert.equal(t.recebimentos.length, 1);
   assert.equal(t.recebimentos[0].data, '2027-01-08'); // 5.000 sc em 04/01 e 2.000 em 05/01: conclusão 05/01 + 3 dias
@@ -77,7 +77,7 @@ test('contrato perto do prazo passa na frente da colheita', () => {
   const contratos = [{ id: 1, documento: 'U', a_entregar: 4000, preco: 100, moeda: 'R$', vencimento: '2027-01-06' }];
   const cfg = base({ antecedencia: 5, armazens: [{ id: 'a', nome: 'A', capacidade: 100000, recepcao: 100000, estoque: 4000 }],
     transporte: { caminhoes: 4, sc_viagem: 500, viagens_armazem: 2, viagens_cliente: 1, eficiencia: 100 } });
-  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 100 }], contratos, config: cfg });
+  const r = simularGraos({ talhoes: [{ talhao_id: 1, talhao: 'T1', area: 100, plantio_sscrop: '2026-09-01' }], contratos, config: cfg });
   // 4 caminhões ao cliente = 2.000 sc/dia do armazém antes de colher; nada sobra para a colheita nesses dias
   perto(r.dias[0].urgente, 2000);
   perto(r.dias[0].colhido, 0);
@@ -95,4 +95,14 @@ test('validarConfig recusa números fora da faixa e aceita a configuração padr
   assert.ok(validarConfig(base()).config);
   assert.match(validarConfig({ colheita: { eficiencia: 150 } }).erro, /Eficiência/);
   assert.match(validarConfig({ pivos: { 1: { colheita: '04/01/2027' } } }).erro, /data inválida/);
+});
+
+test('só entram os talhões plantados (plantio da SSCrop ou plantio/colheita lançados no portal)', () => {
+  const talhoes = [{ talhao_id: 1, talhao: 'T1', area: 100, plantio_sscrop: '2026-09-01' }, { talhao_id: 2, talhao: 'T2', area: 100 }, { talhao_id: 3, talhao: 'T3', area: 100 }];
+  const cfg = base();
+  cfg.pivos = { 3: { colheita: '2027-01-10' } };
+  assert.deepEqual(talhoes.map((t) => naSimulacao(t, cfg)), [true, false, true]);
+  const r = simularGraos({ talhoes, config: cfg });
+  assert.deepEqual(r.talhoes.map((t) => t.talhao).sort(), ['T1', 'T3']);
+  assert.deepEqual(r.sem_data, []);
 });
