@@ -88,7 +88,7 @@ export default function Suprimentos() {
   const [cad, setCad] = useState(null);
   const [painel, setPainel] = useState(null);
   // (a aba Usuários virou a tela Usuários do menu principal: web/usuarios/)
-  const [aba, setAba] = useState(() => { const a = naUrl().get('aba'); if (a === 'aprovados' || a === 'diretos') return 'logistica'; return a && a !== 'usuarios' ? a : 'fluxo'; });
+  const [aba, setAba] = useState(() => { const a = naUrl().get('aba'); if (a === 'aprovados' || a === 'diretos') return 'lista'; return a && a !== 'usuarios' ? a : 'fluxo'; });
   const [aberta, setAberta] = useState(() => naUrl().get('sol') || null);
   const [editando, setEditando] = useState(null);
   const [busca, setBusca] = useState('');
@@ -118,8 +118,6 @@ export default function Suprimentos() {
 
   // abas e botões pelo perfil de acesso (tela × ação)
   const pode = (perm) => temPerm(eu, perm);
-  // consulta dos pedidos diretos: quem lança, quem vê os pedidos aprovados ou o recebimento
-  const verDiretos = ['pedido_direto.incluir', 'pedido_direto.editar', 'pedido_direto.excluir', 'pedidos_aprovados.ver', 'recebimento.ver'].some(pode);
 
   const cards = useMemo(() => {
     const t = busca.trim().toLowerCase();
@@ -153,15 +151,14 @@ export default function Suprimentos() {
         {pode('solicitacoes.incluir') && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
         {pode('pedido_direto.incluir') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
         <button type="button" style={estiloAba(aba === 'lista')} title="Todas as solicitações e todos os pedidos, em lista" onClick={() => { setAba('lista'); setAberta(null); setEditando(null); }}>Lista geral</button>
-        {verDiretos && <button type="button" style={estiloAba(aba === 'logistica')} title="Todos os pedidos aprovados (com solicitação e diretos), a nota fiscal, o recebimento no CD e o envio ao destino"
-          onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Pedidos · recebimento e envio</button>}
+        {pode('recebimento.ver') && <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio</button>}
       </div>
 
-      {aba === 'lista' && <ListaGeral aoAbrir={(id) => abrir(id)} />}
-      {aba === 'logistica' && verDiretos && <Logistica key={novoDireto?.n || 0} eu={eu} cadastros={cad} avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''}
-        aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
+      {aba === 'lista' && <ListaGeral key={novoDireto?.n || 0} eu={eu} cadastros={cad} aoAbrir={(id) => abrir(id)} visaoInicial={novoDireto ? 'pedidos' : 'solicitacoes'}
+        avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''} />}
+      {aba === 'logistica' && pode('recebimento.ver') && <Logistica eu={eu} cadastros={cad} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {direto && <JanelaPedidoDireto cadastros={cad} aoFechar={() => setDireto(false)}
-        aoCriar={(r) => { setDireto(false); setNovoDireto({ codigo: r.codigo, n: Date.now() }); setAba('logistica'); setAberta(null); setEditando(null); setRecarga((x) => x + 1); }} />}
+        aoCriar={(r) => { setDireto(false); setNovoDireto({ codigo: r.codigo, n: Date.now() }); setAba('lista'); setAberta(null); setEditando(null); setRecarga((x) => x + 1); }} />}
       {((aba === 'nova' && pode('solicitacoes.incluir')) || editando) && (
         <Formulario cadastros={cad} inicial={editando} aoCancelar={() => { setEditando(null); setAba('fluxo'); }}
           aoSalvar={(id) => { setEditando(null); setAba('fluxo'); setAberta(id); setRecarga((r) => r + 1); }} />

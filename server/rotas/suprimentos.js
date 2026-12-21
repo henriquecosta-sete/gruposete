@@ -367,8 +367,18 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const cards = (await montarCards(u)).filter((c) => F.pode(u, 'solicitacoes', 'ver') || c.acao || c.solicitante_id === u.id);
     const minhas = new Set(cards.map((c) => c.id));
     const todos = veTodosPedidos(u);
-    const pedidos = (await repo.pedidos.lista()).filter((p) => todos || (p.solicitacao_id && minhas.has(p.solicitacao_id)))
-      .map((p) => ({ ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: p.sol_numero ? F.numeroFmt('SC', p.sol_numero) : null, direto: Boolean(Number(p.direto)) }));
+    const [todosPed, log] = await Promise.all([repo.pedidos.lista(), montarLogistica()]);
+    const porId = new Map(log.pedidos.map((p) => [p.id, p]));
+    const pedidos = todosPed.filter((p) => todos || (p.solicitacao_id && minhas.has(p.solicitacao_id))).map((p) => {
+      // etapa: em aprovação, reprovado, cancelado; aprovado → onde está (a receber, em parte, no CD, em trânsito, entregue); serviço à parte
+      const l = porId.get(p.id);
+      const aprovado = ['aprovado', 'faturado'].includes(p.status);
+      const situacao = !aprovado ? p.status : p.tipo === 'servico' ? 'servico' : l ? l.situacao : 'a_receber';
+      const pedida = l ? l.saldos.reduce((x, s) => x + (Number(s.pedida) || 0), 0) : 0;
+      const recebida = l ? l.saldos.reduce((x, s) => x + (Number(s.recebida) || 0), 0) : 0;
+      return { ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: p.sol_numero ? F.numeroFmt('SC', p.sol_numero) : null, direto: Boolean(Number(p.direto)),
+        situacao, destino: l?.destino || null, pct_recebido: pedida > 0 ? Math.min(100, (recebida / pedida) * 100) : 0 };
+    });
     return { solicitacoes: cards.map((c) => ({ ...c, status_nome: STATUS_SOL_NOME[c.status] || c.status })), pedidos };
   }
   router.get('/sup/lista', logado(async (req, res) => res.json(await listaGeral(req.sup))));
@@ -2018,26 +2028,6 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       divergencias: F.DIVERGENCIAS,
     });
   }, 'recebimento.ver'));
-
-  /**
-   * Gestão dos pedidos (aba Recebimento e envio): todos os pedidos aprovados, da solicitação e diretos (os diretos
-   * cancelados também), com a NF e onde estão: a receber, recebido em parte, no CD, em trânsito, entregue; serviço à parte.
-   */
-  router.get('/sup/gestao-pedidos', logado(async (req, res) => {
-    const [doFluxo, diretos, log] = await Promise.all([repo.pedidos.aprovados(), repo.pedidos.diretos({ todos: true }), montarLogistica()]);
-    const porId = new Map(log.pedidos.map((p) => [p.id, p]));
-    const lista = [...doFluxo.map((p) => ({ ...p, direto: false })), ...diretos.map((p) => ({ ...p, direto: true }))].map((p) => {
-      const l = porId.get(p.id);
-      const cancelado = !['aprovado', 'faturado'].includes(p.status);
-      const situacao = cancelado ? 'cancelado' : p.tipo === 'servico' ? 'servico' : l ? l.situacao : 'a_receber';
-      const recebido = l ? l.saldos.reduce((t, x) => t + (Number(x.recebida) || 0), 0) : 0;
-      const total = l ? l.saldos.reduce((t, x) => t + (Number(x.pedida) || Number(x.quantidade) || 0), 0) : 0;
-      return { ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: p.sol_numero ? F.numeroFmt('SC', p.sol_numero) : null, situacao,
-        destino: l?.destino || null, fazenda_confirmador_id: l?.fazenda_confirmador_id || p.fazenda_confirmador_id || null,
-        pct_recebido: total > 0 ? Math.min(100, (recebido / total) * 100) : 0 };
-    }).sort((a, b) => String(b.aprovado_em || '').localeCompare(String(a.aprovado_em || '')));
-    res.json({ pedidos: lista });
-  }, VER_DIRETOS));
 
   /** Recebimento (conferência por item; parcial vale). */
   router.post('/sup/pedidos/:id/recebimentos', logado(async (req, res) => {

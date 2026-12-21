@@ -15,18 +15,25 @@ export const SITUACAO_PEDIDO = {
   a_receber: ['A receber', '#9a5800', '#fff1dc'], parcial: ['Recebido em parte', '#9a5800', '#fff1dc'], no_almox: ['No CD', '#2853a8', '#e6efff'],
   em_transito: ['Em trânsito', '#6b3fa0', '#f1e8fb'], entregue: ['Entregue', COR.verdeForte, COR.verdeClaro],
   servico: ['Serviço', '#2853a8', '#e6efff'], cancelado: ['Cancelado', COR.suave, COR.trilha],
+  em_aprovacao: ['Em aprovação', '#9a5800', '#fff1dc'], reprovado: ['Reprovado', COR.vermelho, '#fdecea'],
 };
 /** Filtro da guia (as guias ficam no alto de Pedidos · recebimento e envio). */
-export const entraPedido = (p, f) => (f === 'todos' ? p.situacao !== 'cancelado' : f === 'sem_nf' ? !p.nota_chave && p.situacao !== 'cancelado' : p.situacao === f);
+const FORA = ['cancelado', 'reprovado'];
+const aprovadoP = (p) => ['aprovado', 'faturado'].includes(p.status);
+export const entraPedido = (p, f) => (f === 'todos' ? !FORA.includes(p.situacao) : f === 'sem_nf' ? aprovadoP(p) && !p.nota_chave : p.situacao === f);
+const FILTROS = [['todos', 'Todos'], ['em_aprovacao', 'Em aprovação'], ['servico', 'Serviços'], ['sem_nf', 'Sem NF'], ['reprovado', 'Reprovados'], ['cancelado', 'Cancelados']];
 const link = { border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, textDecoration: 'underline', whiteSpace: 'nowrap' };
 
-const TITULO = { todos: ['Todos os pedidos', 'Pedidos aprovados, da solicitação e diretos, com a etapa e a nota fiscal. Clique no nº para abrir.'],
+const TITULO = { todos: ['Lista geral', 'Todos os pedidos, da solicitação e diretos, com a etapa e a nota fiscal. Clique no nº para abrir.'],
   sem_nf: ['Pedidos sem nota fiscal', 'Busque a NF no receptor de notas da SSCrop; a sugestão usa o CNPJ do fornecedor, o valor e os itens.'],
   servico: ['Serviços', 'Pedidos de serviço: não passam pelo recebimento nem pelo romaneio.'],
-  cancelado: ['Pedidos cancelados', 'Pedidos diretos cancelados, com o motivo.'] };
+  cancelado: ['Pedidos cancelados', 'Pedidos cancelados, com o motivo.'],
+  em_aprovacao: ['Pedidos em aprovação', 'Pedidos gerados que aguardam a aprovação por alçada.'],
+  reprovado: ['Pedidos reprovados', 'Pedidos reprovados na aprovação, com o motivo.'] };
 
 /** lista e aoRecarregar vêm de Recebimento e envio (que conta os pedidos de cada guia). */
-export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, aoAbrir, aoRecarregar, avisoInicial = '' }) {
+/** Lista dos pedidos (Lista geral › Pedidos). extraAcoes: os botões Solicitações | Pedidos da Lista geral. */
+export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null, cadastros, eu, aoAbrir, aoRecarregar, avisoInicial = '' }) {
   const [filtro, setFiltro] = useState('todos');
   const [origem, setOrigem] = useState('');
   const [busca, setBusca] = useState('');
@@ -43,7 +50,7 @@ export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, ao
         p.destino, categoriaDe(p.tipo).nome, p.direto ? 'pedido direto' : ''].join(' ').toLowerCase().includes(t)));
   }, [lista, origem, busca]);
   const mostrados = base.filter((p) => entraPedido(p, filtro));
-  const umaEtapa = filtro === 'servico' || filtro === 'cancelado'; // a coluna Etapa repetiria a guia
+  const umaEtapa = ['servico', 'cancelado', 'reprovado', 'em_aprovacao'].includes(filtro); // a coluna Etapa repetiria a guia
 
   const buscar = async (p) => {
     setErro('');
@@ -65,8 +72,9 @@ export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, ao
     <Painel titulo={(TITULO[filtro] || TITULO.todos)[0]} subtitulo={(TITULO[filtro] || TITULO.todos)[1]}
       acoes={(
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {extraAcoes}
           <select style={{ ...entrada, width: 170 }} value={filtro} onChange={(e) => setFiltro(e.target.value)} aria-label="Mostrar">
-            {[['todos', 'Todos'], ['servico', 'Serviços'], ['sem_nf', 'Sem NF'], ['cancelado', 'Cancelados']].map(([k, v]) => (
+            {FILTROS.map(([k, v]) => (
               <option key={k} value={k}>{v}{lista ? ` (${(lista || []).filter((p) => entraPedido(p, k)).length})` : ''}</option>
             ))}
           </select>
@@ -93,7 +101,8 @@ export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, ao
               {mostrados.map((p) => {
                 const dias = diasDesde(p.aprovado_em);
                 const dif = p.nota_chave ? Number(p.nota_valor) - Number(p.valor_brl || p.valor_total) : 0;
-                const cancelado = p.situacao === 'cancelado';
+                const cancelado = FORA.includes(p.situacao);
+                const aprovado = aprovadoP(p);
                 const [st, cor, fundo] = SITUACAO_PEDIDO[p.situacao] || [p.situacao, COR.suave, COR.trilha];
                 const maq = [p.imobilizado_codigo, p.imobilizado_descricao].filter(Boolean).join(' · ');
                 return (
@@ -115,14 +124,14 @@ export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, ao
                         <div><button type="button" style={link} onClick={() => aoAbrir(p.solicitacao_id)}>{p.solicitacao}</button>
                           {p.solicitante && <div style={{ fontSize: 12, color: COR.suave }}>pediu: {p.solicitante}</div>}</div>
                       )}
-                      {cancelado && p.motivo && <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>cancelado: {p.motivo}</div>}
+                      {cancelado && p.motivo && <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>{p.situacao === 'reprovado' ? 'reprovado' : 'cancelado'}: {p.motivo}</div>}
                       {/* a máquina já aparece no destino (uso: …); no serviço, que não tem destino, fica aqui */}
                       {maq && !(p.destino && !cancelado && p.situacao !== 'servico') && <div style={{ fontSize: 12, color: COR.suave, maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={maq}>🚜 {maq}</div>}
                     </td>
                     <td style={tdM}>{p.fornecedor}<div style={{ fontSize: 12, color: COR.suave }}>{p.documento}</div></td>
                     <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{fmtMoeda(p.valor_total, p.moeda)}{p.moeda === 'US$' && p.valor_brl ? <div style={{ fontSize: 12, color: COR.suave, fontWeight: 500 }}>{R(p.valor_brl)}</div> : null}</td>
-                    <td style={tdM}>{fmtData(p.aprovado_em)}<div style={{ fontSize: 12, color: !p.nota_chave && !cancelado && dias > 15 ? COR.vermelho : COR.suave }}>
-                      {p.direto ? `lançado por ${p.aprovador || '–'}` : p.aprovador}{!p.nota_chave && !cancelado && dias > 0 ? ` · há ${dias} dia(s)` : ''}</div></td>
+                    <td style={tdM}>{!aprovado ? '–' : <>{fmtData(p.aprovado_em)}<div style={{ fontSize: 12, color: !p.nota_chave && !cancelado && dias > 15 ? COR.vermelho : COR.suave }}>
+                      {p.direto ? `lançado por ${p.aprovador || '–'}` : p.aprovador}{!p.nota_chave && !cancelado && dias > 0 ? ` · há ${dias} dia(s)` : ''}</div></>}</td>
                     {filtro !== 'sem_nf' && <td style={tdM}>
                       {p.nota_chave ? (
                         <>
@@ -130,10 +139,11 @@ export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, ao
                           <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>{fmtData(p.nota_emissao)} · {R(p.nota_valor)}</div>
                           {Math.abs(dif) > 1 && <div style={{ fontSize: 12, color: '#9a5800', fontWeight: 700 }}>diferença {R(dif)}</div>}
                         </>
-                      ) : cancelado ? '–' : <Etiqueta texto="Sem NF" cor="#9a5800" fundo="#fff1dc" />}
+                      ) : !aprovado ? '–' : <Etiqueta texto="Sem NF" cor="#9a5800" fundo="#fff1dc" />}
                     </td>}
                     {!umaEtapa && <td style={{ ...tdM, minWidth: 150 }}>
                       {p.situacao === 'servico' ? <span style={{ fontSize: 12, color: COR.suave }}>sem recebimento (serviço)</span> : <Etiqueta texto={st} cor={cor} fundo={fundo} />}
+                      {p.situacao === 'em_aprovacao' && p.aprovador_atual && <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>com {p.aprovador_atual}</div>}
                       {['a_receber', 'parcial'].includes(p.situacao) && p.pct_recebido > 0 && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}><BarraAndamento pct={p.pct_recebido} largura={80} /><span style={{ fontSize: 12 }}>{fmtNum(p.pct_recebido, 0)}%</span></div>
                       )}
@@ -141,10 +151,10 @@ export default function GestaoPedidos({ lista, erroLista = '', cadastros, eu, ao
                     </td>}
                     <td style={{ ...tdM, textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/pedidos/${p.id}/imprimir`)}>Imprimir</a>
-                      {!cancelado && temPerm(eu, 'pedidos_aprovados.editar') && <>{' '}{p.nota_chave
+                      {aprovado && temPerm(eu, 'pedidos_aprovados.editar') && <>{' '}{p.nota_chave
                         ? <button type="button" style={botaoPeq} onClick={() => ligar(p, null)}>Retirar NF</button>
                         : <button type="button" style={botaoPeqVerde} onClick={() => buscar(p)}>Buscar NF</button>}</>}
-                      {!cancelado && p.direto && temPerm(eu, 'pedido_direto.excluir') && <>{' '}<button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => cancelarDireto(p)}>Cancelar</button></>}
+                      {aprovado && p.direto && temPerm(eu, 'pedido_direto.excluir') && <>{' '}<button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => cancelarDireto(p)}>Cancelar</button></>}
                     </td>
                   </tr>
                 );
