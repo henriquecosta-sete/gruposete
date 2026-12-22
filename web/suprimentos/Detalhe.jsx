@@ -1111,7 +1111,7 @@ function Pedido({ p, eu, aoMudar, setErro }) {
   const comprador = eu.papeis.includes('comprador') || eu.papeis.includes('admin');
   // pedido aprovado: vincular a NF e cancelar seguem o perfil (Pedidos aprovados · NF)
   const podeNf = temPerm(eu, 'pedidos_aprovados.editar');
-  const podeCancelarAprovado = temPerm(eu, 'pedidos_aprovados.excluir');
+  const podeCancelarAprovado = (eu?.papeis || []).includes('admin'); // pedido aprovado: só o administrador cancela
   const [notas, setNotas] = useState(null);
   const [aberto, setAberto] = useState(false);
   const acao = async (a) => {

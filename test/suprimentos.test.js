@@ -1011,7 +1011,8 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     apr = (await chamar('adm', 'GET', '/pedidos-aprovados')).corpo.pedidos;
     assert.deepEqual([apr.find((x) => x.id === pm.corpo.id).status, Number(apr.find((x) => x.id === pm.corpo.id).valor_total)], ['aprovado', 120]);
     assert.equal((await chamar('adm', 'POST', `/pedidos/${pm.corpo.id}/nota`, { nota_chave: 'NF9' })).status, 409); // a NF9 já está no outro pedido direto
-    // cancelar o direto (com motivo) libera a nota
+    // cancelar o direto (com motivo) libera a nota; pedido aprovado só o administrador cancela
+    assert.equal((await chamar('cp1', 'POST', `/pedidos/${pd.corpo.id}/acao`, { acao: 'cancelar', comentario: 'x' })).status, 403);
     assert.equal((await chamar('adm', 'POST', `/pedidos/${pd.corpo.id}/acao`, { acao: 'cancelar' })).status, 400);
     assert.equal((await chamar('adm', 'POST', `/pedidos/${pd.corpo.id}/acao`, { acao: 'cancelar', comentario: 'lançado em duplicidade' })).status, 200);
     assert.equal((await chamar('adm', 'POST', `/pedidos/${pm.corpo.id}/nota`, { nota_chave: 'NF9' })).status, 200);
@@ -1212,6 +1213,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     assert.equal((await chamar('rej', 'GET', `/lista/pedidos/${ps.corpo.id}/itens`)).status, 404);
     // etapa do pedido na lista geral: serviço à parte (sem recebimento)
     assert.equal(lPs.situacao, 'servico');
+    // pedido da solicitação aprovado: o comprador não cancela mais (só o administrador, com motivo)
+    assert.equal((await chamar('cp1', 'POST', `/pedidos/${ps.corpo.id}/acao`, { acao: 'cancelar', comentario: 'x' })).status, 403);
+    assert.equal((await chamar('adm', 'POST', `/pedidos/${ps.corpo.id}/acao`, { acao: 'cancelar' })).status, 400);
   } finally {
     srv.close();
     await db.close();

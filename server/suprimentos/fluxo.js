@@ -55,8 +55,9 @@ const RECURSOS = {
   troca_comprador: { nome: 'Trocar o comprador da solicitação', acoes: ['editar'] },
   rejeitar_aprovada: { nome: 'Rejeitar solicitação já aprovada', acoes: ['editar'],
     ajuda: 'Devolve a solicitação aprovada ao rascunho de quem pediu (com o motivo), até gerar pedido; a cotação aberta é descartada.' },
-  pedido_direto: { nome: 'Pedido direto', acoes: ['incluir', 'editar', 'excluir'], ajuda: 'Incluir: lançar pedido direto. Editar: acertar o destino (estoque ou máquina). Excluir: cancelar pedido direto.' },
-  pedidos_aprovados: { nome: 'Pedidos aprovados · NF', acoes: ['ver', 'editar', 'excluir'], ajuda: 'Editar: vincular a nota fiscal. Excluir: cancelar o pedido.' },
+  // cancelar pedido aprovado (da solicitação ou direto): só o administrador
+  pedido_direto: { nome: 'Pedido direto', acoes: ['incluir', 'editar'], ajuda: 'Incluir: lançar pedido direto. Editar: acertar o destino (estoque ou máquina). Cancelar pedido aprovado: só o administrador.' },
+  pedidos_aprovados: { nome: 'Pedidos aprovados · NF', acoes: ['ver', 'editar'], ajuda: 'Editar: vincular e retirar a nota fiscal. Cancelar pedido aprovado: só o administrador.' },
   // recebimento: duas partes separadas (no CD e na fazenda), para pedido com solicitação e pedido direto
   recebimento_cd: { nome: 'Recebimento no CD e envio', acoes: ['ver', 'incluir', 'excluir'],
     ajuda: 'Ver: a aba Recebimento e envio. Incluir: receber no CD, montar e enviar o romaneio e informar entrega direto na fazenda. Excluir: cancelar envio. Pedido com solicitação e pedido direto.' },
@@ -98,8 +99,8 @@ const PERFIS_PADRAO = {
   solicitante: { nome: 'Solicitante', permissoes: [...SOL_TUDO, 'pedidos_aprovados.ver', 'recebimento_cd.ver'] },
   aprovador: { nome: 'Aprovador de solicitações', permissoes: SUP_VER },
   aprovador_pedido: { nome: 'Aprovador de pedidos', permissoes: SUP_VER },
-  comprador: { nome: 'Comprador', permissoes: [...SOL_TUDO, 'cotacao.editar', 'pedido_direto.incluir', 'pedido_direto.editar', 'pedido_direto.excluir',
-    'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'pedidos_aprovados.excluir', 'recebimento_cd.ver', 'recebimento_cd.incluir'] },
+  comprador: { nome: 'Comprador', permissoes: [...SOL_TUDO, 'cotacao.editar', 'pedido_direto.incluir', 'pedido_direto.editar',
+    'pedidos_aprovados.ver', 'pedidos_aprovados.editar', 'recebimento_cd.ver', 'recebimento_cd.incluir'] },
   gestor_compras: { nome: 'Gestor de compras', permissoes: [...SUP_VER, 'troca_comprador.editar'] },
   // almoxarife: confirma o recebimento na fazenda e acompanha o fluxo todo (não recebe no CD nem monta romaneio)
   almoxarife: { nome: 'Almoxarife', permissoes: [...SUP_VER, 'recebimento_fazenda.ver', 'recebimento_fazenda.incluir'] },

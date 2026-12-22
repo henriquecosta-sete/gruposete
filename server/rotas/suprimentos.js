@@ -1736,19 +1736,25 @@ if (AUTO) decidirAoAbrir();
       if (r.proximo) await notificarAprovacao(req, 'pedido', p.id);
       return res.json({ ok: true, proximo: r.proximo || null });
     }
+    // pedido aprovado (da solicitação ou direto) só o administrador cancela
+    const admin = F.tem(req.sup, 'admin');
+    if (acao === 'cancelar' && ['aprovado', 'faturado'].includes(p.status) && !admin) {
+      return res.status(403).json({ error: 'Pedido aprovado só pode ser cancelado pelo administrador.' });
+    }
     // pedido direto lançado por engano: cancela (a nota fica livre para outro pedido); não há solicitação a mexer
-    if (acao === 'cancelar' && Number(p.direto) && ['aprovado', 'faturado'].includes(p.status) && F.pode(req.sup, 'pedido_direto', 'excluir')) {
+    if (acao === 'cancelar' && Number(p.direto) && ['aprovado', 'faturado'].includes(p.status) && admin) {
       if (!txt(comentario)) return res.status(400).json({ error: 'Informe o motivo do cancelamento.' });
       await repo.pedidos.atualizar(p.id, { status: 'cancelado', motivo: txt(comentario, 1000) });
       logger.info?.(`[sscrop] suprimentos: pedido direto ${cod} cancelado por ${req.sup.email}`);
       return res.json({ ok: true });
     }
-    // em aprovação: o comprador desfaz (volta ao mapa); aprovado: quem cancela pedido em Pedidos aprovados
-    if (acao === 'cancelar' && ((p.status === 'em_aprovacao' && F.tem(req.sup, 'comprador')) || (p.status === 'aprovado' && F.pode(req.sup, 'pedidos_aprovados', 'excluir')))) {
+    // em aprovação: o comprador desfaz (volta ao mapa); aprovado (sem NF): só o administrador
+    if (acao === 'cancelar' && ((p.status === 'em_aprovacao' && F.tem(req.sup, 'comprador')) || (p.status === 'aprovado' && admin))) {
+      if (p.status === 'aprovado' && !txt(comentario)) return res.status(400).json({ error: 'Informe o motivo do cancelamento.' });
       await repo.pedidos.atualizar(p.id, { status: 'cancelado', motivo: txt(comentario, 1000) });
       const outros = (await repo.pedidos.daSolicitacao(p.solicitacao_id)).filter((x) => x.id !== p.id && !['reprovado', 'cancelado'].includes(x.status));
       if (!outros.length && p.cotacao_id) { await repo.cotacoes.atualizar(p.cotacao_id, { status: 'mapa', fechado_em: null }); await repo.solicitacoes.atualizar(p.solicitacao_id, { status: 'em_cotacao' }); }
-      await repo.historico.add(p.solicitacao_id, 'mapa', `Pedido ${cod} cancelado`, req.sup, comentario);
+      await repo.historico.add(p.solicitacao_id, 'mapa', `Pedido ${cod} cancelado${p.status === 'aprovado' ? ' depois de aprovado' : ''}`, req.sup, comentario);
       return res.json({ ok: true });
     }
     return res.status(403).json({ error: 'Ação não permitida para este pedido.' });

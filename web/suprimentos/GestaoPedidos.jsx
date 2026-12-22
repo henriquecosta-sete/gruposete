@@ -61,8 +61,11 @@ export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null
     setErro('');
     try { await postar(`/pedidos/${p.id}/nota`, { nota_chave: chave }); setJanela(null); mudou(); } catch (x) { setErro(x.message); }
   };
-  const cancelarDireto = async (p) => {
-    const motivo = window.prompt(`Cancelar o pedido direto ${p.codigo}${p.nota_chave ? ' (a nota fica livre para outro pedido)' : ''}? Motivo:`, '');
+  // pedido aprovado: só o administrador cancela (o da solicitação, sem NF: a solicitação volta ao mapa se não sobrar pedido)
+  const admin = (eu?.papeis || []).includes('admin');
+  const cancelarPedido = async (p) => {
+    const motivo = window.prompt(p.direto ? `Cancelar o pedido direto ${p.codigo}${p.nota_chave ? ' (a nota fica livre para outro pedido)' : ''}? Motivo:`
+      : `Cancelar o pedido ${p.codigo}? Se for o único pedido da ${p.solicitacao}, ela volta ao mapa de cotações. Motivo:`, '');
     if (motivo === null) return;
     setErro('');
     try { await postar(`/pedidos/${p.id}/acao`, { acao: 'cancelar', comentario: motivo }); mudou(); } catch (x) { setErro(x.message); }
@@ -150,11 +153,11 @@ export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null
                       {p.destino && !cancelado && p.situacao !== 'servico' && <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>→ {p.destino}</div>}
                     </td>}
                     <td style={{ ...tdM, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/pedidos/${p.id}/imprimir`)}>Imprimir</a>
+                      {aprovado && <a style={{ ...botaoPeq, textDecoration: 'none' }} target="_blank" rel="noreferrer" href={urlSup(`/pedidos/${p.id}/imprimir`)}>Imprimir</a>}
                       {aprovado && temPerm(eu, 'pedidos_aprovados.editar') && <>{' '}{p.nota_chave
                         ? <button type="button" style={botaoPeq} onClick={() => ligar(p, null)}>Retirar NF</button>
                         : <button type="button" style={botaoPeqVerde} onClick={() => buscar(p)}>Buscar NF</button>}</>}
-                      {aprovado && p.direto && temPerm(eu, 'pedido_direto.excluir') && <>{' '}<button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => cancelarDireto(p)}>Cancelar</button></>}
+                      {aprovado && (p.direto || p.status === 'aprovado') && admin && <>{' '}<button type="button" style={{ ...botaoPeq, color: COR.vermelho }} onClick={() => cancelarPedido(p)}>Cancelar</button></>}
                     </td>
                   </tr>
                 );
