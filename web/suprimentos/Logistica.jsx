@@ -266,6 +266,23 @@ function JanelaChegada({ e, aoFechar, aoSalvar }) {
   );
 }
 
+/**
+ * Separa o nome do produto dos códigos de peça que vêm no fim da descrição da SSCrop
+ * ("FLANGE REDONDO 3 FUROS 87758678 51663692 338335A1 8" → nome "FLANGE REDONDO 3 FUROS", códigos "87758678 51663692 338335A1 8").
+ * Código: tem / ou 5+ dígitos e é quase só número; medidas como "5MM", "12.9" e "8MMX18MM" ficam no nome.
+ */
+const ehCodigo = (x) => { const d = (x.match(/\d/g) || []).length; if (x.includes('.')) return false; return /\d.*[/]|[/].*\d/.test(x) || (d >= 5 && d / x.replace(/[^\w]/g, '').length >= 0.6); };
+export function separarCodigos(descricao) {
+  const ps = String(descricao || '').trim().split(/\s+/);
+  let i = ps.length;
+  while (i > 1) {
+    const x = ps[i - 1];
+    if (ehCodigo(x) || (/^\d{1,2}$/.test(x) && i === ps.length && ps.length > 2 && ehCodigo(ps[i - 2]))) i -= 1; else break;
+  }
+  const nome = ps.slice(0, i).join(' ').replace(/[\s,;-]+$/, '');
+  return i < ps.length && nome ? { nome, codigos: ps.slice(i).join(' ') } : { nome: String(descricao || ''), codigos: '' };
+}
+
 /** Itens de um romaneio, com o conferido na chegada (quando houver). */
 /** colunas: itens lado a lado (cartão do romaneio); acima de `limite` itens, mostra os primeiros e um botão para abrir o resto. */
 export function ItensEnvio({ e, colunas = false, limite = 0 }) {
@@ -275,6 +292,23 @@ export function ItensEnvio({ e, colunas = false, limite = 0 }) {
   const linhas = vistos.map((i) => {
     const conf = i.quantidade_recebida != null;
     const div = conf && i.divergencia && i.divergencia !== 'ok';
+    if (colunas) {
+      // cartão do romaneio: quantidade numa pílula, o nome do produto e, embaixo, os códigos de peça em cinza
+      const { nome, codigos } = separarCodigos(i.descricao);
+      return (
+        <div key={i.linha} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '6px 0', borderBottom: `1px solid ${COR.linha}` }}>
+          <span style={{ flex: 'none', minWidth: 62, textAlign: 'center', background: COR.fundo, borderRadius: 999, padding: '2px 8px', fontSize: 12.5, fontWeight: 800, whiteSpace: 'nowrap' }}>
+            {n2(i.quantidade)} <span style={{ fontWeight: 600, color: COR.suave }}>{String(i.unidade || '').toLowerCase()}</span>
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.3 }}>{nome}</div>
+            {codigos && <div style={{ fontSize: 11.5, color: COR.suave, letterSpacing: '0.02em', marginTop: 1 }}>{codigos}</div>}
+            {conf && !div && <div style={{ fontSize: 12, color: COR.verdeForte }}>chegou ✓</div>}
+            {div && <div style={{ fontSize: 12, color: DIV_COR[i.divergencia], fontWeight: 700 }}>chegou {n2(i.quantidade_recebida)} · {DIV_NOME[i.divergencia]}{i.obs_chegada ? `: ${i.obs_chegada}` : ''}</div>}
+          </div>
+        </div>
+      );
+    }
     return (
       <div key={i.linha} style={{ fontSize: 13, lineHeight: 1.35, ...(colunas ? { display: 'flex', gap: 8 } : {}) }}>
         <b style={{ whiteSpace: 'nowrap', ...(colunas ? { minWidth: 58, textAlign: 'right' } : {}) }}>{n2(i.quantidade)} {i.unidade}</b>{colunas ? null : ' · '}
@@ -287,7 +321,7 @@ export function ItensEnvio({ e, colunas = false, limite = 0 }) {
   });
   return (
     <>
-      {colunas ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '6px 24px' }}>{linhas}</div> : linhas}
+      {colunas ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '0 28px' }}>{linhas}</div> : linhas}
       {limite > 0 && itens.length > limite && (
         <button type="button" onClick={() => setTodos((v) => !v)} style={{ border: 'none', background: 'none', padding: '6px 0 0', color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}>
           {todos ? 'Mostrar menos' : `Ver os outros ${itens.length - limite} itens`}
