@@ -45,7 +45,7 @@ const novaId = () => `a${Date.now().toString(36)}${Math.random().toString(36).sl
 const etiqueta = (x, texto, dica) => (
   <span title={dica} style={{ display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: x.cor, background: x.fundo, whiteSpace: 'nowrap' }}>{texto}</span>
 );
-const ORIGEM_COLHEITA = { ciclo: 'plantio + ciclo', geral: 'data geral' };
+const ORIGEM_COLHEITA = { ciclo: 'plantio + ciclo', ciclo_variedade: 'plantio + ciclo da variedade', geral: 'data geral' };
 
 /** Configuração inicial: dois armazéns de 45 mil sacas (recepção e expedição a preencher). */
 const inicial = () => completarConfig({
@@ -95,6 +95,11 @@ export default function SimuladorGraos() {
   const setTransporte = setGrupo('transporte');
   const setReceb = setGrupo('recebimento');
   const setRaiz = (k, v) => mudar((c) => ({ ...c, [k]: v }));
+  const setCicloVar = (v, dias) => mudar((c) => {
+    const ciclos = { ...(c.ciclos || {}) };
+    if (dias == null || dias === '') delete ciclos[v]; else ciclos[v] = dias;
+    return { ...c, ciclos };
+  });
   const setPivo = (id, k, v) => mudar((c) => {
     const p = { ...(c.pivos[String(id)] || {}), [k]: v };
     Object.keys(p).forEach((x) => (p[x] == null || p[x] === false) && delete p[x]);
@@ -123,6 +128,8 @@ export default function SimuladorGraos() {
   const incluidos = dados.talhoes.filter((t) => naSimulacao(t, config));
   // só os pivôs plantados aparecem; os outros ficam num botão (para lançar o plantio de algum)
   const plantados = dados.talhoes.filter((t) => plantado(t, config));
+  // variedades dos pivôs plantados (cada uma pode ter o seu ciclo; em branco usa o geral)
+  const variedades = [...new Set(plantados.flatMap((t) => t.variedades || []))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   const naoPlantados = dados.talhoes.length - plantados.length;
   const visiveis = verNaoPlantados ? dados.talhoes : plantados;
   const producao = incluidos.reduce((x, t) => x + t.area * scHa(t, config), 0);
@@ -219,7 +226,15 @@ export default function SimuladorGraos() {
             [area && haDia ? fmtNum(Math.ceil(area / haDia), 0) : '–', 'dias', 'de máquina'],
           ]} />
           <Linha rotulo="Início geral" nota="se o ciclo ficar em branco"><input type="date" style={campo} value={col.inicio || ''} onChange={(e) => setColheita('inicio', e.target.value || null)} /></Linha>
-          <Linha rotulo="Ciclo" nota="plantio → colheita"><Num valor={col.ciclo} sufixo="dias" aoMudar={(v) => setColheita('ciclo', v)} /></Linha>
+          <Linha rotulo="Ciclo geral" nota="plantio → colheita, vale para todas"><Num valor={col.ciclo} sufixo="dias" aoMudar={(v) => setColheita('ciclo', v)} /></Linha>
+          {variedades.length > 0 && (
+            <div style={{ margin: '2px 0 8px 12px', paddingLeft: 10, borderLeft: '2px solid #cfe6c3' }}>
+              <div style={{ fontSize: 11, color: COR.suave, margin: '2px 0 4px' }}>Ciclo por variedade · em branco usa o geral</div>
+              {variedades.map((v) => (
+                <Linha key={v} rotulo={v}><Num valor={config.ciclos?.[v] ?? null} placeholder={col.ciclo != null ? String(col.ciclo) : ''} sufixo="dias" aoMudar={(d) => setCicloVar(v, d)} /></Linha>
+              ))}
+            </div>
+          )}
           <Linha rotulo="Colhedoras"><Num valor={col.colhedoras} aoMudar={(v) => setColheita('colhedoras', v)} /></Linha>
           <Linha rotulo="Por colhedora"><Num valor={col.ha_dia} sufixo="ha/dia" aoMudar={(v) => setColheita('ha_dia', v)} /></Linha>
           <Linha rotulo="Eficiência" nota="chuva, manutenção, umidade"><Num valor={col.eficiencia} sufixo="%" aoMudar={(v) => setColheita('eficiencia', v)} /></Linha>

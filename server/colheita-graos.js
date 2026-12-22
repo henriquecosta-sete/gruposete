@@ -36,6 +36,7 @@ const CONFIG_PADRAO = {
   recebimento: { regra: 'total', prazo: 0 },
   contratos: {}, // id → { entrega_ate, regra, prazo, fora }
   pivos: {}, // talhao_id → { plantio, colheita, sc_ha, fora }
+  ciclos: {}, // variedade → dias do plantio à colheita (vazio = o ciclo geral de colheita.ciclo)
 };
 
 const num = (v, padrao = 0) => (v == null || v === '' || !Number.isFinite(Number(v)) ? padrao : Number(v));
@@ -57,7 +58,15 @@ function completarConfig(c) {
     armazens: Array.isArray(x.armazens) ? x.armazens : [],
     contratos: x.contratos || {},
     pivos: x.pivos || {},
+    ciclos: x.ciclos || {},
   };
+}
+
+/** Ciclo do talhão: o da variedade (a primeira do talhão que tiver ciclo próprio) ou o geral. */
+function cicloTalhao(t, config) {
+  const ciclos = config.ciclos || {};
+  for (const v of t.variedades || []) if (num(ciclos[v]) > 0) return { dias: Math.round(num(ciclos[v])), variedade: v };
+  return { dias: Math.round(num((config.colheita || {}).ciclo)), variedade: null };
 }
 
 /** Datas do talhão: colheita informada, plantio (portal ou SSCrop) + ciclo, ou a data geral. */
@@ -67,7 +76,10 @@ function datasTalhao(t, config) {
   const plantio = DATA.test(p.plantio || '') ? p.plantio : DATA.test(t.plantio_sscrop || '') ? t.plantio_sscrop : null;
   const plantio_origem = DATA.test(p.plantio || '') ? 'portal' : plantio ? 'sscrop' : null;
   if (DATA.test(p.colheita || '')) return { plantio, plantio_origem, colheita: p.colheita, colheita_origem: 'informada' };
-  if (plantio && num(c.ciclo) > 0) return { plantio, plantio_origem, colheita: somarDias(plantio, Math.round(num(c.ciclo))), colheita_origem: 'ciclo' };
+  const ciclo = cicloTalhao(t, config);
+  if (plantio && ciclo.dias > 0) {
+    return { plantio, plantio_origem, colheita: somarDias(plantio, ciclo.dias), colheita_origem: ciclo.variedade ? 'ciclo_variedade' : 'ciclo', ciclo: ciclo.dias };
+  }
   if (DATA.test(c.inicio || '')) return { plantio, plantio_origem, colheita: c.inicio, colheita_origem: 'geral' };
   return { plantio, plantio_origem, colheita: null, colheita_origem: null };
 }
@@ -357,7 +369,12 @@ function validarConfig(b) {
       recebimento: { regra: r.regra === 'parcial' ? 'parcial' : 'total', prazo: faixa(r.prazo, 0, 365, 'Prazo de pagamento') },
       contratos: {},
       pivos: {},
+      ciclos: {},
     };
+    for (const [v, d] of Object.entries(b.ciclos || {}).slice(0, 500)) {
+      const dias = faixa(d, 0, 400, `Ciclo da variedade ${v}`);
+      if (dias != null && String(v).trim()) config.ciclos[String(v).slice(0, 160)] = dias;
+    }
     for (const [id, v] of Object.entries(b.contratos || {}).slice(0, 2000)) {
       if (!/^\d+$/.test(id) || !v) continue;
       config.contratos[id] = { entrega_ate: dataOuNull(v.entrega_ate, 'Entrega até'), regra: v.regra === 'parcial' || v.regra === 'total' ? v.regra : null,
@@ -374,4 +391,4 @@ function validarConfig(b) {
   }
 }
 
-module.exports = { simularGraos, validarConfig, completarConfig, datasTalhao, scHa, naSimulacao, plantado, prazoContrato, somarDias, CONFIG_PADRAO };
+module.exports = { simularGraos, validarConfig, completarConfig, datasTalhao, cicloTalhao, scHa, naSimulacao, plantado, prazoContrato, somarDias, CONFIG_PADRAO };

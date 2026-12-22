@@ -106,3 +106,13 @@ test('só entram os talhões plantados (plantio da SSCrop ou plantio/colheita la
   assert.deepEqual(r.talhoes.map((t) => t.talhao).sort(), ['T1', 'T3']);
   assert.deepEqual(r.sem_data, []);
 });
+
+test('ciclo por variedade: a variedade com ciclo próprio usa o dela; as outras, o geral', () => {
+  const cfg = completarConfig({ colheita: { ciclo: 120 }, ciclos: { 'BMX OLIMPO': 115 } });
+  const { datasTalhao } = require('../server/colheita-graos');
+  assert.deepEqual(datasTalhao({ talhao_id: 1, plantio_sscrop: '2026-09-27', variedades: ['BMX OLIMPO'] }, cfg),
+    { plantio: '2026-09-27', plantio_origem: 'sscrop', colheita: '2027-01-20', colheita_origem: 'ciclo_variedade', ciclo: 115 });
+  assert.equal(datasTalhao({ talhao_id: 2, plantio_sscrop: '2026-09-27', variedades: ['CZ 47B91'] }, cfg).colheita, '2027-01-25');
+  assert.deepEqual(validarConfig({ ciclos: { 'BMX OLIMPO': 115, 'CZ 47B91': '' } }).config.ciclos, { 'BMX OLIMPO': 115 });
+  assert.match(validarConfig({ ciclos: { X: 900 } }).erro, /Ciclo da variedade X/);
+});
