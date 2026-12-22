@@ -267,18 +267,34 @@ function JanelaChegada({ e, aoFechar, aoSalvar }) {
 }
 
 /** Itens de um romaneio, com o conferido na chegada (quando houver). */
-export function ItensEnvio({ e }) {
-  return (e.itens || []).map((i) => {
+/** colunas: itens lado a lado (cartão do romaneio); acima de `limite` itens, mostra os primeiros e um botão para abrir o resto. */
+export function ItensEnvio({ e, colunas = false, limite = 0 }) {
+  const [todos, setTodos] = useState(false);
+  const itens = e.itens || [];
+  const vistos = limite && !todos ? itens.slice(0, limite) : itens;
+  const linhas = vistos.map((i) => {
     const conf = i.quantidade_recebida != null;
     const div = conf && i.divergencia && i.divergencia !== 'ok';
     return (
-      <div key={i.linha} style={{ fontSize: 13 }}>
-        {n2(i.quantidade)} {i.unidade} · {i.descricao}
-        {conf && !div && <span style={{ color: COR.verdeForte }}> · chegou ✓</span>}
-        {div && <span style={{ color: DIV_COR[i.divergencia], fontWeight: 700 }}> · chegou {n2(i.quantidade_recebida)} · {DIV_NOME[i.divergencia]}{i.obs_chegada ? `: ${i.obs_chegada}` : ''}</span>}
+      <div key={i.linha} style={{ fontSize: 13, lineHeight: 1.35, ...(colunas ? { display: 'flex', gap: 8 } : {}) }}>
+        <b style={{ whiteSpace: 'nowrap', ...(colunas ? { minWidth: 58, textAlign: 'right' } : {}) }}>{n2(i.quantidade)} {i.unidade}</b>{colunas ? null : ' · '}
+        <span>{i.descricao}
+          {conf && !div && <span style={{ color: COR.verdeForte }}> · chegou ✓</span>}
+          {div && <span style={{ color: DIV_COR[i.divergencia], fontWeight: 700 }}> · chegou {n2(i.quantidade_recebida)} · {DIV_NOME[i.divergencia]}{i.obs_chegada ? `: ${i.obs_chegada}` : ''}</span>}
+        </span>
       </div>
     );
   });
+  return (
+    <>
+      {colunas ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '6px 24px' }}>{linhas}</div> : linhas}
+      {limite > 0 && itens.length > limite && (
+        <button type="button" onClick={() => setTodos((v) => !v)} style={{ border: 'none', background: 'none', padding: '6px 0 0', color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}>
+          {todos ? 'Mostrar menos' : `Ver os outros ${itens.length - limite} itens`}
+        </button>
+      )}
+    </>
+  );
 }
 
 /** Ações de um romaneio: imprimir, conferir chegada, cancelar. */
@@ -409,26 +425,39 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
 
   const linkDireto = (p) => <button type="button" title="Abrir o pedido direto" onClick={() => setDireto(p.id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit', textDecoration: 'underline' }}>{p.codigo}</button>;
   const linkSol = (id, cod) => <button type="button" onClick={() => aoAbrir(id)} style={{ border: 'none', background: 'none', padding: 0, color: '#2853a8', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit' }}>{cod}</button>;
-  const linhaEnvio = (e) => {
+  /** Um romaneio por cartão: cabeçalho (nº, situação, destino, ações), pedido e transporte, e os itens em colunas. */
+  const cartaoEnvio = (e) => {
     const p = solDe[e.solicitacao_id];
+    const peds = [...new Set((e.itens || []).map((i) => i.pedido_id))].map((id) => pedDe[id]).filter(Boolean);
+    const dias = diasDesde(e.enviado_em);
+    const entregue = e.status === 'entregue';
+    const destino = String(e.destino || '').replace(/^Pedido direto · /, '');
+    const n = (e.itens || []).length;
     return (
-      <tr key={e.id}>
-        <td style={tdM}>
-          <b style={{ whiteSpace: 'nowrap' }}>{e.codigo}</b>
-          {/* documento principal: o(s) pedido(s) de compra; a solicitação fica de referência */}
-          {[...new Set((e.itens || []).map((i) => i.pedido_id))].map((id) => pedDe[id]).filter(Boolean).map((pp) => (
-            <div key={pp.id} style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>{pp.codigo} <span style={{ fontWeight: 400, color: COR.suave, fontSize: 12 }}>{pp.fornecedor}</span></div>
-          ))}
-          <div style={{ fontSize: 12, color: COR.suave }}>{p && e.solicitacao_id ? <>sol. {linkSol(e.solicitacao_id, p.solicitacao)}</> : !e.solicitacao_id ? 'pedido direto' : ''}</div>
-        </td>
-        <td style={tdM}>{e.destino}{e.destinatario && <div style={{ fontSize: 12, color: COR.suave }}>para <b style={{ color: COR.texto }}>{e.destinatario}</b></div>}</td>
-        <td style={tdM}><ItensEnvio e={e} /></td>
-        <td style={tdM}><div style={{ fontSize: 13 }}>{e.motorista || '–'}{e.veiculo ? ` · ${e.veiculo}` : ''}</div><div style={{ fontSize: 12, color: COR.suave }}>saída {fmtHora(e.enviado_em)} · {e.expedidor}</div></td>
-        <td style={tdM}>{e.status === 'entregue'
-          ? <><div style={{ fontSize: 13 }}>{fmtHora(e.entregue_em)} · {e.recebedor}</div>{e.obs_chegada && <div style={{ fontSize: 12, color: COR.suave }}>“{e.obs_chegada}”</div>}</>
-          : <span style={{ fontSize: 13, color: diasDesde(e.enviado_em) > 2 ? '#9a5800' : COR.suave }}>{diasDesde(e.enviado_em)} dia(s) em trânsito</span>}</td>
-        <td style={{ ...tdM, textAlign: 'right' }}><AcoesEnvio e={e} eu={eu} solicitanteId={p?.solicitante_id} aoMudar={mudou} setErro={setErro} /></td>
-      </tr>
+      <div key={e.id} style={{ border: `1px solid ${COR.borda}`, borderRadius: 12, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', padding: '12px 16px', background: '#f8faf8', borderBottom: `1px solid ${COR.borda}` }}>
+          <b style={{ fontSize: 16, whiteSpace: 'nowrap' }}>{e.codigo}</b>
+          {entregue ? <Etiqueta texto={`Entregue ${fmtHora(e.entregue_em)}`} cor={COR.verdeForte} fundo={COR.verdeClaro} />
+            : <Etiqueta texto={`Em trânsito · ${dias === 0 ? 'saiu hoje' : `há ${dias} dia(s)`}`} cor={dias > 2 ? '#9a5800' : '#6b3fa0'} fundo={dias > 2 ? '#fff1dc' : '#f1e8fb'} />}
+          <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+            <div style={{ fontWeight: 700 }}>→ {destino || '–'}</div>
+            {e.destinatario && <div style={{ fontSize: 12.5, color: COR.suave }}>{entregue ? 'recebeu' : 'para'} <b style={{ color: COR.texto }}>{entregue ? (e.recebedor || e.destinatario) : e.destinatario}</b>
+              {entregue && e.obs_chegada ? <> · “{e.obs_chegada}”</> : null}</div>}
+          </div>
+          <AcoesEnvio e={e} eu={eu} solicitanteId={p?.solicitante_id} aoMudar={mudou} setErro={setErro} />
+        </div>
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', padding: '10px 16px 0', fontSize: 13 }}>
+          <div>
+            {peds.map((pp) => <span key={pp.id} style={{ marginRight: 12 }}><b>{pp.codigo}</b> <span style={{ color: COR.suave }}>{pp.fornecedor}</span></span>)}
+            <span style={{ color: COR.suave }}>{p && e.solicitacao_id ? <>· sol. {linkSol(e.solicitacao_id, p.solicitacao)}</> : !e.solicitacao_id ? <Etiqueta texto="Pedido direto" cor="#6b3fa0" fundo="#f1e8fb" /> : null}</span>
+          </div>
+          <div style={{ color: COR.suave }}>🚚 <b style={{ color: COR.texto }}>{e.motorista || '–'}</b>{e.veiculo ? ` · ${e.veiculo}` : ''} · saída {fmtHora(e.enviado_em)}{e.expedidor ? ` por ${e.expedidor}` : ''}</div>
+        </div>
+        <div style={{ padding: '10px 16px 14px' }}>
+          <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: COR.suave, marginBottom: 6 }}>{n} {n === 1 ? 'item' : 'itens'}</div>
+          <ItensEnvio e={e} colunas limite={8} />
+        </div>
+      </div>
     );
   };
 
@@ -517,10 +546,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
         {aba === 'transito' && (transito.filter((e) => casa(e.codigo, e.destino, e.destinatario, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).length === 0
           ? <div style={{ ...s.aviso, padding: 20, textAlign: 'center' }}>Nenhum romaneio em trânsito.</div>
           : (
-            <table style={s.tabela}>
-              <thead><tr><th style={s.th}>Romaneio</th><th style={s.th}>Destino</th><th style={s.th}>Itens</th><th style={s.th}>Motorista · saída</th><th style={s.th}>Tempo</th><th style={s.th} /></tr></thead>
-              <tbody>{transito.filter((e) => casa(e.codigo, e.destino, e.destinatario, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).map(linhaEnvio)}</tbody>
-            </table>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{transito.filter((e) => casa(e.codigo, e.destino, e.destinatario, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).map(cartaoEnvio)}</div>
           ))}
 
         {aba === 'entregues' && (
@@ -528,10 +554,7 @@ export default function Logistica({ eu, cadastros, aoAbrir, aoMudar }) {
             {entregues.filter((e) => casa(e.codigo, e.destino, e.destinatario, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).length === 0
               ? <div style={{ ...s.aviso, padding: 12 }}>Nenhum romaneio entregue ainda.</div>
               : (
-                <table style={s.tabela}>
-                  <thead><tr><th style={s.th}>Romaneio</th><th style={s.th}>Destino</th><th style={s.th}>Itens</th><th style={s.th}>Motorista · saída</th><th style={s.th}>Chegada</th><th style={s.th} /></tr></thead>
-                  <tbody>{entregues.filter((e) => casa(e.codigo, e.destino, e.destinatario, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).map(linhaEnvio)}</tbody>
-                </table>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{entregues.filter((e) => casa(e.codigo, e.destino, e.destinatario, e.motorista, solDe[e.solicitacao_id]?.solicitacao, ...(e.itens || []).map((i) => `${pedDe[i.pedido_id]?.codigo} ${pedDe[i.pedido_id]?.fornecedor}`))).map(cartaoEnvio)}</div>
               )}
             {diretosRecebidos.filter((p) => casa(p.codigo, p.fornecedor, p.destino, p.responsavel)).length > 0 && (
               <>
