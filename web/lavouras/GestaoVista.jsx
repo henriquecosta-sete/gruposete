@@ -225,6 +225,7 @@ const lerHa = (bruto) => {
   if (s0 === '') return null;
   return Number(s0.includes(',') ? s0.replace(/\./g, '').replace(',', '.') : s0);
 };
+const campoJanela = { ...s.select, display: 'block', height: 38, lineHeight: 'normal', padding: '0 10px', marginTop: 4 };
 const hojeISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
 /**
@@ -269,13 +270,13 @@ function JanelaApontamentos({ t, aoFechar, aoMudar }) {
       ) : (
       <form onSubmit={incluir} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 14 }}>
         <label style={{ fontSize: 12, color: COR.suave }}>Data da colheita
-          <input type="date" value={data} max={hojeISO()} onChange={(e) => setData(e.target.value)} style={{ ...s.select, display: 'block', height: 36, marginTop: 4 }} />
+          <input type="date" value={data} max={hojeISO()} onChange={(e) => setData(e.target.value)} style={{ ...campoJanela, width: 170 }} />
         </label>
         <label style={{ fontSize: 12, color: COR.suave }}>Hectares colhidos
           <input type="text" inputMode="decimal" value={ha} placeholder="0,00" autoFocus onChange={(e) => setHa(e.target.value)}
-            style={{ ...s.select, display: 'block', width: 120, height: 36, marginTop: 4, textAlign: 'right' }} />
+            style={{ ...campoJanela, width: 130, textAlign: 'right' }} />
         </label>
-        <button type="submit" disabled={ocupado} style={{ ...s.botao, height: 36 }}>{ocupado ? '…' : 'Adicionar'}</button>
+        <button type="submit" disabled={ocupado} style={{ ...s.botao, height: 38, padding: '0 18px', boxSizing: 'border-box' }}>{ocupado ? '…' : 'Adicionar'}</button>
       </form>
       )}
       {erro && <div style={{ ...s.erro, marginBottom: 10 }}>{erro}</div>}
@@ -343,6 +344,7 @@ function CampoArea({ t, salvando, aoRecarregar }) {
  * `filtro`/`aoFiltrar`: clicar na variedade ou no talhão filtra a gestão à vista inteira; clicar na situação filtra a tabela.
  */
 function TabelaTalhoes({ talhoes, podeEditar, podeReabrir = false, aoSalvar, salvando, filtro = {}, aoFiltrar, aoSituacao, aoRecarregar }) {
+  const tdL = podeEditar ? { ...s.td, verticalAlign: 'middle' } : s.td;
   const variasFazendas = new Set(talhoes.map((t) => t.fazenda)).size > 1;
   return (
     <table style={s.tabela}>
@@ -366,13 +368,13 @@ function TabelaTalhoes({ talhoes, podeEditar, podeReabrir = false, aoSalvar, sal
           const ocupado = salvando === t.talhao_id;
           return (
             <tr key={t.talhao_id}>
-              {variasFazendas && <td style={s.td}>{t.fazenda}</td>}
-              <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }} title={t.talhao_completo}>
+              {variasFazendas && <td style={tdL}>{t.fazenda}</td>}
+              <td style={{ ...tdL, fontWeight: 700, whiteSpace: 'nowrap' }} title={t.talhao_completo}>
                 <Filtravel ativo={filtro.pivo === t.talhao && filtro.pivoFazenda === t.fazenda}
                   titulo={`Filtrar a gestão à vista pelo ${t.talhao} (todas as variedades dele)`}
                   aoClicar={aoFiltrar && (() => aoFiltrar({ pivo: t.talhao, pivoFazenda: t.fazenda }))}>{t.talhao}</Filtravel>
               </td>
-              <td style={{ ...s.td, maxWidth: 260 }}>
+              <td style={{ ...tdL, maxWidth: 260 }}>
                 {t.variedades.length ? t.variedades.map((v, i) => (
                   <React.Fragment key={v}>
                     {i > 0 && <span style={{ color: COR.suave }}> / </span>}
@@ -381,32 +383,32 @@ function TabelaTalhoes({ talhoes, podeEditar, podeReabrir = false, aoSalvar, sal
                   </React.Fragment>
                 )) : '–'}
               </td>
-              <td style={{ ...s.td, ...s.num }}>{fmtArea(t.area)}</td>
-              <td style={podeEditar ? s.td : { ...s.td, ...s.num }} title={t.atualizado_em ? `Atualizado em ${fmtHora(t.atualizado_em)}${t.atualizado_por ? ` por ${t.atualizado_por}` : ''}` : undefined}>
+              <td style={{ ...tdL, ...s.num }}>{fmtArea(t.area)}</td>
+              <td style={podeEditar ? tdL : { ...tdL, ...s.num }} title={t.atualizado_em ? `Atualizado em ${fmtHora(t.atualizado_em)}${t.atualizado_por ? ` por ${t.atualizado_por}` : ''}` : undefined}>
                 {podeEditar ? <CampoArea t={t} salvando={ocupado} aoRecarregar={aoRecarregar} /> : fmtArea(t.area_colhida)}
                 {t.situacao === 'em colheita' && t.producao_kg > 0 && !(t.area_colhida > 0) && (
                   <div style={{ color: COR.laranja, fontSize: 11, fontWeight: 600, marginTop: 4 }}>⚠ tem carga: informe a área</div>
                 )}
               </td>
-              {!podeEditar && <td style={{ ...s.td, ...s.num }}>{t.cargas || '–'}</td>}
-              {!podeEditar && <td style={{ ...s.td, ...s.num }}>{t.producao_kg ? fmtNum(t.producao_kg, 0) : '–'}</td>}
+              {!podeEditar && <td style={{ ...tdL, ...s.num }}>{t.cargas || '–'}</td>}
+              {!podeEditar && <td style={{ ...tdL, ...s.num }}>{t.producao_kg ? fmtNum(t.producao_kg, 0) : '–'}</td>}
               {!podeEditar && (
-                <td style={{ ...s.td, ...s.num }}>
+                <td style={{ ...tdL, ...s.num }}>
                   {t.produtividade == null ? '–' : `${fmtNum(t.produtividade, 1)} ${t.unidade}/ha`}
                   {t.produtividade != null && !t.concluido && <div style={s.aviso}>parcial</div>}
                 </td>
               )}
-              <td style={{ ...s.td, ...s.num, fontWeight: 700, color: t.pct_colhido > 0 ? COR.texto : COR.suave }}
+              <td style={{ ...tdL, ...s.num, fontWeight: 700, color: t.pct_colhido > 0 ? COR.texto : COR.suave }}
                 title={`Colhido: ${fmtArea(t.area_colhida)} de ${fmtArea(t.area)} ha`}>
                 {fmtNum(t.pct_colhido, 0)}%
               </td>
-              <td style={s.td}>
+              <td style={tdL}>
                 <Filtravel titulo={`Mostrar só os talhões "${r.texto.toLowerCase()}"`} aoClicar={aoSituacao && (() => aoSituacao(t.situacao))}>
                   <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: r.fundo, color: r.cor, whiteSpace: 'nowrap' }}>{r.texto}</span>
                 </Filtravel>
               </td>
               {podeEditar && (
-                <td style={s.td}>
+                <td style={tdL}>
                   {t.concluido && !podeReabrir ? null : (
                     <button type="button" disabled={ocupado}
                       title={t.concluido ? 'Reabrir (administrador): volta a receber apontamentos' : 'A colheita do talhão terminou: conta a área inteira e fecha os apontamentos'}
@@ -423,7 +425,7 @@ function TabelaTalhoes({ talhoes, podeEditar, podeReabrir = false, aoSalvar, sal
             </tr>
           );
         })}
-        {talhoes.length === 0 && <tr><td style={s.td} colSpan={12}>Nenhum talhão para os filtros escolhidos.</td></tr>}
+        {talhoes.length === 0 && <tr><td style={tdL} colSpan={12}>Nenhum talhão para os filtros escolhidos.</td></tr>}
       </tbody>
     </table>
   );
