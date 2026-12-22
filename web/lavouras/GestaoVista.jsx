@@ -264,6 +264,9 @@ function JanelaApontamentos({ t, aoFechar, aoMudar }) {
   return (
     <Janela titulo={`Apontamento da colheita · ${t.talhao}`} largura={560} aoFechar={aoFechar}
       subtitulo={`${t.variedades.join(' / ') || 'sem variedade'} · ${fmtArea(t.area)} ha plantados`}>
+      {t.concluido ? (
+        <div style={{ ...s.aviso, marginBottom: 12 }}>Talhão colhido: não recebe mais apontamento. Para lançar ou excluir, o administrador precisa reabrir.</div>
+      ) : (
       <form onSubmit={incluir} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 14 }}>
         <label style={{ fontSize: 12, color: COR.suave }}>Data da colheita
           <input type="date" value={data} max={hojeISO()} onChange={(e) => setData(e.target.value)} style={{ ...s.select, display: 'block', height: 36, marginTop: 4 }} />
@@ -274,6 +277,7 @@ function JanelaApontamentos({ t, aoFechar, aoMudar }) {
         </label>
         <button type="submit" disabled={ocupado} style={{ ...s.botao, height: 36 }}>{ocupado ? '…' : 'Adicionar'}</button>
       </form>
+      )}
       {erro && <div style={{ ...s.erro, marginBottom: 10 }}>{erro}</div>}
       {!lista ? <div style={s.aviso}>Carregando…</div> : (
         <table style={s.tabela}>
@@ -287,8 +291,8 @@ function JanelaApontamentos({ t, aoFechar, aoMudar }) {
                 <td style={{ ...s.td, ...s.num }}>{fmtArea(a.area)}</td>
                 <td style={{ ...s.td, fontSize: 12, color: COR.suave }}>{a.criado_por || '–'}</td>
                 <td style={{ ...s.td, textAlign: 'right' }}>
-                  <button type="button" disabled={ocupado} onClick={() => excluir(a)} title="Excluir este apontamento"
-                    style={{ border: 'none', background: 'none', color: COR.vermelho, cursor: 'pointer', fontSize: 12 }}>Excluir</button>
+                  {!t.concluido && <button type="button" disabled={ocupado} onClick={() => excluir(a)} title="Excluir este apontamento"
+                    style={{ border: 'none', background: 'none', color: COR.vermelho, cursor: 'pointer', fontSize: 12 }}>Excluir</button>}
                 </td>
               </tr>
             ))}
@@ -307,37 +311,28 @@ function JanelaApontamentos({ t, aoFechar, aoMudar }) {
   );
 }
 
-/** Campo da área colhida: grava ao sair do campo ou com Enter. Atingir a área do talhão conclui. Com apontamentos, mostra a soma. */
-function CampoArea({ t, aoSalvar, salvando, aoRecarregar }) {
-  const inicial = t.concluido ? t.area : (t.area_informada ?? '');
-  const [valor, setValor] = useState(inicial === '' ? '' : String(inicial).replace('.', ','));
-  useEffect(() => { setValor(inicial === '' ? '' : String(inicial).replace('.', ',')); }, [inicial]);
-  const gravar = () => {
-    const bruto = String(valor).trim();
-    // "1.234,5" ou "64,06" (vírgula decimal) e também "64.06" (ponto decimal).
-    const texto = bruto.includes(',') ? bruto.replace(/\./g, '').replace(',', '.') : bruto;
-    const area = texto === '' ? null : Number(texto);
-    if (area != null && (!Number.isFinite(area) || area < 0)) { setValor(inicial === '' ? '' : String(inicial)); return; }
-    const atual = t.concluido ? t.area : t.area_informada;
-    if ((area ?? null) === (atual ?? null)) return;
-    aoSalvar(t, { area_colhida: area, concluido: area != null && area >= t.area - 0.005 });
-  };
+/**
+ * Área colhida do talhão: só leitura, a soma dos apontamentos diários (clique para ver a lista). O + abre o apontamento;
+ * talhão colhido não recebe mais lançamento (o administrador reabre).
+ */
+function CampoArea({ t, salvando, aoRecarregar }) {
   const [janela, setJanela] = useState(false);
-  const somados = t.apontamentos > 0;
+  const temLista = t.apontamentos > 0;
   return (
     <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-      <input type="text" inputMode="decimal" value={somados ? fmtArea(t.area_informada) : valor} disabled={salvando} readOnly={somados}
-        aria-label={`Área colhida de ${t.talhao}`} title={somados ? `Soma de ${t.apontamentos} apontamento(s): clique para ver ou lançar` : undefined}
-        placeholder="0,00" onChange={(e) => setValor(e.target.value)} onBlur={somados ? undefined : gravar}
-        onClick={somados ? () => setJanela(true) : undefined}
-        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+      <input type="text" readOnly value={t.area_colhida > 0 ? fmtArea(t.area_colhida) : ''} placeholder="0,00" tabIndex={temLista ? 0 : -1}
+        aria-label={`Área colhida de ${t.talhao}`}
+        title={temLista ? `Soma de ${t.apontamentos} apontamento(s): clique para ver` : t.concluido ? 'Talhão colhido' : 'Use o + para lançar o apontamento do dia'}
+        onClick={temLista ? () => setJanela(true) : undefined}
         style={{ ...s.select, width: 86, height: 34, lineHeight: '32px', padding: '0 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums',
-          ...(somados ? { background: '#f3f7f1', cursor: 'pointer' } : {}) }} />
-      <button type="button" disabled={salvando} onClick={() => setJanela(true)} aria-label={`Apontamento diário de ${t.talhao}`}
-        title="Apontamento diário: data da colheita e hectares; o total vai para o campo"
-        style={{ ...s.botaoSec, height: 34, minWidth: 34, padding: '0 8px', fontSize: 15, fontWeight: 700, lineHeight: 1 }}>
-        +{somados ? <span style={{ fontSize: 11, fontWeight: 600, marginLeft: 3 }}>{t.apontamentos}</span> : null}
-      </button>
+          background: '#f3f7f1', cursor: temLista ? 'pointer' : 'default' }} />
+      {!t.concluido && (
+        <button type="button" disabled={salvando} onClick={() => setJanela(true)} aria-label={`Apontamento diário de ${t.talhao}`}
+          title="Apontamento diário: data da colheita e hectares; o total vai para o campo"
+          style={{ ...s.botaoSec, height: 34, minWidth: 34, padding: '0 8px', fontSize: 15, fontWeight: 700, lineHeight: 1 }}>
+          +{temLista ? <span style={{ fontSize: 11, fontWeight: 600, marginLeft: 3 }}>{t.apontamentos}</span> : null}
+        </button>
+      )}
       {janela && <JanelaApontamentos t={t} aoFechar={() => setJanela(false)} aoMudar={aoRecarregar} />}
     </span>
   );
@@ -347,7 +342,7 @@ function CampoArea({ t, aoSalvar, salvando, aoRecarregar }) {
  * Colunas: talhão, variedade, plantado, área colhida, cargas, produção, produtividade, andamento e situação.
  * `filtro`/`aoFiltrar`: clicar na variedade ou no talhão filtra a gestão à vista inteira; clicar na situação filtra a tabela.
  */
-function TabelaTalhoes({ talhoes, podeEditar, aoSalvar, salvando, filtro = {}, aoFiltrar, aoSituacao, aoRecarregar }) {
+function TabelaTalhoes({ talhoes, podeEditar, podeReabrir = false, aoSalvar, salvando, filtro = {}, aoFiltrar, aoSituacao, aoRecarregar }) {
   const variasFazendas = new Set(talhoes.map((t) => t.fazenda)).size > 1;
   return (
     <table style={s.tabela}>
@@ -388,7 +383,7 @@ function TabelaTalhoes({ talhoes, podeEditar, aoSalvar, salvando, filtro = {}, a
               </td>
               <td style={{ ...s.td, ...s.num }}>{fmtArea(t.area)}</td>
               <td style={podeEditar ? s.td : { ...s.td, ...s.num }} title={t.atualizado_em ? `Atualizado em ${fmtHora(t.atualizado_em)}${t.atualizado_por ? ` por ${t.atualizado_por}` : ''}` : undefined}>
-                {podeEditar ? <CampoArea t={t} aoSalvar={aoSalvar} salvando={ocupado} aoRecarregar={aoRecarregar} /> : fmtArea(t.area_colhida)}
+                {podeEditar ? <CampoArea t={t} salvando={ocupado} aoRecarregar={aoRecarregar} /> : fmtArea(t.area_colhida)}
                 {t.situacao === 'em colheita' && t.producao_kg > 0 && !(t.area_colhida > 0) && (
                   <div style={{ color: COR.laranja, fontSize: 11, fontWeight: 600, marginTop: 4 }}>⚠ tem carga: informe a área</div>
                 )}
@@ -412,14 +407,17 @@ function TabelaTalhoes({ talhoes, podeEditar, aoSalvar, salvando, filtro = {}, a
               </td>
               {podeEditar && (
                 <td style={s.td}>
-                  <button type="button" disabled={ocupado}
-                    title={t.concluido ? 'Reabrir: volta a contar só a área colhida informada' : 'A colheita do talhão terminou: conta a área inteira'}
-                    style={{ ...(t.concluido ? s.botaoSec : s.botao), padding: '5px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
-                    onClick={() => aoSalvar(t, t.concluido
-                      ? { area_colhida: t.area_informada, concluido: false }
-                      : { area_colhida: t.area, concluido: true })}>
-                    {ocupado ? '…' : t.concluido ? 'Reabrir' : 'Concluir'}
-                  </button>
+                  {t.concluido && !podeReabrir ? null : (
+                    <button type="button" disabled={ocupado}
+                      title={t.concluido ? 'Reabrir (administrador): volta a receber apontamentos' : 'A colheita do talhão terminou: conta a área inteira e fecha os apontamentos'}
+                      style={{ ...(t.concluido ? s.botaoSec : s.botao), padding: '5px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+                      onClick={() => {
+                        if (!t.concluido && !window.confirm(`Concluir ${t.talhao}? Depois disso só o administrador reabre para lançar.`)) return;
+                        aoSalvar(t, { concluido: !t.concluido });
+                      }}>
+                      {ocupado ? '…' : t.concluido ? 'Reabrir' : 'Concluir'}
+                    </button>
+                  )}
                 </td>
               )}
             </tr>
@@ -545,9 +543,9 @@ export default function GestaoVista({ qs, editar = false }) {
           </div>
         ))}
         <Painel titulo="Apontamento da área colhida"
-          subtitulo={'Digite os hectares já colhidos de cada talhão (grava ao sair do campo ou com Enter) ou use o + para o apontamento diário (data e hectares; o total vai para o campo). "Concluir" marca o talhão inteiro como colhido. A gestão à vista mostra estes números.'}
+          subtitulo={'Use o + para o apontamento diário de cada talhão (data e hectares); o campo mostra a soma. Talhão colhido não recebe mais lançamento: só o administrador reabre. "Concluir" marca o talhão inteiro como colhido. A gestão à vista mostra estes números.'}
           acoes={filtroSituacao}>
-          <TabelaTalhoes talhoes={talhoes} podeEditar={podeEditar} aoSalvar={salvar} salvando={salvando} aoRecarregar={carregar}
+          <TabelaTalhoes talhoes={talhoes} podeEditar={podeEditar} podeReabrir={Boolean(dados.pode_reabrir)} aoSalvar={salvar} salvando={salvando} aoRecarregar={carregar}
             aoSituacao={(sit) => setSituacao((x) => (x === sit ? '' : sit))} />
         </Painel>
       </div>

@@ -216,6 +216,11 @@ function criarRepo({ query, dialeto = 'postgres' }) {
   }
 
   // ------------------------------------------------------------ apontamento diário da área colhida
+  /** Registro da colheita do talhão: { area_colhida (número ou null), concluido } (sem registro: nada informado). */
+  async function colheitaDoTalhao(talhaoId) {
+    const [c] = await q('SELECT area_colhida, concluido FROM sscrop_talhoes_colheita WHERE talhao_id = ?', [Number(talhaoId)]);
+    return { area_colhida: c && c.area_colhida != null ? Number(c.area_colhida) : null, concluido: Boolean(c && Number(c.concluido) === 1) };
+  }
   async function apontamentosTalhao(talhaoId) {
     const r = await q('SELECT id, data, area, observacao, criado_em, criado_por FROM sscrop_talhoes_apontamentos WHERE talhao_id = ? ORDER BY data, criado_em', [Number(talhaoId)]);
     return r.map((x) => ({ ...x, area: Number(x.area) }));
@@ -1044,7 +1049,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
     auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento, notaParaPdf,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
-    colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, apontamentosTalhao, incluirApontamento, excluirApontamento, contratosVenda, cotacoesDolar,
+    colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, colheitaDoTalhao, apontamentosTalhao, incluirApontamento, excluirApontamento, contratosVenda, cotacoesDolar,
     notasComXml, notasSemXml, marcarXml, gravarTotaisXml, notasSemFrete, andamentoXml, itensNotasCompra, filtrosNotasCompra,
     deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
     financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,

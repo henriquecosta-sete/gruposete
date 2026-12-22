@@ -118,7 +118,7 @@ function criarModuloSscrop(opcoes = {}) {
   };
 
   // --- telas
-  rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao, podeVerLavouras });
+  rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao, podeVerLavouras, podeAdministrar });
   rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos });
   rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
   rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });

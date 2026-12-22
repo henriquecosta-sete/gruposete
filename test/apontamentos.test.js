@@ -43,3 +43,37 @@ test('apontamentos: soma vai para a área colhida, o digitado antes entra, chega
   assert.deepEqual(r.apontamentos.map((a) => a.area), [5.5]);
   await db.close();
 });
+
+test('apontamentos pela rota: talhão colhido não recebe lançamento; reabrir só o administrador; a área não vem do corpo', async () => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { rotasLavouras } = require('../server/rotas/lavouras');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params = []) => { let i = 0; return (await db.query(sql.replace(/\?/g, () => `$${++i}`), params)).rows; };
+  const repo = { ...criarRepo({ query, dialeto: 'postgres' }), talhaoExiste: async () => true };
+  const rotas = {};
+  const reg = (m) => (p, h) => { rotas[`${m} ${p}`] = h; };
+  rotasLavouras({ get: reg('GET'), post: reg('POST'), delete: reg('DELETE') }, {
+    repo, cfg: {}, classificar: null, rota: (fn) => fn, podeFecharTalhao: () => true, podeAdministrar: (u) => u.admin === true,
+  });
+  const chamar = async (rotaNome, { params = {}, body = {}, query: qs = {}, admin = false } = {}) => {
+    let st = 200; let out;
+    await rotas[rotaNome]({ params, body, query: qs, sscropUsuario: { nome: admin ? 'Adm' : 'Op', admin } },
+      { status(x) { st = x; return this; }, json(x) { out = x; return this; } });
+    return { st, out };
+  };
+  let r = await chamar('POST /talhoes/:id/apontamentos', { params: { id: '9' }, body: { data: '2026-12-20', area: 50, area_talhao: 50 } });
+  assert.equal(r.out.concluido, true); // chegou na área: colhido
+  r = await chamar('POST /talhoes/:id/apontamentos', { params: { id: '9' }, body: { data: '2026-12-21', area: 1 } });
+  assert.equal(r.st, 409);
+  r = await chamar('DELETE /talhoes/:id/apontamentos/:apontamento', { params: { id: '9', apontamento: 'x' } });
+  assert.equal(r.st, 409);
+  r = await chamar('POST /talhoes/:id/colheita', { params: { id: '9' }, body: { concluido: false } });
+  assert.equal(r.st, 403);
+  r = await chamar('POST /talhoes/:id/colheita', { params: { id: '9' }, body: { concluido: false, area_colhida: 999 }, admin: true });
+  assert.equal(r.st, 200);
+  assert.equal(r.out.area_colhida, 50); // a soma, não o que veio no corpo
+  r = await chamar('POST /talhoes/:id/apontamentos', { params: { id: '9' }, body: { data: '2026-12-21', area: 1 } });
+  assert.equal(r.out.total, 51);
+  await db.close();
+});
