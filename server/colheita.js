@@ -97,6 +97,7 @@ function montarColheita(talhoes, registros, opcoes = {}) {
     return {
       ...t, area_colhida: areaColhida, area_informada: informada, concluido, situacao,
       atualizado_em: r ? r.atualizado_em : null, atualizado_por: r ? r.atualizado_por : null,
+      apontamentos: r ? Number(r.apontamentos) || 0 : 0,
     };
   });
 
@@ -143,6 +144,7 @@ function montarColheita(talhoes, registros, opcoes = {}) {
         produtividade: t.area_colhida > 0 && t.producao_kg > 0 ? arred(t.producao_kg / t.area_colhida / u(t).kg) : null,
         unidade: u(t).sigla, primeira_carga: t.primeira_carga, ultima_carga: t.ultima_carga,
         situacao: t.situacao, concluido: t.concluido, atualizado_em: t.atualizado_em, atualizado_por: t.atualizado_por,
+        apontamentos: t.apontamentos,
       }))
       .sort((a, b) => ordem[a.situacao] - ordem[b.situacao] || String(a.cultura).localeCompare(String(b.cultura))
         || String(a.talhao_completo).localeCompare(String(b.talhao_completo), 'pt-BR', { numeric: true })),

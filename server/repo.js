@@ -210,7 +210,54 @@ function criarRepo({ query, dialeto = 'postgres' }) {
 
   // ------------------------------------------------------------ gestão à vista: área colhida por talhão
   async function colheitaTalhoes() {
-    return q('SELECT talhao_id, area_colhida, concluido, atualizado_em, atualizado_por FROM sscrop_talhoes_colheita');
+    return q(`SELECT c.talhao_id, c.area_colhida, c.concluido, c.atualizado_em, c.atualizado_por,
+      (SELECT COUNT(*) FROM sscrop_talhoes_apontamentos a WHERE a.talhao_id = c.talhao_id) AS apontamentos
+      FROM sscrop_talhoes_colheita c`);
+  }
+
+  // ------------------------------------------------------------ apontamento diário da área colhida
+  async function apontamentosTalhao(talhaoId) {
+    const r = await q('SELECT id, data, area, observacao, criado_em, criado_por FROM sscrop_talhoes_apontamentos WHERE talhao_id = ? ORDER BY data, criado_em', [Number(talhaoId)]);
+    return r.map((x) => ({ ...x, area: Number(x.area) }));
+  }
+
+  /**
+   * Inclui um apontamento (data, hectares) e grava a soma como a área colhida do talhão. No primeiro apontamento, a
+   * área que já estava digitada no campo vira um apontamento "informado antes", para o total não perder nada.
+   * areaTalhao (opcional): chegando nela, o talhão conclui.
+   */
+  async function incluirApontamento(talhaoId, { data, area, areaTalhao = null }, usuario) {
+    const id = Number(talhaoId);
+    const agora = agoraISO();
+    const quem = quemDe(usuario);
+    const antes = await apontamentosTalhao(id);
+    if (!antes.length) {
+      const [c] = await q('SELECT area_colhida, atualizado_em, atualizado_por FROM sscrop_talhoes_colheita WHERE talhao_id = ?', [id]);
+      if (c && Number(c.area_colhida) > 0) {
+        await q('INSERT INTO sscrop_talhoes_apontamentos (id, talhao_id, data, area, observacao, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [crypto.randomUUID(), id, String(c.atualizado_em || agora).slice(0, 10), String(Number(c.area_colhida)), 'informado antes', agora, c.atualizado_por || quem]);
+      }
+    }
+    await q('INSERT INTO sscrop_talhoes_apontamentos (id, talhao_id, data, area, observacao, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [crypto.randomUUID(), id, data, String(area), null, agora, quem]);
+    return somarApontamentos(id, { areaTalhao }, usuario);
+  }
+
+  async function excluirApontamento(talhaoId, apontamentoId, { areaTalhao = null } = {}, usuario) {
+    const id = Number(talhaoId);
+    await q('DELETE FROM sscrop_talhoes_apontamentos WHERE id = ? AND talhao_id = ?', [String(apontamentoId), id]);
+    return somarApontamentos(id, { areaTalhao }, usuario);
+  }
+
+  /** Grava a soma dos apontamentos como a área colhida; mantém "concluído" (reabrir é no botão) e conclui ao chegar na área do talhão. */
+  async function somarApontamentos(id, { areaTalhao = null } = {}, usuario) {
+    const lista = await apontamentosTalhao(id);
+    const soma = Math.round(lista.reduce((s, a) => s + a.area, 0) * 10000) / 10000;
+    const [c] = await q('SELECT concluido FROM sscrop_talhoes_colheita WHERE talhao_id = ?', [id]);
+    const chegou = areaTalhao != null && soma >= Number(areaTalhao) - 0.005;
+    const concluido = Boolean(c && Number(c.concluido) === 1) || chegou;
+    await gravarColheitaTalhao(id, { areaColhida: soma, concluido }, usuario);
+    return { apontamentos: lista, total: soma, concluido };
   }
 
   /**
@@ -997,7 +1044,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
     auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento, notaParaPdf,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
-    colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, contratosVenda, cotacoesDolar,
+    colheitaTalhoes, gravarColheitaTalhao, talhaoExiste, apontamentosTalhao, incluirApontamento, excluirApontamento, contratosVenda, cotacoesDolar,
     notasComXml, notasSemXml, marcarXml, gravarTotaisXml, notasSemFrete, andamentoXml, itensNotasCompra, filtrosNotasCompra,
     deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
     financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,

@@ -152,6 +152,19 @@ INSERT INTO sscrop_talhoes_colheita (talhao_id, area_colhida, concluido, atualiz
   SELECT talhao_id, NULL, 1, fechado_em, fechado_por FROM sscrop_talhoes_fechados
   ON CONFLICT (talhao_id) DO NOTHING;
 
+-- Gestão à vista: apontamento diário da área colhida (data da colheita e hectares). Com apontamentos, a área colhida
+-- do talhão (sscrop_talhoes_colheita.area_colhida) é a soma deles. observacao: 'informado antes' na área já digitada.
+CREATE TABLE IF NOT EXISTS sscrop_talhoes_apontamentos (
+  id               VARCHAR(40)   PRIMARY KEY,
+  talhao_id        BIGINT        NOT NULL,
+  data             VARCHAR(10)   NOT NULL,
+  area             DECIMAL(18,4) NOT NULL,
+  observacao       VARCHAR(255),
+  criado_em        VARCHAR(30)   NOT NULL,
+  criado_por       VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS sscrop_talhoes_apontamentos_talhao ON sscrop_talhoes_apontamentos (talhao_id);
+
 -- Contratos de venda (SSCrop /sale_contracts, ativos e finalizados). Quantidades em kg; valor na moeda da venda.
 -- vencimentos/recebidos: listas JSON das parcelas da venda, na mesma ordem (null: venda à vista).
 CREATE TABLE IF NOT EXISTS sscrop_contratos_venda (

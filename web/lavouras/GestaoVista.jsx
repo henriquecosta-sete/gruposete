@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { pedir, fmtArea, fmtHora, fmtNum, s, COR } from '../comum';
+import { pedir, fmtArea, fmtData, fmtHora, fmtNum, s, COR } from '../comum';
+import { Janela } from '../suprimentos/base';
 import { Painel, Filtravel, FaixaFiltro } from '../ui';
 
 /**
@@ -218,8 +219,96 @@ function ComparativoVariedades({ variedades, filtro = {}, aoFiltrar }) {
   );
 }
 
-/** Campo da área colhida: grava ao sair do campo ou com Enter. Atingir a área do talhão conclui. */
-function CampoArea({ t, aoSalvar, salvando }) {
+/** Texto "64,06" / "1.234,5" / "64.06" → número (null se vazio; NaN se inválido). */
+const lerHa = (bruto) => {
+  const s0 = String(bruto).trim();
+  if (s0 === '') return null;
+  return Number(s0.includes(',') ? s0.replace(/\./g, '').replace(',', '.') : s0);
+};
+const hojeISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+/**
+ * Janela do apontamento diário: data da colheita e hectares; a lista dos já lançados (com excluir) e o total, que é a
+ * área colhida do talhão. Na primeira vez, a área já digitada no campo entra como "informado antes".
+ */
+function JanelaApontamentos({ t, aoFechar, aoMudar }) {
+  const [lista, setLista] = useState(null);
+  const [data, setData] = useState(hojeISO());
+  const [ha, setHa] = useState('');
+  const [erro, setErro] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const total = lista ? lista.reduce((s0, a) => s0 + a.area, 0) : null;
+  useEffect(() => {
+    pedir(`/talhoes/${t.talhao_id}/apontamentos`).then((d) => setLista(d.apontamentos)).catch((e) => setErro(e.message));
+  }, [t.talhao_id]);
+  const incluir = async (e) => {
+    e.preventDefault();
+    const area = lerHa(ha);
+    if (!data) { setErro('Informe a data da colheita.'); return; }
+    if (!(area > 0)) { setErro('Informe os hectares colhidos.'); return; }
+    setOcupado(true); setErro('');
+    try {
+      const r = await pedir(`/talhoes/${t.talhao_id}/apontamentos`, { method: 'POST', body: JSON.stringify({ data, area, area_talhao: t.area }) });
+      setLista(r.apontamentos); setHa(''); aoMudar();
+    } catch (x) { setErro(x.message); } finally { setOcupado(false); }
+  };
+  const excluir = async (a) => {
+    if (!window.confirm(`Excluir o apontamento de ${fmtData(a.data)} (${fmtArea(a.area)} ha)?`)) return;
+    setOcupado(true); setErro('');
+    try {
+      const r = await pedir(`/talhoes/${t.talhao_id}/apontamentos/${encodeURIComponent(a.id)}?area_talhao=${t.area}`, { method: 'DELETE', body: '{}' });
+      setLista(r.apontamentos); aoMudar();
+    } catch (x) { setErro(x.message); } finally { setOcupado(false); }
+  };
+  const restante = total != null ? Math.max(t.area - total, 0) : null;
+  return (
+    <Janela titulo={`Apontamento da colheita · ${t.talhao}`} largura={560} aoFechar={aoFechar}
+      subtitulo={`${t.variedades.join(' / ') || 'sem variedade'} · ${fmtArea(t.area)} ha plantados`}>
+      <form onSubmit={incluir} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 14 }}>
+        <label style={{ fontSize: 12, color: COR.suave }}>Data da colheita
+          <input type="date" value={data} max={hojeISO()} onChange={(e) => setData(e.target.value)} style={{ ...s.select, display: 'block', height: 36, marginTop: 4 }} />
+        </label>
+        <label style={{ fontSize: 12, color: COR.suave }}>Hectares colhidos
+          <input type="text" inputMode="decimal" value={ha} placeholder="0,00" autoFocus onChange={(e) => setHa(e.target.value)}
+            style={{ ...s.select, display: 'block', width: 120, height: 36, marginTop: 4, textAlign: 'right' }} />
+        </label>
+        <button type="submit" disabled={ocupado} style={{ ...s.botao, height: 36 }}>{ocupado ? '…' : 'Adicionar'}</button>
+      </form>
+      {erro && <div style={{ ...s.erro, marginBottom: 10 }}>{erro}</div>}
+      {!lista ? <div style={s.aviso}>Carregando…</div> : (
+        <table style={s.tabela}>
+          <thead>
+            <tr><th style={s.th}>Data</th><th style={{ ...s.th, ...s.num }}>Hectares</th><th style={s.th}>Lançado por</th><th style={s.th} /></tr>
+          </thead>
+          <tbody>
+            {lista.map((a) => (
+              <tr key={a.id}>
+                <td style={s.td}>{fmtData(a.data)}{a.observacao && <div style={{ fontSize: 11, color: COR.suave }}>{a.observacao}</div>}</td>
+                <td style={{ ...s.td, ...s.num }}>{fmtArea(a.area)}</td>
+                <td style={{ ...s.td, fontSize: 12, color: COR.suave }}>{a.criado_por || '–'}</td>
+                <td style={{ ...s.td, textAlign: 'right' }}>
+                  <button type="button" disabled={ocupado} onClick={() => excluir(a)} title="Excluir este apontamento"
+                    style={{ border: 'none', background: 'none', color: COR.vermelho, cursor: 'pointer', fontSize: 12 }}>Excluir</button>
+                </td>
+              </tr>
+            ))}
+            {lista.length === 0 && <tr><td style={s.td} colSpan={4}>Nenhum apontamento ainda.</td></tr>}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td style={{ ...s.td, fontWeight: 700 }}>Total colhido</td>
+              <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{fmtArea(total)}</td>
+              <td style={{ ...s.td, fontSize: 12, color: COR.suave }} colSpan={2}>{restante > 0.005 ? `faltam ${fmtArea(restante)} ha` : 'área do talhão completa'}</td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </Janela>
+  );
+}
+
+/** Campo da área colhida: grava ao sair do campo ou com Enter. Atingir a área do talhão conclui. Com apontamentos, mostra a soma. */
+function CampoArea({ t, aoSalvar, salvando, aoRecarregar }) {
   const inicial = t.concluido ? t.area : (t.area_informada ?? '');
   const [valor, setValor] = useState(inicial === '' ? '' : String(inicial).replace('.', ','));
   useEffect(() => { setValor(inicial === '' ? '' : String(inicial).replace('.', ',')); }, [inicial]);
@@ -233,11 +322,24 @@ function CampoArea({ t, aoSalvar, salvando }) {
     if ((area ?? null) === (atual ?? null)) return;
     aoSalvar(t, { area_colhida: area, concluido: area != null && area >= t.area - 0.005 });
   };
+  const [janela, setJanela] = useState(false);
+  const somados = t.apontamentos > 0;
   return (
-    <input type="text" inputMode="decimal" value={valor} disabled={salvando} aria-label={`Área colhida de ${t.talhao}`}
-      placeholder="0,00" onChange={(e) => setValor(e.target.value)} onBlur={gravar}
-      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-      style={{ ...s.select, width: 86, height: 34, lineHeight: '32px', padding: '0 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }} />
+    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+      <input type="text" inputMode="decimal" value={somados ? fmtArea(t.area_informada) : valor} disabled={salvando} readOnly={somados}
+        aria-label={`Área colhida de ${t.talhao}`} title={somados ? `Soma de ${t.apontamentos} apontamento(s): clique para ver ou lançar` : undefined}
+        placeholder="0,00" onChange={(e) => setValor(e.target.value)} onBlur={somados ? undefined : gravar}
+        onClick={somados ? () => setJanela(true) : undefined}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        style={{ ...s.select, width: 86, height: 34, lineHeight: '32px', padding: '0 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums',
+          ...(somados ? { background: '#f3f7f1', cursor: 'pointer' } : {}) }} />
+      <button type="button" disabled={salvando} onClick={() => setJanela(true)} aria-label={`Apontamento diário de ${t.talhao}`}
+        title="Apontamento diário: data da colheita e hectares; o total vai para o campo"
+        style={{ ...s.botaoSec, height: 34, minWidth: 34, padding: '0 8px', fontSize: 15, fontWeight: 700, lineHeight: 1 }}>
+        +{somados ? <span style={{ fontSize: 11, fontWeight: 600, marginLeft: 3 }}>{t.apontamentos}</span> : null}
+      </button>
+      {janela && <JanelaApontamentos t={t} aoFechar={() => setJanela(false)} aoMudar={aoRecarregar} />}
+    </span>
   );
 }
 
@@ -245,7 +347,7 @@ function CampoArea({ t, aoSalvar, salvando }) {
  * Colunas: talhão, variedade, plantado, área colhida, cargas, produção, produtividade, andamento e situação.
  * `filtro`/`aoFiltrar`: clicar na variedade ou no talhão filtra a gestão à vista inteira; clicar na situação filtra a tabela.
  */
-function TabelaTalhoes({ talhoes, podeEditar, aoSalvar, salvando, filtro = {}, aoFiltrar, aoSituacao }) {
+function TabelaTalhoes({ talhoes, podeEditar, aoSalvar, salvando, filtro = {}, aoFiltrar, aoSituacao, aoRecarregar }) {
   const variasFazendas = new Set(talhoes.map((t) => t.fazenda)).size > 1;
   return (
     <table style={s.tabela}>
@@ -286,7 +388,7 @@ function TabelaTalhoes({ talhoes, podeEditar, aoSalvar, salvando, filtro = {}, a
               </td>
               <td style={{ ...s.td, ...s.num }}>{fmtArea(t.area)}</td>
               <td style={podeEditar ? s.td : { ...s.td, ...s.num }} title={t.atualizado_em ? `Atualizado em ${fmtHora(t.atualizado_em)}${t.atualizado_por ? ` por ${t.atualizado_por}` : ''}` : undefined}>
-                {podeEditar ? <CampoArea t={t} aoSalvar={aoSalvar} salvando={ocupado} /> : fmtArea(t.area_colhida)}
+                {podeEditar ? <CampoArea t={t} aoSalvar={aoSalvar} salvando={ocupado} aoRecarregar={aoRecarregar} /> : fmtArea(t.area_colhida)}
                 {t.situacao === 'em colheita' && t.producao_kg > 0 && !(t.area_colhida > 0) && (
                   <div style={{ color: COR.laranja, fontSize: 11, fontWeight: 600, marginTop: 4 }}>⚠ tem carga: informe a área</div>
                 )}
@@ -443,9 +545,9 @@ export default function GestaoVista({ qs, editar = false }) {
           </div>
         ))}
         <Painel titulo="Apontamento da área colhida"
-          subtitulo={'Digite os hectares já colhidos de cada talhão (grava ao sair do campo ou com Enter). "Concluir" marca o talhão inteiro como colhido. A gestão à vista mostra estes números.'}
+          subtitulo={'Digite os hectares já colhidos de cada talhão (grava ao sair do campo ou com Enter) ou use o + para o apontamento diário (data e hectares; o total vai para o campo). "Concluir" marca o talhão inteiro como colhido. A gestão à vista mostra estes números.'}
           acoes={filtroSituacao}>
-          <TabelaTalhoes talhoes={talhoes} podeEditar={podeEditar} aoSalvar={salvar} salvando={salvando}
+          <TabelaTalhoes talhoes={talhoes} podeEditar={podeEditar} aoSalvar={salvar} salvando={salvando} aoRecarregar={carregar}
             aoSituacao={(sit) => setSituacao((x) => (x === sit ? '' : sit))} />
         </Painel>
       </div>

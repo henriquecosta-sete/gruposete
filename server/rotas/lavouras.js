@@ -71,8 +71,41 @@ function rotasLavouras(router, { repo, cfg, classificar, rota, podeFecharTalhao,
     if (area != null && !(typeof area === 'number' && Number.isFinite(area) && area >= 0 && area <= 100000)) {
       return res.status(400).json({ error: 'Área colhida inválida.' });
     }
-    await repo.gravarColheitaTalhao(id, { areaColhida: area, concluido }, req.sscropUsuario);
-    return res.json({ ok: true, talhao_id: id, area_colhida: area ?? null, concluido });
+    // Talhão com apontamentos diários: a área colhida é sempre a soma deles (o botão só conclui ou reabre).
+    const apont = await repo.apontamentosTalhao(id);
+    const areaFinal = apont.length ? Math.round(apont.reduce((s, x) => s + x.area, 0) * 10000) / 10000 : area;
+    await repo.gravarColheitaTalhao(id, { areaColhida: areaFinal, concluido }, req.sscropUsuario);
+    return res.json({ ok: true, talhao_id: id, area_colhida: areaFinal ?? null, concluido });
+  }));
+
+  // Apontamento diário da área colhida: GET lista; POST { data: 'AAAA-MM-DD', area: 12.5, area_talhao? } inclui;
+  // DELETE /:apontamento exclui. A área colhida do talhão passa a ser a soma.
+  const talhaoParaApontar = async (req, res) => {
+    if (!(await podeFecharTalhao(req.sscropUsuario))) { res.status(403).json({ error: 'Sem permissão para apontar a colheita.' }); return null; }
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || !(await repo.talhaoExiste(id))) { res.status(404).json({ error: 'Talhão não encontrado.' }); return null; }
+    return id;
+  };
+  const areaTalhaoDe = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+  router.get('/talhoes/:id/apontamentos', rota(async (req, res) => {
+    const id = await talhaoParaApontar(req, res);
+    if (id == null) return undefined;
+    const lista = await repo.apontamentosTalhao(id);
+    return res.json({ apontamentos: lista, total: Math.round(lista.reduce((s, x) => s + x.area, 0) * 10000) / 10000 });
+  }));
+  router.post('/talhoes/:id/apontamentos', rota(async (req, res) => {
+    const id = await talhaoParaApontar(req, res);
+    if (id == null) return undefined;
+    const { data, area, area_talhao: areaTalhao } = req.body || {};
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) || Number.isNaN(Date.parse(`${data}T12:00:00Z`))) return res.status(400).json({ error: 'Informe a data da colheita.' });
+    if (data > new Date(Date.now() + 86400000).toISOString().slice(0, 10)) return res.status(400).json({ error: 'A data da colheita não pode ser no futuro.' });
+    if (!(typeof area === 'number' && Number.isFinite(area) && area > 0 && area <= 100000)) return res.status(400).json({ error: 'Informe os hectares colhidos (maior que zero).' });
+    return res.json(await repo.incluirApontamento(id, { data, area, areaTalhao: areaTalhaoDe(areaTalhao) }, req.sscropUsuario));
+  }));
+  router.delete('/talhoes/:id/apontamentos/:apontamento', rota(async (req, res) => {
+    const id = await talhaoParaApontar(req, res);
+    if (id == null) return undefined;
+    return res.json(await repo.excluirApontamento(id, String(req.params.apontamento).slice(0, 40), { areaTalhao: areaTalhaoDe(Number(req.query.area_talhao)) }, req.sscropUsuario));
   }));
 }
 
