@@ -1,0 +1,499 @@
+import React, { useEffect, useMemo, useState } from 'react';
+
+/**
+ * Lavoura › Romaneios de carregamento (server/rotas/romaneios.js). Feita primeiro para o celular: na chegada do
+ * caminhão, fotografa a CNH e o CRLV (a leitura automática preenche os campos; a pessoa confere e corrige), escolhe
+ * o talhão previsto (a variedade vem do plantio) e emite; o romaneio sai em A4 para imprimir. No computador: a lista
+ * com a busca, o detalhe, o talhão efetivo, as correções (com motivo) e o cancelamento.
+ */
+
+import { API, pedir, fmtData, s, COR } from '../comum';
+
+const AMBAR = '#9a5800';
+const AZUL = '#2853a8';
+const postar = (caminho, corpo) => pedir(caminho, { method: 'POST', body: JSON.stringify(corpo) });
+const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–');
+const soDigitos = (v) => String(v ?? '').replace(/\D+/g, '');
+const cpfFmt = (v) => { const c = soDigitos(v).slice(0, 11); return c.length > 9 ? `${c.slice(0, 3)}.${c.slice(3, 6)}.${c.slice(6, 9)}-${c.slice(9)}` : c.length > 6 ? `${c.slice(0, 3)}.${c.slice(3, 6)}.${c.slice(6)}` : c.length > 3 ? `${c.slice(0, 3)}.${c.slice(3)}` : c; };
+function cpfValido(v) {
+  const c = soDigitos(v);
+  if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
+  const dv = (n) => { let t = 0; for (let i = 0; i < n; i += 1) t += Number(c[i]) * (n + 1 - i); const r = (t * 10) % 11; return r === 10 ? 0 : r; };
+  return dv(9) === Number(c[9]) && dv(10) === Number(c[10]);
+}
+const placaLimpa = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 7);
+const placaValida = (v) => /^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placaLimpa(v));
+const urlApi = (c) => `${API}${c}`;
+
+/** Largura estreita (celular): uma coluna, botões grandes. */
+function useEstreito(limite = 720) {
+  const [estreito, setEstreito] = useState(() => typeof window !== 'undefined' && window.innerWidth < limite);
+  useEffect(() => {
+    const f = () => setEstreito(window.innerWidth < limite);
+    window.addEventListener('resize', f);
+    return () => window.removeEventListener('resize', f);
+  }, [limite]);
+  return estreito;
+}
+
+/** Reduz a foto do celular (até 1600 px, JPEG) antes de mandar: a CNH continua legível e o envio fica leve. */
+async function reduzirFoto(arquivo, max = 1600, qualidade = 0.82) {
+  const url = URL.createObjectURL(arquivo);
+  try {
+    const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => falha(new Error('Não deu para abrir a foto.')); i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k);
+    c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', qualidade).split(',')[1];
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const rotuloCampo = { ...s.campo, gap: 5 };
+const entrada = (largo, erro) => ({ ...s.select, width: largo ? '100%' : 260, maxWidth: '100%', borderColor: erro ? COR.vermelho : COR.borda });
+const secao = { ...s.painel, padding: '18px 18px', marginBottom: 14 };
+const tituloSecao = { margin: '0 0 12px', fontSize: 16, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 };
+const Bola = ({ n, ok }) => <span style={{ width: 24, height: 24, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800, color: '#fff', background: ok ? COR.verdeForte : COR.suave }}>{ok ? '✓' : n}</span>;
+const Situacao = ({ r }) => {
+  const c = r.situacao === 'cancelado' ? { t: 'Cancelado', cor: COR.vermelho, fundo: '#fdecea' } : { t: 'Emitido', cor: COR.verdeForte, fundo: COR.verdeClaro };
+  return <span style={{ padding: '2px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: c.cor, background: c.fundo, whiteSpace: 'nowrap' }}>{c.t}</span>;
+};
+
+/** Foto de um documento: abre a câmera (no celular), manda, mostra a miniatura e devolve o que foi lido. */
+function FotoDocumento({ tipo, rotulo, doc, aoLer }) {
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState('');
+  const escolher = async (e) => {
+    const arq = e.target.files?.[0];
+    e.target.value = '';
+    if (!arq) return;
+    setEnviando(true); setErro('');
+    try {
+      const conteudo = await reduzirFoto(arq);
+      const r = await postar('/romaneios/documentos', { tipo, mime: 'image/jpeg', conteudo });
+      aoLer({ ...r, previa: `data:image/jpeg;base64,${conteudo}` });
+    } catch (er) { setErro(er.message); } finally { setEnviando(false); }
+  };
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+      {doc?.previa && <img src={doc.previa} alt={rotulo} style={{ width: 96, height: 64, objectFit: 'cover', borderRadius: 8, border: `1px solid ${COR.borda}` }} />}
+      <label style={{ ...s.botaoSec, display: 'inline-flex', alignItems: 'center', gap: 8, cursor: enviando ? 'wait' : 'pointer', padding: '12px 16px' }}>
+        <span aria-hidden>📷</span>{enviando ? 'Lendo a foto…' : doc ? `Fotografar a ${rotulo} de novo` : `Fotografar a ${rotulo}`}
+        <input type="file" accept="image/*" capture="environment" onChange={escolher} disabled={enviando} style={{ display: 'none' }} />
+      </label>
+      {doc && !doc.erro_leitura && doc.leitura && <span style={{ fontSize: 12.5, color: COR.verdeForte, fontWeight: 600 }}>Lido. Confira os campos abaixo.</span>}
+      {doc?.erro_leitura && <span style={{ fontSize: 12.5, color: AMBAR }}>{doc.erro_leitura}</span>}
+      {doc?.leitura?.outro_documento && <span style={{ fontSize: 12.5, color: COR.vermelho, fontWeight: 600 }}>A foto não parece ser a {rotulo}.</span>}
+      {erro && <span style={{ fontSize: 12.5, color: COR.vermelho }}>{erro}</span>}
+    </div>
+  );
+}
+
+function Campo({ rotulo, valor, aoMudar, erro, aviso, largo, ...resto }) {
+  return (
+    <label style={{ ...rotuloCampo, flex: largo ? '1 1 100%' : '1 1 220px' }}>
+      {rotulo}
+      <input style={entrada(true, erro)} value={valor} onChange={(e) => aoMudar(e.target.value)} {...resto} />
+      {(erro || aviso) && <span style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 500, fontSize: 12, color: erro ? COR.vermelho : AMBAR }}>{erro || aviso}</span>}
+    </label>
+  );
+}
+
+/** Novo romaneio: fazenda/safra → motorista (CNH) → caminhão (CRLV) → talhão → emitir. */
+function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
+  const estreito = useEstreito();
+  const [d, setD] = useState({ fazenda_id: opcoes.padrao.fazenda_id || '', safra_id: opcoes.padrao.safra_id || '', motorista_nome: '', motorista_cpf: '', motorista_cnh: '',
+    motorista_cnh_categoria: '', placa: '', veiculo_marca_modelo: '', talhao_id: '', variedade: '', observacao: '' });
+  const [veiculoDados, setVeiculoDados] = useState({});
+  const [docs, setDocs] = useState({});
+  const [faltando, setFaltando] = useState({ cnh: [], crlv: [] });
+  const [validade, setValidade] = useState(null);
+  const [talhoes, setTalhoes] = useState(null);
+  const [buscaTalhao, setBuscaTalhao] = useState('');
+  const [tentou, setTentou] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState('');
+  const mudar = (c) => (v) => setD((x) => ({ ...x, [c]: v }));
+
+  useEffect(() => {
+    if (!d.fazenda_id || !d.safra_id) { setTalhoes(null); return; }
+    setTalhoes(null);
+    pedir(`/romaneios/talhoes?fazenda_id=${d.fazenda_id}&safra_id=${d.safra_id}`).then((r) => setTalhoes(r.talhoes)).catch((e) => setErro(e.message));
+    setD((x) => ({ ...x, talhao_id: '', variedade: '' }));
+  }, [d.fazenda_id, d.safra_id]);
+
+  const leuCnh = (r) => {
+    setDocs((x) => ({ ...x, cnh: r }));
+    const c = r.leitura?.campos || {};
+    setD((x) => ({ ...x, motorista_nome: c.motorista_nome || x.motorista_nome, motorista_cpf: c.motorista_cpf ? cpfFmt(c.motorista_cpf) : x.motorista_cpf,
+      motorista_cnh: c.motorista_cnh || x.motorista_cnh, motorista_cnh_categoria: c.motorista_cnh_categoria || x.motorista_cnh_categoria }));
+    setFaltando((x) => ({ ...x, cnh: r.leitura?.faltando || [] }));
+    setValidade(c.validade ? { data: c.validade, vencida: c.vencida } : null);
+  };
+  const leuCrlv = (r) => {
+    setDocs((x) => ({ ...x, crlv: r }));
+    const c = r.leitura?.campos || {};
+    setD((x) => ({ ...x, placa: c.placa || x.placa, veiculo_marca_modelo: c.veiculo_marca_modelo || x.veiculo_marca_modelo }));
+    setVeiculoDados(c.veiculo_dados || {});
+    setFaltando((x) => ({ ...x, crlv: r.leitura?.faltando || [] }));
+  };
+
+  const talhao = talhoes?.find((t) => String(t.id) === String(d.talhao_id));
+  const filtrados = useMemo(() => {
+    const b = buscaTalhao.trim().toLowerCase();
+    return (talhoes || []).filter((t) => !b || `${t.nome} ${t.cultura || ''} ${t.variedade || ''}`.toLowerCase().includes(b));
+  }, [talhoes, buscaTalhao]);
+
+  const er = {
+    motorista_nome: d.motorista_nome.trim().length < 3 && 'Informe o nome.',
+    motorista_cpf: !cpfValido(d.motorista_cpf) && (soDigitos(d.motorista_cpf) ? 'CPF inválido: confira os números.' : 'Informe o CPF.'),
+    motorista_cnh: soDigitos(d.motorista_cnh).length !== 11 && (soDigitos(d.motorista_cnh) ? 'São 11 números.' : 'Informe o nº da CNH.'),
+    placa: !placaValida(d.placa) && (d.placa ? 'Placa inválida (ABC1234 ou ABC1D23).' : 'Informe a placa.'),
+    talhao_id: !d.talhao_id && 'Escolha o talhão.',
+  };
+  const okMotorista = !er.motorista_nome && !er.motorista_cpf && !er.motorista_cnh;
+  const okCaminhao = !er.placa;
+  const pronto = okMotorista && okCaminhao && !er.talhao_id && d.fazenda_id && d.safra_id;
+  const mostrar = (c) => (tentou ? er[c] : null);
+
+  const emitir = async () => {
+    setTentou(true);
+    if (!pronto) { setErro('Faltam dados obrigatórios: veja os campos em vermelho.'); return; }
+    setSalvando(true); setErro('');
+    try {
+      const r = await postar('/romaneios', { ...d, motorista_cpf: soDigitos(d.motorista_cpf), placa: placaLimpa(d.placa), veiculo_dados: veiculoDados,
+        documentos: [docs.cnh?.id, docs.crlv?.id].filter(Boolean) });
+      aoEmitir(r.romaneio);
+    } catch (e) { setErro(e.message); } finally { setSalvando(false); }
+  };
+
+  return (
+    <div style={{ maxWidth: 820 }}>
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={1} ok={d.fazenda_id && d.safra_id} />Fazenda e safra</h2>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Fazenda
+            <select style={{ ...s.lista, width: '100%' }} value={d.fazenda_id} onChange={(e) => mudar('fazenda_id')(e.target.value)}>
+              <option value="">Escolha…</option>
+              {opcoes.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+            </select>
+          </label>
+          <label style={{ ...rotuloCampo, flex: '1 1 160px' }}>Safra
+            <select style={{ ...s.lista, width: '100%' }} value={d.safra_id} onChange={(e) => mudar('safra_id')(e.target.value)}>
+              <option value="">Escolha…</option>
+              {opcoes.safras.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={2} ok={okMotorista} />Motorista</h2>
+        <FotoDocumento tipo="cnh" rotulo="CNH" doc={docs.cnh} aoLer={leuCnh} />
+        {faltando.cnh.length > 0 && <div style={{ fontSize: 12.5, color: AMBAR, marginBottom: 10 }}>Não deu para ler: {faltando.cnh.join(', ')}. Preencha à mão.</div>}
+        {validade?.vencida && <div style={{ fontSize: 12.5, color: COR.vermelho, fontWeight: 600, marginBottom: 10 }}>⚠ CNH vencida em {fmtData(validade.data)}.</div>}
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <Campo largo rotulo="Nome completo" valor={d.motorista_nome} aoMudar={(v) => mudar('motorista_nome')(v.toUpperCase())} erro={mostrar('motorista_nome')} autoComplete="off" />
+          <Campo rotulo="CPF" valor={d.motorista_cpf} aoMudar={(v) => mudar('motorista_cpf')(cpfFmt(v))} erro={mostrar('motorista_cpf') || (soDigitos(d.motorista_cpf).length === 11 && er.motorista_cpf)} inputMode="numeric" autoComplete="off" />
+          <Campo rotulo="Nº da CNH" valor={d.motorista_cnh} aoMudar={(v) => mudar('motorista_cnh')(soDigitos(v).slice(0, 11))} erro={mostrar('motorista_cnh')} inputMode="numeric" autoComplete="off" />
+          <label style={{ ...rotuloCampo, flex: '0 1 120px' }}>Categoria
+            <select style={{ ...s.lista, width: '100%' }} value={d.motorista_cnh_categoria} onChange={(e) => mudar('motorista_cnh_categoria')(e.target.value)}>
+              <option value="">–</option>
+              {['A', 'B', 'C', 'D', 'E', 'AB', 'AC', 'AD', 'AE'].map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={3} ok={okCaminhao} />Caminhão</h2>
+        <FotoDocumento tipo="crlv" rotulo="CRLV" doc={docs.crlv} aoLer={leuCrlv} />
+        {faltando.crlv.length > 0 && <div style={{ fontSize: 12.5, color: AMBAR, marginBottom: 10 }}>Não deu para ler: {faltando.crlv.join(', ')}. Preencha à mão.</div>}
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <Campo rotulo="Placa" valor={d.placa} aoMudar={(v) => mudar('placa')(placaLimpa(v))} erro={mostrar('placa')} autoComplete="off" autoCapitalize="characters" />
+          <Campo rotulo="Marca / modelo" valor={d.veiculo_marca_modelo} aoMudar={(v) => mudar('veiculo_marca_modelo')(v.toUpperCase())} autoComplete="off" />
+        </div>
+        {Object.keys(veiculoDados).length > 0 && (
+          <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 8 }}>
+            Do CRLV: {[veiculoDados.ano_fabricacao && `ano ${veiculoDados.ano_fabricacao}${veiculoDados.ano_modelo ? `/${veiculoDados.ano_modelo}` : ''}`, veiculoDados.cor, veiculoDados.especie_tipo,
+              veiculoDados.municipio && `${veiculoDados.municipio}${veiculoDados.uf ? `/${veiculoDados.uf}` : ''}`].filter(Boolean).join(' · ')}
+          </div>
+        )}
+      </section>
+
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={4} ok={Boolean(talhao)} />Talhão previsto</h2>
+        {!d.fazenda_id || !d.safra_id ? <div style={s.aviso}>Escolha a fazenda e a safra.</div> : !talhoes ? <div style={s.aviso}>Carregando os talhões…</div> : !talhoes.length ? (
+          <div style={s.aviso}>Nenhum talhão com cultivo ativo nessa fazenda e safra.</div>
+        ) : (
+          <>
+            {talhoes.length > 8 && <input style={{ ...entrada(true), marginBottom: 10 }} placeholder="Procurar talhão, cultura ou variedade" value={buscaTalhao} onChange={(e) => setBuscaTalhao(e.target.value)} />}
+            <div style={{ display: 'grid', gridTemplateColumns: estreito ? '1fr' : 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+              {filtrados.map((t) => {
+                const sel = String(t.id) === String(d.talhao_id);
+                return (
+                  <button key={t.id} type="button" onClick={() => setD((x) => ({ ...x, talhao_id: t.id, variedade: t.variedade || '' }))}
+                    style={{ textAlign: 'left', padding: '10px 12px', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14,
+                      border: `2px solid ${sel ? COR.verdeForte : COR.borda}`, background: sel ? COR.verdeClaro : '#fff', color: COR.texto }}>
+                    <div style={{ fontWeight: 700 }}>{t.nome}</div>
+                    <div style={{ fontSize: 12, color: COR.suave }}>{[t.cultura, t.variedade || 'sem variedade no plantio'].filter(Boolean).join(' · ')}</div>
+                  </button>
+                );
+              })}
+            </div>
+            {talhao && talhao.variedades.length > 1 && (
+              <label style={{ ...rotuloCampo, marginTop: 12 }}>Variedade (o talhão tem mais de uma)
+                <select style={{ ...s.lista, width: '100%', maxWidth: 360 }} value={d.variedade} onChange={(e) => mudar('variedade')(e.target.value)}>
+                  {talhao.variedades.map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+            )}
+            {mostrar('talhao_id') && <div style={{ fontSize: 12.5, color: COR.vermelho, marginTop: 8 }}>{er.talhao_id}</div>}
+          </>
+        )}
+      </section>
+
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={5} ok={pronto} />Conferir e emitir</h2>
+        <label style={{ ...rotuloCampo, marginBottom: 12 }}>Observação (opcional)
+          <textarea style={{ ...entrada(true), height: 70, lineHeight: 1.4, padding: 10, resize: 'vertical' }} value={d.observacao} onChange={(e) => mudar('observacao')(e.target.value)} />
+        </label>
+        {talhao && okMotorista && okCaminhao && (
+          <div style={{ fontSize: 13.5, lineHeight: 1.6, background: '#f7f8fa', borderRadius: 10, padding: '10px 14px', marginBottom: 12 }}>
+            <b>{d.motorista_nome}</b> · CPF {cpfFmt(d.motorista_cpf)} · CNH {d.motorista_cnh}{d.motorista_cnh_categoria ? ` (${d.motorista_cnh_categoria})` : ''}<br />
+            Placa <b>{placaLimpa(d.placa)}</b>{d.veiculo_marca_modelo ? ` · ${d.veiculo_marca_modelo}` : ''}<br />
+            {opcoes.fazendas.find((f) => String(f.id) === String(d.fazenda_id))?.nome} · {opcoes.safras.find((x) => String(x.id) === String(d.safra_id))?.nome} · talhão <b>{talhao.nome}</b>{d.variedade ? ` · ${d.variedade}` : ''}
+          </div>
+        )}
+        {erro && <div style={s.erro}>{erro}</div>}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button type="button" style={{ ...s.botao, padding: '14px 22px', fontSize: 15, flex: estreito ? '1 1 100%' : '0 0 auto', opacity: salvando ? 0.7 : 1 }} disabled={salvando} onClick={emitir}>
+            {salvando ? 'Emitindo…' : 'Emitir romaneio'}
+          </button>
+          <button type="button" style={{ ...s.botaoSec, flex: estreito ? '1 1 100%' : '0 0 auto' }} onClick={aoCancelar}>Voltar</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const NOMES_CAMPO = { motorista_nome: 'nome do motorista', motorista_cpf: 'CPF', motorista_cnh: 'CNH', motorista_cnh_categoria: 'categoria da CNH', placa: 'placa',
+  veiculo_marca_modelo: 'marca/modelo', talhao_efetivo_id: 'talhão efetivo (id)', talhao_efetivo: 'talhão efetivo', variedade_efetiva: 'variedade efetiva', observacao: 'observação' };
+const ACOES = { emitido: 'Emitiu', alterado: 'Alterou', cancelado: 'Cancelou', impresso: 'Imprimiu' };
+
+/** Detalhe: dados, fotos, talhão efetivo, correções, cancelamento e histórico. */
+function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
+  const [x, setX] = useState(null);
+  const [erro, setErro] = useState('');
+  const [talhoes, setTalhoes] = useState(null);
+  const [efetivo, setEfetivo] = useState({ talhao_efetivo_id: '', variedade_efetiva: '', observacao: '' });
+  const [corrigir, setCorrigir] = useState(null);
+  const [ok, setOk] = useState('');
+  const carregar = () => pedir(`/romaneios/${id}`).then((r) => {
+    setX(r);
+    setEfetivo({ talhao_efetivo_id: r.romaneio.talhao_efetivo_id || '', variedade_efetiva: r.romaneio.variedade_efetiva || '', observacao: r.romaneio.observacao || '' });
+  }).catch((e) => setErro(e.message));
+  useEffect(() => { carregar(); }, [id]);
+  const r = x?.romaneio;
+  useEffect(() => {
+    if (!r || !opcoes.pode.editar || r.situacao === 'cancelado') return;
+    pedir(`/romaneios/talhoes?fazenda_id=${r.fazenda_id}&safra_id=${r.safra_id}`).then((t) => setTalhoes(t.talhoes)).catch(() => {});
+  }, [r?.id]);
+  const enviar = async (caminho, corpo, msg) => {
+    setErro(''); setOk('');
+    try { await postar(caminho, corpo); setOk(msg); setCorrigir(null); await carregar(); aoMudar(); } catch (e) { setErro(e.message); }
+  };
+  if (!x) return <section style={secao}>{erro ? <div style={s.erro}>{erro}</div> : <div style={s.aviso}>Carregando…</div>}</section>;
+  const cancelado = r.situacao === 'cancelado';
+  const linha = (rot, val) => <div style={{ minWidth: 0 }}><div style={{ ...s.campo, fontSize: 10.5 }}>{rot}</div><div style={{ fontSize: 14.5, fontWeight: 600, overflowWrap: 'anywhere' }}>{val || '–'}</div></div>;
+  return (
+    <div style={{ maxWidth: 980 }}>
+      <section style={secao}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
+          <button type="button" style={s.botaoSec} onClick={aoVoltar}>← Romaneios</button>
+          <h2 style={{ ...s.secao, margin: 0 }}>{r.numero_fmt}</h2><Situacao r={r} />
+          <span style={{ fontSize: 13, color: COR.suave }}>{r.fazenda} · emitido em {quando(r.emitido_em)}{r.emitido_por_nome ? ` por ${r.emitido_por_nome}` : ''}</span>
+          <a href={urlApi(`/romaneios/${r.id}/imprimir`)} target="_blank" rel="noreferrer" style={{ ...s.botao, marginLeft: 'auto', textDecoration: 'none' }}>Imprimir</a>
+        </div>
+        {cancelado && <div style={{ ...s.erro, marginBottom: 12 }}>Cancelado em {quando(r.cancelado_em)}{r.cancelado_por_nome ? ` por ${r.cancelado_por_nome}` : ''}: {r.cancelado_motivo}</div>}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px 18px' }}>
+          {linha('Motorista', r.motorista_nome)}{linha('CPF', r.motorista_cpf_fmt)}{linha('CNH', `${r.motorista_cnh}${r.motorista_cnh_categoria ? ` · ${r.motorista_cnh_categoria}` : ''}`)}
+          {linha('Placa', r.placa_fmt)}{linha('Marca / modelo', r.veiculo_marca_modelo)}{linha('Safra', r.safra)}
+          {linha('Talhão previsto', r.talhao)}{linha('Variedade', r.variedade)}{linha('Cultura', r.cultura)}
+          {linha('Talhão efetivo', r.talhao_efetivo)}{linha('Variedade efetiva', r.variedade_efetiva)}{linha('Observação', r.observacao)}
+        </div>
+        {x.documentos.length > 0 && (
+          <div style={{ display: 'flex', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
+            {x.documentos.map((d) => (
+              <a key={d.id} href={urlApi(`/romaneios/documentos/${d.id}`)} target="_blank" rel="noreferrer" style={{ textDecoration: 'none', color: COR.texto, fontSize: 12, fontWeight: 700 }}>
+                <img src={urlApi(`/romaneios/documentos/${d.id}`)} alt={d.tipo} style={{ display: 'block', width: 150, height: 100, objectFit: 'cover', borderRadius: 8, border: `1px solid ${COR.borda}` }} />
+                {d.tipo.toUpperCase()}
+              </a>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {ok && <div style={{ background: COR.verdeClaro, color: COR.verdeForte, padding: '10px 14px', borderRadius: 10, marginBottom: 12, fontWeight: 600 }}>{ok}</div>}
+      {erro && <div style={s.erro}>{erro}</div>}
+
+      {opcoes.pode.editar && !cancelado && (
+        <section style={secao}>
+          <h2 style={tituloSecao}>Apontamento do campo</h2>
+          <div style={{ fontSize: 12.5, color: COR.suave, marginBottom: 10 }}>O talhão previsto não muda: o efetivo é apontado aqui (o que vier da folha física) e fica no histórico.</div>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Talhão efetivo
+              <select style={{ ...s.lista, width: '100%' }} value={efetivo.talhao_efetivo_id} onChange={(e) => {
+                const t = talhoes?.find((y) => String(y.id) === e.target.value);
+                setEfetivo((v) => ({ ...v, talhao_efetivo_id: e.target.value, variedade_efetiva: t && t.variedade !== r.variedade ? (t.variedade || '') : v.variedade_efetiva }));
+              }}>
+                <option value="">— igual ao previsto —</option>
+                {(talhoes || []).map((t) => <option key={t.id} value={t.id}>{t.nome}{t.variedade ? ` · ${t.variedade}` : ''}</option>)}
+              </select>
+            </label>
+            <Campo rotulo="Variedade efetiva (se diferente)" valor={efetivo.variedade_efetiva} aoMudar={(v) => setEfetivo((y) => ({ ...y, variedade_efetiva: v }))} />
+            <Campo largo rotulo="Observação" valor={efetivo.observacao} aoMudar={(v) => setEfetivo((y) => ({ ...y, observacao: v }))} />
+            <button type="button" style={s.botao} onClick={() => enviar(`/romaneios/${r.id}/alterar`, { talhao_efetivo_id: efetivo.talhao_efetivo_id || null, variedade_efetiva: efetivo.variedade_efetiva, observacao: efetivo.observacao }, 'Apontamento salvo.')}>Salvar apontamento</button>
+          </div>
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COR.linha}` }}>
+            {!corrigir ? (
+              <button type="button" style={{ ...s.botaoSec, fontSize: 13 }} onClick={() => setCorrigir({ motorista_nome: r.motorista_nome, motorista_cpf: r.motorista_cpf_fmt, motorista_cnh: r.motorista_cnh, motorista_cnh_categoria: r.motorista_cnh_categoria || '', placa: r.placa, veiculo_marca_modelo: r.veiculo_marca_modelo || '', motivo: '' })}>
+                Corrigir dados do motorista ou do caminhão
+              </button>
+            ) : (
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                <Campo largo rotulo="Nome" valor={corrigir.motorista_nome} aoMudar={(v) => setCorrigir((c) => ({ ...c, motorista_nome: v.toUpperCase() }))} />
+                <Campo rotulo="CPF" valor={corrigir.motorista_cpf} aoMudar={(v) => setCorrigir((c) => ({ ...c, motorista_cpf: cpfFmt(v) }))} inputMode="numeric" />
+                <Campo rotulo="Nº da CNH" valor={corrigir.motorista_cnh} aoMudar={(v) => setCorrigir((c) => ({ ...c, motorista_cnh: soDigitos(v).slice(0, 11) }))} inputMode="numeric" />
+                <Campo rotulo="Categoria" valor={corrigir.motorista_cnh_categoria} aoMudar={(v) => setCorrigir((c) => ({ ...c, motorista_cnh_categoria: v.toUpperCase().slice(0, 2) }))} />
+                <Campo rotulo="Placa" valor={corrigir.placa} aoMudar={(v) => setCorrigir((c) => ({ ...c, placa: placaLimpa(v) }))} />
+                <Campo rotulo="Marca / modelo" valor={corrigir.veiculo_marca_modelo} aoMudar={(v) => setCorrigir((c) => ({ ...c, veiculo_marca_modelo: v.toUpperCase() }))} />
+                <Campo largo rotulo="Motivo da correção (obrigatório)" valor={corrigir.motivo} aoMudar={(v) => setCorrigir((c) => ({ ...c, motivo: v }))} />
+                <button type="button" style={s.botao} onClick={() => enviar(`/romaneios/${r.id}/alterar`, { ...corrigir, motorista_cpf: soDigitos(corrigir.motorista_cpf) }, 'Correção salva; o original ficou no histórico.')}>Salvar correção</button>
+                <button type="button" style={s.botaoSec} onClick={() => setCorrigir(null)}>Desistir</button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      <section style={secao}>
+        <h2 style={tituloSecao}>Histórico</h2>
+        {x.historico.map((h, i) => (
+          <div key={i} style={{ padding: '7px 0', borderTop: i ? `1px solid ${COR.linha}` : 'none', fontSize: 13.5 }}>
+            <b>{quando(h.quando)}</b> · {h.usuario_nome || '–'} · {ACOES[h.acao] || h.acao}
+            {h.acao === 'alterado' && Array.isArray(h.detalhe) && h.detalhe.map((m, k) => (
+              <div key={k} style={{ fontSize: 12.5, color: COR.suave, marginLeft: 12 }}>{NOMES_CAMPO[m.campo] || m.campo}: <s>{m.antes ?? '–'}</s> → <b style={{ color: COR.texto }}>{m.depois ?? '–'}</b></div>
+            ))}
+            {h.motivo && <div style={{ fontSize: 12.5, color: COR.suave, marginLeft: 12 }}>Motivo: {h.motivo}</div>}
+          </div>
+        ))}
+      </section>
+
+      {opcoes.pode.excluir && !cancelado && (
+        <section style={{ ...secao, borderLeft: `4px solid ${COR.vermelho}` }}>
+          <button type="button" style={{ ...s.botaoSec, color: COR.vermelho }} onClick={() => {
+            const motivo = window.prompt(`Cancelar o romaneio ${r.numero_fmt}?\nMotivo (obrigatório):`);
+            if (motivo != null) enviar(`/romaneios/${r.id}/cancelar`, { motivo }, 'Romaneio cancelado.');
+          }}>Cancelar romaneio</button>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Lista, novo e detalhe. */
+export default function Romaneios() {
+  const estreito = useEstreito();
+  const [opcoes, setOpcoes] = useState(null);
+  const [erro, setErro] = useState('');
+  const [modo, setModo] = useState({ tela: 'lista' });
+  const [lista, setLista] = useState(null);
+  const [busca, setBusca] = useState('');
+  const [fazenda, setFazenda] = useState('');
+  const [emitido, setEmitido] = useState(null);
+  const [recarga, setRecarga] = useState(0);
+
+  useEffect(() => { pedir('/romaneios/opcoes').then(setOpcoes).catch((e) => setErro(e.message)); }, []);
+  useEffect(() => {
+    if (!opcoes) return undefined;
+    const h = setTimeout(() => {
+      pedir(`/romaneios?${new URLSearchParams({ ...(busca.trim() ? { busca: busca.trim() } : {}), ...(fazenda ? { fazenda_id: fazenda } : {}) })}`)
+        .then((r) => setLista(r.romaneios)).catch((e) => setErro(e.message));
+    }, 250);
+    return () => clearTimeout(h);
+  }, [opcoes, busca, fazenda, recarga]);
+
+  if (erro && !opcoes) return <div style={s.erro}>{erro}</div>;
+  if (!opcoes) return <div style={s.aviso}>Carregando…</div>;
+
+  if (modo.tela === 'novo') {
+    return <NovoRomaneio opcoes={opcoes} aoCancelar={() => setModo({ tela: 'lista' })}
+      aoEmitir={(r) => { setEmitido(r); setRecarga((n) => n + 1); setModo({ tela: 'detalhe', id: r.id }); window.open(urlApi(`/romaneios/${r.id}/imprimir`), '_blank'); }} />;
+  }
+  if (modo.tela === 'detalhe') {
+    return (
+      <>
+        {emitido && emitido.id === modo.id && (
+          <div style={{ background: COR.verdeClaro, color: COR.verdeForte, padding: '12px 16px', borderRadius: 12, marginBottom: 12, fontWeight: 700, maxWidth: 980 }}>
+            ✓ Romaneio {emitido.numero_fmt} emitido. O documento abriu para imprimir (se não abriu, use o botão Imprimir).
+          </div>
+        )}
+        <Detalhe id={modo.id} opcoes={opcoes} aoVoltar={() => { setEmitido(null); setModo({ tela: 'lista' }); }} aoMudar={() => setRecarga((n) => n + 1)} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <section style={{ ...secao, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        {opcoes.pode.incluir && (
+          <button type="button" style={{ ...s.botao, padding: '14px 22px', fontSize: 15, flex: estreito ? '1 1 100%' : '0 0 auto' }} onClick={() => setModo({ tela: 'novo' })}>+ Novo romaneio</button>
+        )}
+        <label style={{ ...rotuloCampo, flex: '1 1 260px' }}>Procurar
+          <input style={entrada(true)} placeholder="Nº, placa, motorista, CPF, fazenda ou talhão" value={busca} onChange={(e) => setBusca(e.target.value)} />
+        </label>
+        <label style={{ ...rotuloCampo, flex: '0 1 220px' }}>Fazenda
+          <select style={{ ...s.lista, width: '100%' }} value={fazenda} onChange={(e) => setFazenda(e.target.value)}>
+            <option value="">Todas</option>
+            {opcoes.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+          </select>
+        </label>
+      </section>
+      {erro && <div style={s.erro}>{erro}</div>}
+      <section style={secao}>
+        {!lista ? <div style={s.aviso}>Carregando…</div> : !lista.length ? (
+          <div style={s.aviso}>{busca || fazenda ? 'Nenhum romaneio com esse filtro.' : 'Nenhum romaneio emitido ainda.'}</div>
+        ) : estreito ? (
+          lista.map((r) => (
+            <button key={r.id} type="button" onClick={() => setModo({ tela: 'detalhe', id: r.id })}
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: '12px 4px', border: 'none', borderBottom: `1px solid ${COR.linha}`, background: 'none', cursor: 'pointer', fontFamily: 'inherit', color: COR.texto }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><b>{r.numero_fmt}</b><Situacao r={r} /><span style={{ marginLeft: 'auto', fontSize: 12, color: COR.suave }}>{quando(r.emitido_em)}</span></div>
+              <div style={{ fontSize: 13.5, marginTop: 3 }}>{r.placa_fmt} · {r.motorista_nome}</div>
+              <div style={{ fontSize: 12.5, color: COR.suave }}>{r.fazenda} · {r.talhao}{r.variedade ? ` · ${r.variedade}` : ''}</div>
+            </button>
+          ))
+        ) : (
+          <table style={s.tabela}>
+            <thead><tr><th style={s.th}>Nº</th><th style={s.th}>Emitido</th><th style={s.th}>Fazenda</th><th style={s.th}>Talhão · variedade</th><th style={s.th}>Placa</th><th style={s.th}>Motorista</th><th style={s.th}>Situação</th><th style={s.th} /></tr></thead>
+            <tbody>
+              {lista.map((r) => (
+                <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => setModo({ tela: 'detalhe', id: r.id })}>
+                  <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{r.numero_fmt}</td>
+                  <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{quando(r.emitido_em)}</td>
+                  <td style={s.td}>{r.fazenda}<div style={{ fontSize: 12, color: COR.suave }}>{r.safra}</div></td>
+                  <td style={s.td}>{r.talhao}{r.talhao_efetivo && r.talhao_efetivo !== r.talhao && <span style={{ color: AMBAR }}> → {r.talhao_efetivo}</span>}<div style={{ fontSize: 12, color: COR.suave }}>{r.variedade || '–'}</div></td>
+                  <td style={{ ...s.td, whiteSpace: 'nowrap', fontWeight: 600 }}>{r.placa_fmt}</td>
+                  <td style={s.td}>{r.motorista_nome}<div style={{ fontSize: 12, color: COR.suave }}>{r.motorista_cpf_fmt}</div></td>
+                  <td style={s.td}><Situacao r={r} /></td>
+                  <td style={s.td}><a href={urlApi(`/romaneios/${r.id}/imprimir`)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} style={{ color: AZUL, fontWeight: 600, fontSize: 13 }}>Imprimir</a></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}

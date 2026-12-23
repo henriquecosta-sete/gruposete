@@ -1,0 +1,209 @@
+'use strict';
+/**
+ * Lavoura › Romaneios de carregamento (/api/sscrop/romaneios…). O caminhão chega, a pessoa fotografa a CNH e o CRLV
+ * (a IA lê os dados; quem emite confere e corrige), escolhe o talhão previsto (a variedade vem do plantio da SSCrop) e
+ * emite; o romaneio sai em A4 para imprimir, com os campos do campo em branco. Número sequencial por fazenda.
+ *
+ * Permissões (perfil › Romaneios de carregamento): ver (lista, documento, fotos e CPF), incluir (emitir), editar
+ * (apontar o talhão efetivo e corrigir dados, com motivo) e excluir (cancelar, com motivo). Tudo fica no histórico.
+ * A pesagem (balança) entra depois, ligada ao romaneio.
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const R = require('../romaneios/regras');
+const OCR = require('../romaneios/ocr');
+const { criarRepoRomaneios } = require('../romaneios/repo');
+
+const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
+const MAX_FOTO = 3 * 1024 * 1024; // base64 (a tela reduz a foto antes de mandar)
+
+let logoSrc;
+try { logoSrc = `data:image/jpeg;base64,${fs.readFileSync(path.join(__dirname, '..', '..', 'dados', 'logo-faz-sete.jpg')).toString('base64')}`; } catch { logoSrc = ''; }
+
+/** Romaneio para a tela (CPF formatado, número RC-00012, dados do veículo em objeto). */
+function paraTela(r) {
+  if (!r) return null;
+  let veiculo = {};
+  try { veiculo = r.veiculo_dados ? JSON.parse(r.veiculo_dados) : {}; } catch { veiculo = {}; }
+  return { ...r, numero: Number(r.numero), numero_fmt: R.numeroFmt(r.numero), fazenda_id: Number(r.fazenda_id), safra_id: Number(r.safra_id),
+    talhao_id: Number(r.talhao_id), talhao_efetivo_id: r.talhao_efetivo_id == null ? null : Number(r.talhao_efetivo_id),
+    cultivo_id: r.cultivo_id == null ? null : Number(r.cultivo_id), motorista_cpf_fmt: R.cpfFmt(r.motorista_cpf), placa_fmt: R.placaFmt(r.placa), veiculo_dados: veiculo };
+}
+
+/** Página A4 do romaneio (imprimir / salvar PDF). */
+function paginaRomaneio(r, docs = []) {
+  const v = r.veiculo_dados || {};
+  const campo = (rotulo, valor) => `<div><b>${rotulo}</b>${valor ? esc(valor) : '&nbsp;'}</div>`;
+  const vazio = (rotulo, alto = 30) => `<div class="vz"><b>${rotulo}</b><div class="linha" style="height:${alto}px"></div></div>`;
+  const assin = (t) => `<div class="assin"><div class="assin-l"></div><div class="assin-t">${t}</div></div>`;
+  const veiculoExtra = [v.ano_fabricacao && `${v.ano_fabricacao}${v.ano_modelo && v.ano_modelo !== v.ano_fabricacao ? `/${v.ano_modelo}` : ''}`, v.cor].filter(Boolean).join(' · ');
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Romaneio ${esc(r.numero_fmt)} · ${esc(r.fazenda || '')}</title>
+<style>@page{size:A4;margin:12mm}body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;margin:24px;font-size:12.5px}
+.topo{display:flex;align-items:center;gap:16px;border-bottom:2px solid #1d2a22;padding-bottom:10px;margin-bottom:14px}.topo img{height:54px}
+.topo h1{font-size:19px;margin:0;letter-spacing:.04em}.topo .emp{color:#5f6b63;font-size:12px;margin-top:2px}.num{margin-left:auto;text-align:right}
+.num .n{font-size:22px;font-weight:800}.num .d{font-size:11.5px;color:#5f6b63}
+h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:#3c8f25;margin:14px 0 6px;border-bottom:1px solid #c9d2cb;padding-bottom:3px}
+.g{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 18px}.g4{grid-template-columns:repeat(4,1fr)}.g b,.vz b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+.g div{font-size:13.5px;font-weight:600}.vz .linha{border-bottom:1px solid #1d2a22}.obs .linha{border-bottom:1px solid #9aa59d}
+table{width:100%;border-collapse:collapse}th,td{border:1px solid #9aa59d;padding:7px 8px;text-align:left}th{background:#eef3ec;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}td{height:22px}
+.assins{display:grid;grid-template-columns:1fr 1fr;gap:34px 40px;margin-top:30px;page-break-inside:avoid}.assin-l{border-bottom:1px solid #1d2a22;height:38px}.assin-t{font-size:11px;color:#5f6b63;margin-top:4px;text-align:center}
+.canc{border:2px solid #c0392b;color:#c0392b;font-weight:800;padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:14px}
+.botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
+@media print{.botao{display:none}body{margin:0}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>
+<div class="topo">${logoSrc ? `<img src="${logoSrc}" alt="">` : ''}<div><h1>ROMANEIO DE CARREGAMENTO</h1><div class="emp">Grupo Sete · ${esc(r.fazenda || '')}</div></div>
+<div class="num"><div class="n">Nº ${esc(r.numero_fmt)}</div><div class="d">Emitido em ${esc(quando(r.emitido_em))}${r.emitido_por_nome ? ` por ${esc(r.emitido_por_nome)}` : ''}</div></div></div>
+${r.situacao === 'cancelado' ? `<div class="canc">CANCELADO em ${esc(quando(r.cancelado_em))}${r.cancelado_por_nome ? ` por ${esc(r.cancelado_por_nome)}` : ''}: ${esc(r.cancelado_motivo || '')}</div>` : ''}
+<h2>1. Motorista</h2><div class="g">${campo('Nome', r.motorista_nome)}${campo('CPF', r.motorista_cpf_fmt)}${campo(`CNH${r.motorista_cnh_categoria ? ` · categoria ${r.motorista_cnh_categoria}` : ''}`, r.motorista_cnh)}</div>
+<h2>2. Caminhão</h2><div class="g">${campo('Placa', r.placa_fmt)}${campo('Marca / modelo', r.veiculo_marca_modelo)}${campo('Ano · cor', veiculoExtra)}</div>
+<h2>3. Origem do carregamento</h2><div class="g g4">${campo('Fazenda', r.fazenda)}${campo('Safra', r.safra)}${campo('Talhão previsto', r.talhao)}${campo('Variedade', r.variedade)}</div>
+${r.cultura ? `<div style="font-size:11.5px;color:#5f6b63;margin-top:4px">Cultura: ${esc(r.cultura)}</div>` : ''}
+<h2>4. Preenchimento no campo</h2><div class="g">${r.talhao_efetivo ? campo('Talhão efetivo', r.talhao_efetivo) : vazio('Talhão efetivo')}${r.variedade_efetiva ? campo('Variedade efetiva', r.variedade_efetiva) : vazio('Variedade efetiva (se diferente)')}${vazio('Hora do carregamento')}</div>
+<div class="vz obs" style="margin-top:10px"><b>Observações e apontamentos complementares (outros talhões carregados)</b>${r.observacao ? `<div style="font-size:13px;padding:4px 0">${esc(r.observacao)}</div>` : ''}<div class="linha" style="height:26px"></div><div class="linha" style="height:26px"></div><div class="linha" style="height:26px"></div></div>
+<h2>5. Pesagem</h2><table><thead><tr><th style="width:22%"></th><th>Peso (kg)</th><th>Data / hora</th><th>Ticket da balança</th></tr></thead><tbody>
+<tr><th>Peso bruto</th><td></td><td></td><td></td></tr><tr><th>Tara</th><td></td><td></td><td></td></tr><tr><th>Peso líquido</th><td></td><td colspan="2" style="color:#5f6b63;font-size:11px">bruto − tara</td></tr></tbody></table>
+<h2>6. Assinaturas</h2><div class="assins">${assin(`Motorista · ${esc(r.motorista_nome)}`)}${assin('Responsável pelo carregamento')}${assin('Responsável pela liberação')}${assin('Responsável pela conferência da pesagem')}</div>
+<div style="margin-top:16px;font-size:10.5px;color:#7a857d">Documentos anexados no portal: ${docs.length ? docs.map((d) => d.tipo.toUpperCase()).join(', ') : 'nenhum'} · Impresso em ${esc(quando(new Date().toISOString()))}</div>
+<script>setTimeout(function(){window.print()},400)</script></body></html>`;
+}
+
+function rotasRomaneios(router, { query, dialeto = 'postgres', rota, podeRomaneio = () => true, lerDocumento = OCR.lerDocumento, iaConfigurada = OCR.iaConfigurada }) {
+  const repo = criarRepoRomaneios({ query, dialeto });
+  const exigir = (acao, fn) => rota(async (req, res) => {
+    if (!(await podeRomaneio(req.sscropUsuario, acao))) return res.status(403).json({ error: 'Sem permissão para os romaneios de carregamento.' });
+    return fn(req, res);
+  });
+  const usuario = (req) => ({ id: req.sscropUsuario?.id ?? null, nome: req.sscropUsuario?.nome || null });
+
+  router.get('/romaneios/opcoes', exigir('ver', async (req, res) => {
+    const [fazendas, safras] = await Promise.all([repo.fazendas(), repo.safras()]);
+    const u = req.sscropUsuario;
+    const pode = {};
+    for (const a of ['ver', 'incluir', 'editar', 'excluir']) pode[a] = Boolean(await podeRomaneio(u, a)); // eslint-disable-line no-await-in-loop
+    const hoje = new Date().toISOString().slice(0, 10);
+    const safraPadrao = safras.find((s) => Number(s.padrao) === 1) || safras.find((s) => s.data_inicial <= hoje && (!s.data_final || s.data_final >= hoje)) || safras[0];
+    const fazPadrao = fazendas.find((f) => Number(f.padrao) === 1) || fazendas[0];
+    res.json({
+      fazendas: fazendas.map((f) => ({ id: Number(f.id), nome: f.nome })),
+      safras: safras.map((s) => ({ id: Number(s.id), nome: s.nome, encerrada: Number(s.encerrada) === 1 })),
+      padrao: { fazenda_id: fazPadrao ? Number(fazPadrao.id) : null, safra_id: safraPadrao ? Number(safraPadrao.id) : null },
+      ia: Boolean(iaConfigurada()), pode,
+    });
+  }));
+
+  router.get('/romaneios/talhoes', exigir('ver', async (req, res) => {
+    const f = Number(req.query.fazenda_id);
+    const s = Number(req.query.safra_id);
+    if (!f || !s) return res.status(400).json({ error: 'Escolha a fazenda e a safra.' });
+    res.json({ talhoes: await repo.talhoes(f, s) });
+  }));
+
+  // foto da CNH ou do CRLV: guarda e lê os dados (a tela mostra para conferir); a foto só entra no romaneio ao emitir
+  router.post('/romaneios/documentos', exigir('incluir', async (req, res) => {
+    const tipo = String(req.body?.tipo || '');
+    const mime = String(req.body?.mime || '');
+    const conteudo = String(req.body?.conteudo || '').replace(/^data:[^;]+;base64,/, '');
+    if (!['cnh', 'crlv'].includes(tipo)) return res.status(400).json({ error: 'Documento desconhecido.' });
+    if (!OCR.TIPOS_IMAGEM.includes(mime)) return res.status(400).json({ error: 'Mande uma foto (JPG, PNG ou WEBP).' });
+    if (!conteudo || conteudo.length > MAX_FOTO || !/^[A-Za-z0-9+/=]+$/.test(conteudo)) return res.status(400).json({ error: 'Foto grande demais ou inválida.' });
+    let leitura = null;
+    let erroLeitura = null;
+    if (iaConfigurada()) {
+      try { leitura = await lerDocumento(tipo, conteudo, mime); } catch (e) { erroLeitura = e.message || 'Não deu para ler a foto.'; }
+    } else erroLeitura = 'A leitura automática não está configurada aqui: preencha os campos à mão (a foto fica guardada).';
+    const id = await repo.gravarDocumento({ tipo, mime, conteudo, leitura, usuario: usuario(req) });
+    res.json({ id, tipo, leitura, erro_leitura: erroLeitura });
+  }));
+
+  router.get('/romaneios/documentos/:id', exigir('ver', async (req, res) => {
+    const d = await repo.documento(String(req.params.id));
+    if (!d) return res.status(404).json({ error: 'Foto não encontrada.' });
+    res.set('Cache-Control', 'private, max-age=300');
+    res.type(d.mime).send(Buffer.from(d.conteudo, 'base64'));
+  }));
+
+  router.get('/romaneios', exigir('ver', async (req, res) => {
+    const lista = await repo.listar({ busca: req.query.busca, fazenda_id: req.query.fazenda_id, safra_id: req.query.safra_id, situacao: req.query.situacao });
+    res.json({ romaneios: lista.map(paraTela) });
+  }));
+
+  router.post('/romaneios', exigir('incluir', async (req, res) => {
+    const { dados, erros } = R.validarRomaneio(req.body || {});
+    if (erros.length) return res.status(400).json({ error: erros.join(' '), erros });
+    const talhoes = await repo.talhoes(dados.fazenda_id, dados.safra_id);
+    const t = talhoes.find((x) => x.id === dados.talhao_id);
+    if (!t) return res.status(400).json({ error: 'O talhão não é dessa fazenda nessa safra.' });
+    const variedadePedida = String(req.body?.variedade || '').trim();
+    const variedade = variedadePedida && t.variedades.includes(variedadePedida) ? variedadePedida : t.variedade;
+    const docs = [];
+    for (const id of Array.isArray(req.body?.documentos) ? req.body.documentos.slice(0, 4) : []) {
+      const d = await repo.documentoSolto(String(id)); // eslint-disable-line no-await-in-loop
+      if (d) docs.push(d.id);
+    }
+    const veic = req.body?.veiculo_dados && typeof req.body.veiculo_dados === 'object' ? JSON.stringify(req.body.veiculo_dados).slice(0, 2000) : null;
+    const r = await repo.criar({ ...dados, cultivo_id: t.cultivo_id, cultura: t.cultura, talhao: t.nome, variedade, veiculo_dados: veic }, usuario(req), docs);
+    res.json({ romaneio: paraTela(r) });
+  }));
+
+  router.get('/romaneios/:id', exigir('ver', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Romaneio não encontrado.' });
+    const [documentos, historico] = await Promise.all([repo.documentosDe(r.id), repo.historicoDe(r.id)]);
+    const json = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
+    res.json({ romaneio: paraTela(r), documentos: documentos.map((d) => ({ ...d, leitura: json(d.leitura) })), historico: historico.map((h) => ({ ...h, detalhe: json(h.detalhe) })) });
+  }));
+
+  // apontar o talhão efetivo e corrigir dados (motorista, caminhão): o original fica no histórico
+  const CORRECOES = ['motorista_nome', 'motorista_cpf', 'motorista_cnh', 'motorista_cnh_categoria', 'placa', 'veiculo_marca_modelo'];
+  router.post('/romaneios/:id/alterar', exigir('editar', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Romaneio não encontrado.' });
+    if (r.situacao === 'cancelado') return res.status(400).json({ error: 'Romaneio cancelado não muda.' });
+    const b = req.body || {};
+    const motivo = String(b.motivo || '').trim().slice(0, 500);
+    const campos = {};
+    if ('talhao_efetivo_id' in b) {
+      if (b.talhao_efetivo_id == null || b.talhao_efetivo_id === '') Object.assign(campos, { talhao_efetivo_id: null, talhao_efetivo: null });
+      else {
+        const t = (await repo.talhoes(Number(r.fazenda_id), Number(r.safra_id))).find((x) => x.id === Number(b.talhao_efetivo_id));
+        if (!t) return res.status(400).json({ error: 'O talhão efetivo tem que ser da mesma fazenda e safra.' });
+        Object.assign(campos, { talhao_efetivo_id: t.id, talhao_efetivo: t.nome });
+        if (!('variedade_efetiva' in b) && t.variedade && t.variedade !== r.variedade) campos.variedade_efetiva = t.variedade;
+      }
+    }
+    if ('variedade_efetiva' in b) campos.variedade_efetiva = String(b.variedade_efetiva || '').trim().slice(0, 255) || null;
+    if ('observacao' in b) campos.observacao = String(b.observacao || '').trim().slice(0, 2000) || null;
+    const corrigir = CORRECOES.filter((c) => c in b);
+    if (corrigir.length) {
+      // corrige os dados do motorista ou do caminhão: valida tudo de novo e exige o motivo
+      const { dados, erros } = R.validarRomaneio({ ...r, ...Object.fromEntries(corrigir.map((c) => [c, b[c]])) });
+      const errosDados = erros.filter((e) => !/fazenda|safra|talhão/i.test(e));
+      if (errosDados.length) return res.status(400).json({ error: errosDados.join(' ') });
+      if (motivo.length < 5) return res.status(400).json({ error: 'Diga o motivo da correção (o original fica no histórico).' });
+      for (const c of corrigir) campos[c] = dados[c];
+    }
+    if (!Object.keys(campos).length) return res.status(400).json({ error: 'Nada para alterar.' });
+    const { romaneio, alterados } = await repo.alterar(r.id, campos, usuario(req), motivo || null);
+    res.json({ romaneio: paraTela(romaneio), alterados });
+  }));
+
+  router.post('/romaneios/:id/cancelar', exigir('excluir', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Romaneio não encontrado.' });
+    if (r.situacao === 'cancelado') return res.status(400).json({ error: 'O romaneio já está cancelado.' });
+    const motivo = String(req.body?.motivo || '').trim().slice(0, 500);
+    if (motivo.length < 5) return res.status(400).json({ error: 'Diga o motivo do cancelamento.' });
+    res.json({ romaneio: paraTela(await repo.cancelar(r.id, usuario(req), motivo)) });
+  }));
+
+  router.get('/romaneios/:id/imprimir', exigir('ver', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).send('Romaneio não encontrado.');
+    const docs = await repo.documentosDe(r.id);
+    await repo.historico(r.id, usuario(req), 'impresso');
+    res.type('html').send(paginaRomaneio(paraTela(r), docs));
+  }));
+}
+
+module.exports = { rotasRomaneios, paginaRomaneio, paraTela };

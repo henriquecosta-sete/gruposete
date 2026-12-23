@@ -13,7 +13,7 @@ import Suprimentos from './suprimentos/Suprimentos';
 import Usuarios from './usuarios/Usuarios';
 
 export const TELAS = [
-  { id: 'lavouras', titulo: 'Lavouras', componente: Lavouras, permissao: 'pode_ver_lavouras' },
+  { id: 'lavouras', titulo: 'Lavouras', componente: Lavouras, permissao: 'pode_ver_tela_lavouras' },
   { id: 'contratos', titulo: 'Contratos', componente: Contratos, permissao: 'pode_ver_contratos' },
   { id: 'compras', titulo: 'Compras', componente: Compras, permissao: 'pode_ver_compras' },
   { id: 'financeiro', titulo: 'Financeiro', componente: Financeiro, permissao: 'pode_ver_financeiro' },

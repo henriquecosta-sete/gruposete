@@ -1,0 +1,162 @@
+'use strict';
+/**
+ * Lavoura › Romaneios de carregamento: acesso ao banco (tabelas lav_romaneio*; os cadastros de fazenda, safra,
+ * talhão e plantio são os sincronizados da SSCrop, só leitura).
+ */
+
+const crypto = require('node:crypto');
+
+const agora = () => new Date().toISOString();
+const novoId = () => crypto.randomUUID();
+
+function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
+  function q(sql, params = []) {
+    let texto = sql;
+    if (dialeto === 'postgres') { let n = 0; texto = sql.replace(/\?/g, () => `$${++n}`); }
+    return Promise.resolve(query(texto, params)).then((r) => (Array.isArray(r) ? r : []));
+  }
+  const um = async (sql, params) => (await q(sql, params))[0] || null;
+  const inserir = (tabela, obj) => {
+    const cols = Object.keys(obj);
+    return q(`INSERT INTO ${tabela} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => obj[c]));
+  };
+
+  // --- cadastros (SSCrop)
+  /** Fazendas com cultivo e safras, para escolher. */
+  const fazendas = () => q(`SELECT id, nome, padrao FROM sscrop_fazendas WHERE excluido_em IS NULL
+      AND id IN (SELECT fazenda_id FROM sscrop_cultivos WHERE excluido_em IS NULL) ORDER BY nome`);
+  const safras = () => q('SELECT id, nome, data_inicial, data_final, padrao, encerrada FROM sscrop_safras WHERE excluido_em IS NULL ORDER BY data_inicial DESC, nome');
+
+  /**
+   * Talhões dos cultivos ativos da fazenda na safra, com a cultura e a variedade do plantio (da mesma cultura do
+   * cultivo; plantio de cobertura não conta). Mais de uma variedade: a de maior área plantada primeiro.
+   */
+  async function talhoes(fazendaId, safraId) {
+    const ts = await q(`SELECT t.id, t.nome, t.area, c.id AS cultivo_id, c.apelido AS cultivo, c.cultura_id, cu.nome AS cultura
+      FROM sscrop_talhoes t JOIN sscrop_cultivos c ON c.id = t.cultivo_id LEFT JOIN sscrop_culturas cu ON cu.id = c.cultura_id
+      WHERE t.excluido_em IS NULL AND c.excluido_em IS NULL AND c.ativo = 1 AND c.fazenda_id = ? AND c.safra_id = ?
+      ORDER BY cu.nome, t.nome`, [fazendaId, safraId]);
+    if (!ts.length) return [];
+    const pls = await q(`SELECT p.talhao_id, p.cultura_id, p.variedade, SUM(COALESCE(p.area_aplicada, 0)) AS area FROM sscrop_plantios p
+      WHERE p.excluido_em IS NULL AND p.safra_id = ? AND p.fazenda_id = ? AND p.variedade IS NOT NULL AND p.variedade <> ''
+      GROUP BY p.talhao_id, p.cultura_id, p.variedade`, [safraId, fazendaId]);
+    return ts.map((t) => {
+      const vs = pls.filter((p) => String(p.talhao_id) === String(t.id) && String(p.cultura_id) === String(t.cultura_id))
+        .sort((a, b) => Number(b.area) - Number(a.area)).map((p) => String(p.variedade).trim());
+      const variedades = [...new Set(vs)];
+      return { id: Number(t.id), nome: t.nome, area: t.area == null ? null : Number(t.area), cultivo_id: Number(t.cultivo_id), cultivo: t.cultivo, cultura: t.cultura,
+        variedade: variedades[0] || null, variedades };
+    });
+  }
+
+  // --- numeração por fazenda (o índice único fazenda + número garante que não repete)
+  async function proximoNumero(fazendaId) {
+    if (dialeto === 'postgres') {
+      const r = await um(`INSERT INTO lav_romaneio_numeracao (fazenda_id, ultimo) VALUES (?, 1)
+        ON CONFLICT (fazenda_id) DO UPDATE SET ultimo = lav_romaneio_numeracao.ultimo + 1 RETURNING ultimo`, [fazendaId]);
+      return Number(r.ultimo);
+    }
+    const atual = await um('SELECT ultimo FROM lav_romaneio_numeracao WHERE fazenda_id = ?', [fazendaId]);
+    if (!atual) { await inserir('lav_romaneio_numeracao', { fazenda_id: fazendaId, ultimo: 1 }); return 1; }
+    await q('UPDATE lav_romaneio_numeracao SET ultimo = ultimo + 1 WHERE fazenda_id = ?', [fazendaId]);
+    return Number((await um('SELECT ultimo FROM lav_romaneio_numeracao WHERE fazenda_id = ?', [fazendaId])).ultimo);
+  }
+
+  const historico = (romaneioId, usuario, acao, detalhe = null, motivo = null) => inserir('lav_romaneio_historico', {
+    id: novoId(), romaneio_id: romaneioId, quando: agora(), usuario_id: usuario?.id ? String(usuario.id) : null, usuario_nome: usuario?.nome || null,
+    acao, detalhe: detalhe == null ? null : JSON.stringify(detalhe), motivo,
+  });
+
+  // --- documentos (fotos da CNH e do CRLV)
+  /** Guarda a foto (ainda sem romaneio) e o que foi lido; devolve o id. Fotos soltas há mais de 2 dias são apagadas. */
+  async function gravarDocumento({ tipo, mime, conteudo, leitura, usuario }) {
+    const id = novoId();
+    await inserir('lav_romaneio_documentos', { id, romaneio_id: null, tipo, mime, tamanho: Math.round((conteudo.length * 3) / 4), conteudo,
+      leitura: leitura == null ? null : JSON.stringify(leitura), enviado_por: usuario?.id ? String(usuario.id) : null, enviado_em: agora() });
+    const limite = new Date(Date.now() - 2 * 86400000).toISOString();
+    await q('DELETE FROM lav_romaneio_documentos WHERE romaneio_id IS NULL AND enviado_em < ?', [limite]);
+    return id;
+  }
+  const documentosDe = (romaneioId) => q(`SELECT id, tipo, mime, tamanho, leitura, enviado_em FROM lav_romaneio_documentos WHERE romaneio_id = ? ORDER BY enviado_em`, [romaneioId]);
+  const documento = (id) => um('SELECT * FROM lav_romaneio_documentos WHERE id = ?', [id]);
+  const documentoSolto = (id) => um('SELECT id, tipo FROM lav_romaneio_documentos WHERE id = ? AND romaneio_id IS NULL', [id]);
+
+  // --- romaneios
+  const SELECT = `SELECT r.*, f.nome AS fazenda, s.nome AS safra FROM lav_romaneios r
+    LEFT JOIN sscrop_fazendas f ON f.id = r.fazenda_id LEFT JOIN sscrop_safras s ON s.id = r.safra_id`;
+  const obter = (id) => um(`${SELECT} WHERE r.id = ?`, [id]);
+
+  /** Emite: número da fazenda, grava, liga as fotos e registra no histórico. Devolve o romaneio gravado. */
+  async function criar(dados, usuario, documentos = []) {
+    const id = novoId();
+    let numero = await proximoNumero(dados.fazenda_id);
+    for (let tentativa = 0; ; tentativa += 1) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await inserir('lav_romaneios', { id, numero, ...dados, situacao: 'emitido', emitido_por: usuario?.id ? String(usuario.id) : null,
+          emitido_por_nome: usuario?.nome || null, emitido_em: agora(), atualizado_em: agora() });
+        break;
+      } catch (e) {
+        if (tentativa >= 2 || !/unique|duplicate/i.test(e.message)) throw e;
+        numero = await proximoNumero(dados.fazenda_id); // eslint-disable-line no-await-in-loop
+      }
+    }
+    for (const docId of documentos) {
+      // eslint-disable-next-line no-await-in-loop
+      await q('UPDATE lav_romaneio_documentos SET romaneio_id = ? WHERE id = ? AND romaneio_id IS NULL', [id, docId]);
+    }
+    await historico(id, usuario, 'emitido', { numero, talhao: dados.talhao, variedade: dados.variedade, placa: dados.placa });
+    return obter(id);
+  }
+
+  /**
+   * Lista com busca por número (RC-00012 ou 12), placa, motorista (nome ou CPF), fazenda e talhão.
+   * filtros: { busca, fazenda_id, safra_id, situacao, limite }
+   */
+  async function listar({ busca = '', fazenda_id: fazendaId, safra_id: safraId, situacao, limite = 200 } = {}) {
+    const cond = [];
+    const params = [];
+    if (fazendaId) { cond.push('r.fazenda_id = ?'); params.push(Number(fazendaId)); }
+    if (safraId) { cond.push('r.safra_id = ?'); params.push(Number(safraId)); }
+    if (situacao) { cond.push('r.situacao = ?'); params.push(String(situacao)); }
+    const b = String(busca || '').trim();
+    if (b) {
+      const ors = ['LOWER(r.motorista_nome) LIKE ?', 'LOWER(r.talhao) LIKE ?', 'LOWER(r.talhao_efetivo) LIKE ?', 'LOWER(f.nome) LIKE ?'];
+      const like = `%${b.toLowerCase()}%`;
+      params.push(like, like, like, like);
+      const placa = b.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (placa.length >= 3) { ors.push('r.placa LIKE ?'); params.push(`%${placa}%`); }
+      const dig = b.replace(/\D+/g, '');
+      if (dig && /^(rc)?[\s-]*\d+$/i.test(b)) { ors.push('r.numero = ?'); params.push(Number(dig)); }
+      if (dig.length >= 6) { ors.push('r.motorista_cpf LIKE ?'); params.push(`%${dig}%`); }
+      cond.push(`(${ors.join(' OR ')})`);
+    }
+    return q(`${SELECT}${cond.length ? ` WHERE ${cond.join(' AND ')}` : ''} ORDER BY r.emitido_em DESC LIMIT ${Math.min(500, Number(limite) || 200)}`, params);
+  }
+
+  /**
+   * Altera campos do romaneio guardando antes e depois no histórico (nunca apaga o original: o talhão previsto não
+   * muda; o efetivo é outro campo). campos: { coluna: valor }.
+   */
+  async function alterar(id, campos, usuario, motivo) {
+    const antes = await obter(id);
+    const mudou = Object.entries(campos).filter(([c, v]) => String(antes[c] ?? '') !== String(v ?? ''));
+    if (!mudou.length) return { romaneio: antes, alterados: 0 };
+    await q(`UPDATE lav_romaneios SET ${mudou.map(([c]) => `${c} = ?`).join(', ')}, atualizado_em = ? WHERE id = ?`, [...mudou.map(([, v]) => v), agora(), id]);
+    await historico(id, usuario, 'alterado', mudou.map(([c, v]) => ({ campo: c, antes: antes[c] ?? null, depois: v ?? null })), motivo || null);
+    return { romaneio: await obter(id), alterados: mudou.length };
+  }
+
+  async function cancelar(id, usuario, motivo) {
+    await q(`UPDATE lav_romaneios SET situacao = 'cancelado', cancelado_por = ?, cancelado_por_nome = ?, cancelado_em = ?, cancelado_motivo = ?, atualizado_em = ? WHERE id = ?`,
+      [usuario?.id ? String(usuario.id) : null, usuario?.nome || null, agora(), motivo, agora(), id]);
+    await historico(id, usuario, 'cancelado', null, motivo);
+    return obter(id);
+  }
+
+  const historicoDe = (id) => q('SELECT quando, usuario_nome, acao, detalhe, motivo FROM lav_romaneio_historico WHERE romaneio_id = ? ORDER BY quando', [id]);
+
+  return { fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe };
+}
+
+module.exports = { criarRepoRomaneios };

@@ -1,0 +1,164 @@
+'use strict';
+/**
+ * Lavoura › Romaneios de carregamento: regras (CPF, placa, CNH, pesos), leitura da CNH/CRLV pela IA (cliente falso)
+ * e as rotas com PGlite em memória (não toca no banco do dev). Dados de teste fictícios.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const R = require('../server/romaneios/regras');
+const OCR = require('../server/romaneios/ocr');
+
+const CPF = '52998224725'; // CPF de exemplo (válido no dígito, fictício)
+
+test('romaneios: regras de CPF, placa, CNH, número e pesos', () => {
+  assert.equal(R.cpfValido(CPF), true);
+  assert.equal(R.cpfValido('52998224724'), false);
+  assert.equal(R.cpfValido('11111111111'), false);
+  assert.equal(R.cpfFmt(CPF), '529.982.247-25');
+  assert.equal(R.placaLimpa('abc-1d23'), 'ABC1D23');
+  assert.equal(R.placaValida('ABC1D23'), true);
+  assert.equal(R.placaValida('ABC1234'), true);
+  assert.equal(R.placaValida('AB1234'), false);
+  assert.equal(R.cnhValida('12345678901'), true);
+  assert.equal(R.cnhValida('1234'), false);
+  assert.equal(R.numeroFmt(12), 'RC-00012');
+  const { erros } = R.validarRomaneio({ fazenda_id: 1, safra_id: 2, talhao_id: 3, motorista_nome: 'JO', motorista_cpf: '123', motorista_cnh: '', placa: 'X' });
+  assert.equal(erros.length, 4);
+  // vazio → cheio (carrega na lavoura) e cheio → vazio (descarrega): o maior é o bruto
+  assert.deepEqual(R.calcularPesos([{ peso: 15000 }, { peso: 52000 }]), { bruto: 52000, tara: 15000, liquido: 37000, sequencia: 'vazio_cheio', completo: true, pesagens: 2 });
+  assert.equal(R.calcularPesos([{ peso: 52000 }, { peso: 15000 }]).sequencia, 'cheio_vazio');
+  assert.equal(R.calcularPesos([{ peso: 52000 }, { peso: 15000 }]).liquido, 37000);
+  assert.equal(R.calcularPesos([{ peso: 52000 }]).completo, false);
+});
+
+test('romaneios: leitura da CNH e do CRLV (o que vier com erro fica para preencher)', async () => {
+  const falso = (json, stop = 'end_turn') => ({ beta: { messages: { create: async (p) => {
+    assert.equal(p.model, 'claude-opus-5-5');
+    assert.equal(p.messages[0].content[0].type, 'image');
+    return { stop_reason: stop, content: [{ type: 'text', text: JSON.stringify(json) }] };
+  } } } });
+  let r = await OCR.lerDocumento('cnh', 'AAAA', 'image/jpeg', { cliente: falso({ documento: 'cnh', nome: 'joão da silva', cpf: '529.982.247-25', numero_registro: '1234', categoria: 'ae', validade: '2020-01-01' }) });
+  assert.equal(r.campos.motorista_nome, 'JOÃO DA SILVA');
+  assert.equal(r.campos.motorista_cpf, CPF);
+  assert.equal(r.campos.motorista_cnh, null);
+  assert.equal(r.campos.motorista_cnh_categoria, 'AE');
+  assert.equal(r.campos.vencida, true);
+  assert.deepEqual(r.faltando, ['nº da CNH (lido com erro)']);
+  r = await OCR.lerDocumento('crlv', 'AAAA', 'image/png', { cliente: falso({ documento: 'crlv', placa: 'abc1d23', marca_modelo: 'volvo/fh 540', ano_fabricacao: 2020, ano_modelo: 2021, cor: 'branca', renavam: '0012', chassi: null, especie_tipo: null, municipio: null, uf: 'mt' }) });
+  assert.equal(r.campos.placa, 'ABC1D23');
+  assert.equal(r.campos.veiculo_marca_modelo, 'VOLVO/FH 540');
+  assert.deepEqual(r.campos.veiculo_dados, { ano_fabricacao: 2020, ano_modelo: 2021, cor: 'BRANCA', renavam: '0012', uf: 'MT' });
+  assert.deepEqual(r.faltando, []);
+  r = await OCR.lerDocumento('cnh', 'AAAA', 'image/jpeg', { cliente: falso({ documento: 'outro', nome: null, cpf: null, numero_registro: null, categoria: null, validade: null }) });
+  assert.equal(r.outro_documento, true);
+  await assert.rejects(OCR.lerDocumento('cnh', 'AAAA', 'image/jpeg', { cliente: falso({}, 'refusal') }), /Preencha os campos à mão/);
+  await assert.rejects(OCR.lerDocumento('cnh', 'AAAA', 'application/pdf', { cliente: falso({}) }), /foto/);
+});
+
+test('romaneios pela rota: emite com número por fazenda, variedade do plantio, fotos, correção com motivo, cancelar e permissões', async () => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { rotasRomaneios } = require('../server/rotas/romaneios');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params = []) => (await db.query(sql, params)).rows;
+  await db.exec(`INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1), (2, 'FAZ B', 0);
+    INSERT INTO sscrop_safras (id, nome, data_inicial, data_final) VALUES (10, '26/27', '2026-07-01', '2027-06-30');
+    INSERT INTO sscrop_culturas (id, nome) VALUES (5, 'Soja');
+    INSERT INTO sscrop_cultivos (id, fazenda_id, safra_id, cultura_id, apelido, ativo) VALUES (100, 1, 10, 5, 'Soja A', 1), (200, 2, 10, 5, 'Soja B', 1);
+    INSERT INTO sscrop_talhoes (id, cultivo_id, nome, area) VALUES (1001, 100, 'T01', 50), (1002, 100, 'T02', 40), (2001, 200, 'B01', 30);
+    INSERT INTO sscrop_plantios (chave, talhao_id, cultivo_id, safra_id, fazenda_id, cultura_id, variedade, area_aplicada) VALUES
+      ('a', 1001, 100, 10, 1, 5, 'TMG 7063', 30), ('b', 1001, 100, 10, 1, 5, 'BRS 1003', 20), ('c', 1002, 100, 10, 1, 5, 'NEO 750', 40)`);
+  const rotas = {};
+  const reg = (m) => (p, h) => { rotas[`${m} ${p}`] = h; };
+  const permissoes = { ver: true, incluir: true, editar: true, excluir: true };
+  let lidas = 0;
+  rotasRomaneios({ get: reg('GET'), post: reg('POST') }, {
+    query, dialeto: 'postgres', rota: (fn) => fn, podeRomaneio: (u, a) => permissoes[a],
+    iaConfigurada: () => true, lerDocumento: async (tipo) => { lidas += 1; return { campos: { tipo }, faltando: [] }; },
+  });
+  const chamar = async (nome, { params = {}, body = {}, query: qs = {} } = {}) => {
+    let st = 200; let out;
+    const res = { status(x) { st = x; return this; }, json(x) { out = x; return this; }, set() { return this; }, type() { return this; }, send(x) { out = x; return this; } };
+    await rotas[nome]({ params, body, query: qs, sscropUsuario: { id: 7, nome: 'Emissor' } }, res);
+    return { st, out };
+  };
+
+  let r = await chamar('GET /romaneios/opcoes');
+  assert.deepEqual(r.out.padrao, { fazenda_id: 1, safra_id: 10 });
+  r = await chamar('GET /romaneios/talhoes', { query: { fazenda_id: '1', safra_id: '10' } });
+  assert.deepEqual(r.out.talhoes.map((t) => [t.nome, t.variedade, t.variedades.length]), [['T01', 'TMG 7063', 2], ['T02', 'NEO 750', 1]]);
+
+  r = await chamar('POST /romaneios/documentos', { body: { tipo: 'cnh', mime: 'image/jpeg', conteudo: 'data:image/jpeg;base64,AAAA' } });
+  assert.equal(r.st, 200);
+  assert.equal(lidas, 1);
+  const foto = r.out.id;
+  assert.equal((await chamar('POST /romaneios/documentos', { body: { tipo: 'rg', mime: 'image/jpeg', conteudo: 'AAAA' } })).st, 400);
+
+  const base = { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: '529.982.247-25', motorista_cnh: '12345678901', placa: 'abc-1d23' };
+  r = await chamar('POST /romaneios', { body: { ...base, talhao_id: 2001 } });
+  assert.equal(r.st, 400); // talhão de outra fazenda
+  r = await chamar('POST /romaneios', { body: { ...base, variedade: 'BRS 1003', documentos: [foto] } });
+  assert.equal(r.st, 200);
+  const rc1 = r.out.romaneio;
+  assert.equal(rc1.numero_fmt, 'RC-00001');
+  assert.equal(rc1.variedade, 'BRS 1003'); // escolhida entre as do talhão
+  assert.equal(rc1.placa, 'ABC1D23');
+  assert.equal(rc1.motorista_cpf_fmt, '529.982.247-25');
+  r = await chamar('POST /romaneios', { body: { ...base, variedade: 'INVENTADA' } });
+  assert.equal(r.out.romaneio.numero, 2);
+  assert.equal(r.out.romaneio.variedade, 'TMG 7063'); // fora da lista: a de maior área
+  r = await chamar('POST /romaneios', { body: { ...base, fazenda_id: 2, talhao_id: 2001 } });
+  assert.equal(r.out.romaneio.numero, 1); // numeração da outra fazenda começa no 1
+
+  r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
+  assert.deepEqual(r.out.documentos.map((d) => d.tipo), ['cnh']);
+  assert.equal(r.out.historico[0].acao, 'emitido');
+  assert.equal(JSON.stringify(r.out.historico).includes(base.motorista_cpf.replace(/\D/g, '')), false); // CPF fora do histórico
+  // a foto já ligada não entra em outro romaneio
+  r = await chamar('POST /romaneios', { body: { ...base, documentos: [foto] } });
+  assert.equal((await chamar('GET /romaneios/:id', { params: { id: r.out.romaneio.id } })).out.documentos.length, 0);
+
+  assert.equal((await chamar('GET /romaneios', { query: { busca: 'rc-1' } })).out.romaneios.length, 2); // nº 1 das duas fazendas
+  assert.equal((await chamar('GET /romaneios', { query: { busca: 'abc1d' } })).out.romaneios.length, 4);
+  assert.equal((await chamar('GET /romaneios', { query: { busca: 'b01' } })).out.romaneios.length, 1);
+
+  // apontamento do campo: talhão efetivo de outra fazenda não; da mesma, a variedade efetiva vem do plantio
+  r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc1.id }, body: { talhao_efetivo_id: 2001 } });
+  assert.equal(r.st, 400);
+  r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc1.id }, body: { talhao_efetivo_id: 1002 } });
+  assert.equal(r.out.romaneio.talhao_efetivo, 'T02');
+  assert.equal(r.out.romaneio.variedade_efetiva, 'NEO 750');
+  assert.equal(r.out.romaneio.talhao, 'T01'); // o previsto não muda
+  // correção do motorista: exige motivo e guarda o original
+  r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc1.id }, body: { placa: 'XYZ9876' } });
+  assert.equal(r.st, 400);
+  r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc1.id }, body: { placa: 'XYZ9876', motivo: 'placa lida errada' } });
+  assert.equal(r.out.romaneio.placa, 'XYZ9876');
+  r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
+  const corr = r.out.historico.find((h) => h.motivo === 'placa lida errada');
+  assert.deepEqual(corr.detalhe, [{ campo: 'placa', antes: 'ABC1D23', depois: 'XYZ9876' }]);
+
+  r = await chamar('GET /romaneios/:id/imprimir', { params: { id: rc1.id } });
+  assert.match(r.out, /RC-00001/);
+  assert.match(r.out, /T02/);
+
+  assert.equal((await chamar('POST /romaneios/:id/cancelar', { params: { id: rc1.id }, body: { motivo: 'x' } })).st, 400);
+  r = await chamar('POST /romaneios/:id/cancelar', { params: { id: rc1.id }, body: { motivo: 'emitido em dobro' } });
+  assert.equal(r.out.romaneio.situacao, 'cancelado');
+  assert.equal((await chamar('POST /romaneios/:id/alterar', { params: { id: rc1.id }, body: { observacao: 'x' } })).st, 400);
+  assert.match((await chamar('GET /romaneios/:id/imprimir', { params: { id: rc1.id } })).out, /CANCELADO/);
+
+  // permissões
+  permissoes.excluir = false;
+  permissoes.incluir = false;
+  assert.equal((await chamar('POST /romaneios', { body: base })).st, 403);
+  assert.equal((await chamar('POST /romaneios/documentos', { body: { tipo: 'cnh', mime: 'image/jpeg', conteudo: 'AAAA' } })).st, 403);
+  assert.deepEqual((await chamar('GET /romaneios/opcoes')).out.pode, { ver: true, incluir: false, editar: true, excluir: false });
+  permissoes.ver = false;
+  assert.equal((await chamar('GET /romaneios')).st, 403);
+  assert.equal((await chamar('GET /romaneios/documentos/:id', { params: { id: foto } })).st, 403);
+  await db.close();
+});

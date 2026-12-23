@@ -43,6 +43,7 @@ const { rotasCompras } = require('./server/rotas/compras');
 const { rotasFinanceiro } = require('./server/rotas/financeiro');
 const { rotasSuprimentos } = require('./server/rotas/suprimentos');
 const { rotasAuditoria } = require('./server/rotas/auditoria');
+const { rotasRomaneios } = require('./server/rotas/romaneios');
 
 function criarModuloSscrop(opcoes = {}) {
   const cfg = lerConfig(opcoes);
@@ -66,6 +67,8 @@ function criarModuloSscrop(opcoes = {}) {
   // Quem vê as telas Lavouras e Suprimentos (padrão: todos; o site publicado restringe pelos papéis do usuário).
   const podeVerLavouras = typeof opcoes.podeVerLavouras === 'function' ? opcoes.podeVerLavouras : () => true;
   const podeVerSuprimentos = typeof opcoes.podeVerSuprimentos === 'function' ? opcoes.podeVerSuprimentos : () => true;
+  // Lavoura › Romaneios de carregamento: (usuario, acao) com acao ver | incluir | editar | excluir (padrão: todos podem)
+  const podeRomaneio = typeof opcoes.podeRomaneio === 'function' ? opcoes.podeRomaneio : () => true;
   // Quem vê o menu Usuários (padrão: todos; as rotas de usuários exigem o papel de administrador do fluxo).
   const podeAdministrar = typeof opcoes.podeAdministrar === 'function' ? opcoes.podeAdministrar : () => true;
   // Mantém viva a sincronização iniciada pelo botão depois da resposta (no serverless: waitUntil da Vercel).
@@ -106,6 +109,8 @@ function criarModuloSscrop(opcoes = {}) {
   });
   // Suprimentos recebe arquivos (cotação, anexos) em base64: limite maior só nessas rotas
   router.use('/sup', express.json({ limit: '15mb' }));
+  // romaneios: a foto da CNH ou do CRLV (a tela reduz antes de mandar; a Vercel aceita até 4,5 MB por pedido)
+  router.use('/romaneios', express.json({ limit: '4mb' }));
   router.use(express.json({ limit: '10kb' }));
 
   const rota = (fn) => async (req, res) => {
@@ -123,6 +128,7 @@ function criarModuloSscrop(opcoes = {}) {
   rotasCompras(router, { repo, cfg, rota, podeVerCompras, xmlEmAndamento: sync.xmlEmAndamento });
   rotasFinanceiro(router, { repo, rota, podeVerFinanceiro, podeReclassificarSafra });
   rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassificarAuditoria });
+  rotasRomaneios(router, { query: opcoes.query, dialeto: opcoes.dialeto || 'postgres', rota, podeRomaneio });
   rotasSuprimentos(router, { query: opcoes.query, dialeto: opcoes.dialeto || 'postgres', rota, logger, atualizarNotas: () => sync.notasRecentes(), atualizarProdutos: () => sync.atualizarProdutos() });
 
   router.get('/status', rota(async (req, res) => {
@@ -131,6 +137,9 @@ function criarModuloSscrop(opcoes = {}) {
       usuario: { nome: req.sscropUsuario.nome || null },
       pode_sincronizar: Boolean(await podeSincronizar(req.sscropUsuario)),
       pode_ver_lavouras: Boolean(await podeVerLavouras(req.sscropUsuario)),
+      pode_ver_romaneios: Boolean(await podeRomaneio(req.sscropUsuario, 'ver')),
+      // a tela Lavouras abre para quem vê as lavouras ou só os romaneios (aí só com a aba Romaneios)
+      pode_ver_tela_lavouras: Boolean((await podeVerLavouras(req.sscropUsuario)) || (await podeRomaneio(req.sscropUsuario, 'ver'))),
       pode_ver_suprimentos: Boolean(await podeVerSuprimentos(req.sscropUsuario)),
       pode_administrar: Boolean(await podeAdministrar(req.sscropUsuario)),
       pode_apontar_colheita: Boolean(await podeFecharTalhao(req.sscropUsuario)),

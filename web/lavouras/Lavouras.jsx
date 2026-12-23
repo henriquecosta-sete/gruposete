@@ -9,8 +9,9 @@ import { pedir, fmtArea, fmtData, s, estiloAba, COR } from '../comum';
 import { Kpi, Painel, TopoTela, SeletorMultiplo, useSincronizacao, naUrl } from '../ui';
 import PainelProdutividade from './Produtividade';
 import GestaoVista from './GestaoVista';
+import Romaneios from './Romaneios';
 
-const ABAS = ['plantio', 'produtividade', 'colheita', 'apontamento'];
+const ABAS = ['plantio', 'produtividade', 'colheita', 'apontamento', 'romaneios'];
 // Filtros e aba podem vir na URL (?tela=lavouras&aba=colheita&safra_id=1,2&cultura_id=3), para compartilhar um link pronto.
 
 export default function Lavouras() {
@@ -70,6 +71,24 @@ export default function Lavouras() {
   const unidade = dados?.lavouras?.[0]?.unidade_area || 'ha';
   const t = dados?.totais;
 
+  // Romaneios de carregamento: aba própria (sem os filtros de plantio); quem só tem os romaneios vê só ela
+  const soRomaneios = Boolean(status && !status.pode_ver_lavouras && status.pode_ver_romaneios);
+  const trocarAba = (a) => { setAba(a); const u = naUrl(); u.set('aba', a); window.history.replaceState(null, '', `?${u.toString()}`); };
+  if (soRomaneios || aba === 'romaneios') {
+    return (
+      <div style={{ ...s.pagina, padding: 'clamp(14px, 3vw, 28px) clamp(12px, 3vw, 32px) 48px' }}>
+        <TopoTela titulo={soRomaneios ? 'Romaneios de carregamento' : 'Lavouras'} descricao="Romaneios de carregamento" sync={sync} />
+        {!soRomaneios && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+            {[['plantio', 'Plantio'], ['produtividade', 'Produtividade'], ['colheita', 'Gestão à vista'], ...(status?.pode_apontar_colheita ? [['apontamento', 'Apontar colheita']] : []), ['romaneios', 'Romaneios']]
+              .map(([k, nome]) => <button key={k} type="button" style={estiloAba(aba === k)} onClick={() => trocarAba(k)}>{nome}</button>)}
+          </div>
+        )}
+        <Romaneios />
+      </div>
+    );
+  }
+
   return (
     <div style={s.pagina}>
       <TopoTela titulo="Lavouras" descricao="Plantio e produtividade com dados da SSCrop" sync={sync} />
@@ -99,6 +118,9 @@ export default function Lavouras() {
           <button type="button" style={estiloAba(aba === 'colheita')} onClick={() => setAba('colheita')}>Gestão à vista</button>
           {status?.pode_apontar_colheita && (
             <button type="button" style={estiloAba(aba === 'apontamento')} onClick={() => setAba('apontamento')}>Apontar colheita</button>
+          )}
+          {status?.pode_ver_romaneios && (
+            <button type="button" style={estiloAba(aba === 'romaneios')} onClick={() => trocarAba('romaneios')}>Romaneios</button>
           )}
         </div>
       </Painel>

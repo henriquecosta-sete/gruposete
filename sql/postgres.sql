@@ -1048,3 +1048,69 @@ CREATE TABLE IF NOT EXISTS sscrop_graos_simulador (
   atualizado_por     VARCHAR(255),
   PRIMARY KEY (safra_id, cultura_id)
 );
+
+-- Lavoura › Romaneios de carregamento: entrada do caminhão na lavoura (motorista, veículo, talhão previsto e variedade),
+-- com as fotos da CNH e do CRLV e o histórico. Só no portal; a SSCrop não muda. Número sequencial por fazenda.
+CREATE TABLE IF NOT EXISTS lav_romaneio_numeracao (
+  fazenda_id         BIGINT        PRIMARY KEY,
+  ultimo             INTEGER       NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lav_romaneios (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  fazenda_id         BIGINT        NOT NULL,
+  numero             INTEGER       NOT NULL,
+  safra_id           BIGINT        NOT NULL,
+  cultivo_id         BIGINT,
+  cultura            VARCHAR(255),
+  -- talhão previsto: o escolhido na emissão (nunca muda); o efetivo é apontado depois, com histórico
+  talhao_id          BIGINT        NOT NULL,
+  talhao             VARCHAR(255),
+  variedade          VARCHAR(255),
+  talhao_efetivo_id  BIGINT,
+  talhao_efetivo     VARCHAR(255),
+  variedade_efetiva  VARCHAR(255),
+  motorista_nome     VARCHAR(255)  NOT NULL,
+  motorista_cpf      VARCHAR(11)   NOT NULL,
+  motorista_cnh      VARCHAR(20)   NOT NULL,
+  motorista_cnh_categoria VARCHAR(5),
+  placa              VARCHAR(8)    NOT NULL,
+  veiculo_marca_modelo VARCHAR(255),
+  veiculo_dados      TEXT,
+  observacao         TEXT,
+  situacao           VARCHAR(20)   NOT NULL,
+  emitido_por        VARCHAR(40),
+  emitido_por_nome   VARCHAR(255),
+  emitido_em         VARCHAR(30)   NOT NULL,
+  cancelado_por      VARCHAR(40),
+  cancelado_por_nome VARCHAR(255),
+  cancelado_em       VARCHAR(30),
+  cancelado_motivo   TEXT,
+  atualizado_em      VARCHAR(30)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS lav_romaneios_numero ON lav_romaneios (fazenda_id, numero);
+CREATE INDEX IF NOT EXISTS lav_romaneios_placa ON lav_romaneios (placa);
+-- fotos da CNH e do CRLV (base64) e o que a leitura automática achou; sem romaneio enquanto não é emitido
+CREATE TABLE IF NOT EXISTS lav_romaneio_documentos (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  romaneio_id        VARCHAR(40),
+  tipo               VARCHAR(10)   NOT NULL,
+  mime               VARCHAR(60)   NOT NULL,
+  tamanho            INTEGER,
+  conteudo           TEXT          NOT NULL,
+  leitura            TEXT,
+  enviado_por        VARCHAR(40),
+  enviado_em         VARCHAR(30)   NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lav_romaneio_documentos_romaneio ON lav_romaneio_documentos (romaneio_id);
+-- histórico do romaneio: emissão, cada alteração (campo, antes, depois, motivo), cancelamento e reimpressão
+CREATE TABLE IF NOT EXISTS lav_romaneio_historico (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  romaneio_id        VARCHAR(40)   NOT NULL,
+  quando             VARCHAR(30)   NOT NULL,
+  usuario_id         VARCHAR(40),
+  usuario_nome       VARCHAR(255),
+  acao               VARCHAR(30)   NOT NULL,
+  detalhe            TEXT,
+  motivo             TEXT
+);
+CREATE INDEX IF NOT EXISTS lav_romaneio_historico_romaneio ON lav_romaneio_historico (romaneio_id);

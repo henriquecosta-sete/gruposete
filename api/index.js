@@ -51,6 +51,7 @@ async function montar() {
     podeReclassificarSafra: pode('financeiro', 'editar'),
     podeAdministrar: tem('admin'),
     podeVerSuprimentos: (u) => Boolean(u && F.veSuprimentos(u)),
+    podeRomaneio: (u, acao) => pode('romaneios', acao)(u),
     emSegundoPlano: (promessa) => waitUntil(promessa),
     cargaCompletaNoBotao: false,
   });

@@ -66,6 +66,8 @@ const RECURSOS = {
   recebimento_fazenda: { nome: 'Recebimento na fazenda', acoes: ['ver', 'incluir'],
     ajuda: 'Ver: a aba Recebimento e envio. Incluir: confirmar o recebimento na fazenda (entrega direta ou chegada do romaneio); recebe o alerta do romaneio. Pedido com solicitação e pedido direto.' },
   lavouras: { nome: 'Lavouras', acoes: ['ver', 'editar'], ajuda: 'Editar: apontar a colheita e fechar talhão.' },
+  romaneios: { nome: 'Romaneios de carregamento (Lavouras)', acoes: ['ver', 'incluir', 'editar', 'excluir'],
+    ajuda: 'Ver: a lista, o documento, as fotos da CNH e do CRLV e o CPF. Incluir: emitir romaneio. Editar: apontar o talhão efetivo e corrigir dados (com motivo). Excluir: cancelar (com motivo).' },
   contratos: { nome: 'Contratos', acoes: ['ver'] },
   compras: { nome: 'Compras', acoes: ['ver'] },
   financeiro: { nome: 'Financeiro', acoes: ['ver', 'editar'], ajuda: 'Editar: reclassificar a safra.' },
