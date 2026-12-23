@@ -138,12 +138,19 @@ function categoriasDosItens(aprovados, itens) {
     const fator = p.valor_brl != null && num(p.valor_total) ? num(p.valor_brl) / num(p.valor_total) : 1;
     const v = num(i.quantidade) * num(i.preco_unitario) * fator;
     const nome = i.categoria || (i.item_id ? 'Sem categoria' : 'Item sem cadastro');
-    const g = m.get(nome) || { chave: nome, nome, valor: 0, itens: 0, pedidos: new Set() };
+    const g = m.get(nome) || { chave: nome, nome, valor: 0, itens: 0, pedidos: new Set(), fornecedores: new Map() };
     g.valor += v; g.itens += 1; g.pedidos.add(p.id);
+    // dentro da categoria: quanto foi de cada fornecedor
+    const fk = String(p.documento || p.fornecedor || '').trim() || '–';
+    const f = g.fornecedores.get(fk) || { chave: fk, nome: p.fornecedor || p.documento || '–', valor: 0, pedidos: new Set() };
+    f.valor += v; f.pedidos.add(p.id);
+    g.fornecedores.set(fk, f);
     m.set(nome, g);
     total += v;
   }
-  return [...m.values()].map((g) => ({ chave: g.chave, nome: g.nome, valor: arred(g.valor), itens: g.itens, n: g.pedidos.size, pct: pct(g.valor, total) }))
+  return [...m.values()].map((g) => ({ chave: g.chave, nome: g.nome, valor: arred(g.valor), itens: g.itens, n: g.pedidos.size, pct: pct(g.valor, total),
+    fornecedores: [...g.fornecedores.values()].map((f) => ({ chave: f.chave, nome: f.nome, valor: arred(f.valor), n: f.pedidos.size, pct: pct(f.valor, g.valor) }))
+      .sort((a, b) => b.valor - a.valor) }))
     .sort((a, b) => b.valor - a.valor);
 }
 

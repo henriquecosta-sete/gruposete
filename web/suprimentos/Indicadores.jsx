@@ -60,8 +60,9 @@ function Ranking({ itens, cor = VERDE, valor = (x) => R(x.valor), extra, vazio =
  * Ranking em colunas (nome · pedidos · valor · %): clique em "Pedidos" ou "Valor" para ordenar; a barra acompanha a
  * coluna escolhida. Mostra os 10 primeiros e "Ver todos".
  */
-function RankingOrdenavel({ itens, rotuloNome, cor = VERDE, vazio = 'Nada no período.', colunaN = 'Pedidos' }) {
+function RankingOrdenavel({ itens, rotuloNome, cor = VERDE, vazio = 'Nada no período.', colunaN = 'Pedidos', detalhe = null, dicaDetalhe = '' }) {
   const [ordem, setOrdem] = useState('valor');
+  const [aberto, setAberto] = useState(null); // linha aberta (com `detalhe`): clique no nome
   const [todos, setTodos] = useState(false);
   if (!itens.length) return <div style={s.aviso}>{vazio}</div>;
   const chave = (x) => (ordem === 'n' ? x.n : x.valor || 0);
@@ -83,9 +84,14 @@ function RankingOrdenavel({ itens, rotuloNome, cor = VERDE, vazio = 'Nada no per
       </div>
       <div style={{ display: 'grid', gap: 9 }}>
         {vistos.map((x) => (
-          <div key={x.chave} style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, alignItems: 'center', fontSize: 13 }}>
+          <React.Fragment key={x.chave}>
+          <div style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, alignItems: 'center', fontSize: 13, cursor: detalhe ? 'pointer' : 'default' }}
+            onClick={detalhe ? () => setAberto((a) => (a === x.chave ? null : x.chave)) : undefined}
+            title={detalhe ? (aberto === x.chave ? 'Clique para fechar' : dicaDetalhe) : undefined}>
             <div style={{ minWidth: 0 }}>
-              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 3 }} title={x.nome}>{x.nome}</div>
+              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 3 }} title={detalhe ? undefined : x.nome}>
+                {detalhe && <span style={{ display: 'inline-block', width: 14, color: COR.suave, fontSize: 11 }}>{aberto === x.chave ? '▾' : '▸'}</span>}{x.nome}
+              </div>
               <div style={{ height: 7, background: COR.trilha, borderRadius: 4 }}>
                 <div style={{ width: `${Math.max(2, (chave(x) / max) * 100)}%`, height: 7, background: cor, borderRadius: 4 }} />
               </div>
@@ -94,6 +100,10 @@ function RankingOrdenavel({ itens, rotuloNome, cor = VERDE, vazio = 'Nada no per
             <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: ordem === 'valor' ? 700 : 400 }}>{R(x.valor)}</span>
             <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: COR.suave }}>{pctTxt(x.pct)}</span>
           </div>
+          {detalhe && aberto === x.chave && (
+            <div style={{ margin: '0 0 6px 14px', padding: '8px 12px', background: COR.fundo, borderRadius: 10 }}>{detalhe(x)}</div>
+          )}
+          </React.Fragment>
         ))}
       </div>
       {lista.length > 10 && (
@@ -348,8 +358,23 @@ export default function Indicadores() {
         <Painel titulo="Máquinas e equipamentos com mais compra" subtitulo="Compras de Estoque não entram: nelas a máquina é só referência." semRolagem>
           <RankingOrdenavel itens={d.maquinas} rotuloNome="Máquina" vazio="Nenhuma compra ligada a máquina no período." />
         </Painel>
-        <Painel titulo="Por categoria do item" subtitulo="Categoria do cadastro do item na SSCrop; o valor é a soma dos itens (sem frete). Pedidos: quantos pedidos tiveram itens da categoria." semRolagem>
-          <RankingOrdenavel itens={d.categorias} rotuloNome="Categoria" />
+        <Painel titulo="Por categoria do item" subtitulo="Categoria do cadastro do item na SSCrop; o valor é a soma dos itens (sem frete). Clique numa categoria para ver os fornecedores." semRolagem>
+          <RankingOrdenavel itens={d.categorias} rotuloNome="Categoria" dicaDetalhe="Clique para ver os fornecedores da categoria"
+            detalhe={(c) => (
+              <div style={{ display: 'grid', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 70px 100px 56px', gap: 10, ...rotulo }}>
+                  <span>Fornecedor</span><span style={{ textAlign: 'right' }}>Pedidos</span><span style={{ textAlign: 'right' }}>Valor</span><span style={{ textAlign: 'right' }}>%</span>
+                </div>
+                {c.fornecedores.map((f) => (
+                  <div key={f.chave} style={{ display: 'grid', gridTemplateColumns: '1fr 70px 100px 56px', gap: 10, fontSize: 12.5 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.nome}>{f.nome}</span>
+                    <span style={{ textAlign: 'right' }}>{f.n}</span>
+                    <span style={{ textAlign: 'right', fontWeight: 700 }}>{R(f.valor)}</span>
+                    <span style={{ textAlign: 'right', color: COR.suave }}>{pctTxt(f.pct)}</span>
+                  </div>
+                ))}
+              </div>
+            )} />
           {d.por_fazenda.length > 1 && (
             <div style={{ marginTop: 18 }}>
               <div style={{ ...rotulo, marginBottom: 10 }}>Por fazenda</div>

@@ -53,6 +53,7 @@ test('painel de compras: fora dos compradores, economia, concorrência, ciclo, p
   assert.equal(r.abertos.a_receber, 1);
   // categoria do item (cadastro da SSCrop); sem item_id: "Item sem cadastro"
   assert.deepEqual(r.categorias.map((c) => [c.nome, c.valor, c.n, c.pct]), [['Item sem cadastro', 300, 1, 75], ['Filtros', 100, 1, 25]]);
+  assert.deepEqual(r.categorias[1].fornecedores.map((f) => [f.nome, f.valor, f.n, f.pct]), [['Forn 1', 100, 1, 100]]);
   // concorrência soma 100% do valor com o pedido direto (sem cotação)
   assert.deepEqual([r.concorrencia.sem.n, r.concorrencia.sem.pct_valor, r.concorrencia.tres.pct_valor], [1, 75, 25]);
   // ranking: quantos pedidos de cada tipo em cada fornecedor
