@@ -42,6 +42,14 @@ test('painel de compras: fora dos compradores, economia, concorrência, ciclo, p
   assert.equal(r.fora.por_responsavel[0].nome, 'Fulano');
   assert.equal(r.fora.lista[0].lancado_por, 'Lançador');
   assert.deepEqual([r.economia.valor, r.economia.base, r.economia.pct, r.economia.acima_menor], [20, 120, 16.7, 0]);
+  // escolhido acima do menor preço: lista com item, fornecedor, preço da compra e menor preço cotado
+  const d3 = dados();
+  d3.precos[0].preco_unitario = 13; // escolhido 13; menor 12 (f2)
+  d3.cotFornecedores[1].nome = 'Forn Barato';
+  d3.solItens[0].descricao = 'FILTRO DE AR';
+  const e3 = I.montarIndicadores(d3, { periodo: { de: '2026-12-01', ate: '2026-12-31' } }).economia;
+  assert.deepEqual(e3.itens_acima.map((x) => [x.item, x.fornecedor, x.preco, x.menor_preco, x.menor_fornecedor, x.diferenca]),
+    [['FILTRO DE AR', 'Forn 1', 13, 12, 'Forn Barato', 10]]);
   assert.equal(r.concorrencia.tres.n, 1);
   assert.equal(r.ciclo.pedido.mediana, 4); // enviada 01/12 → pedido aprovado 05/12
   assert.equal(r.ciclo.etapas.find((e) => e.chave === 'entrega').mediana, 1);

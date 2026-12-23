@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
 import { Painel } from '../ui';
-import { sup } from './base';
+import { sup, Janela } from './base';
 
 /**
  * Suprimentos › Painel de compras: gestão à vista e avaliação das compras. O cálculo está em
@@ -110,6 +110,50 @@ function RankingOrdenavel({ itens, rotuloNome, cor = VERDE, vazio = 'Nada no per
         <button type="button" onClick={() => setTodos((v) => !v)} style={{ ...s.botaoSec, marginTop: 12, padding: '5px 12px', fontSize: 12 }}>
           {todos ? 'Ver só os 10 primeiros' : `Ver todos (${lista.length})`}
         </button>
+      )}
+    </div>
+  );
+}
+
+/** "N itens foram comprados acima do menor preço": clique abre a lista (item, fornecedor e preço da compra, menor preço cotado). */
+function ItensAcima({ ec }) {
+  const [aberto, setAberto] = useState(false);
+  const preco = (v) => fmtMoeda(v, 'R$', { casas: 2 });
+  const total = (ec.itens_acima || []).reduce((t0, x) => t0 + (x.diferenca || 0), 0);
+  return (
+    <div style={{ marginTop: 12 }}>
+      <button type="button" onClick={() => setAberto((v) => !v)}
+        style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontSize: 12, color: COR.suave, textAlign: 'left', fontFamily: 'inherit' }}
+        title="Clique para ver os itens">
+        <span style={{ display: 'inline-block', width: 14, fontSize: 11 }}>▸</span>
+        {ec.acima_menor} {ec.acima_menor === 1 ? 'item foi comprado' : 'itens foram comprados'} acima do menor preço da cotação (escolha por prazo, marca ou frete)
+        {total > 0 && <> · <strong style={{ color: COR.texto }}>{R(total)}</strong> a mais</>}
+      </button>
+      {aberto && (
+        <Janela titulo="Itens comprados acima do menor preço da cotação" largura={1000} aoFechar={() => setAberto(false)}
+          subtitulo={`${ec.acima_menor} ${ec.acima_menor === 1 ? 'item' : 'itens'} · ${R(total)} a mais que o menor preço cotado (escolha por prazo, marca ou frete)`}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ ...s.tabela, fontSize: 12.5 }}>
+            <thead>
+              <tr>
+                <th style={s.th}>Item</th><th style={s.th}>Comprado de</th><th style={{ ...s.th, ...s.num }}>Preço da compra</th>
+                <th style={s.th}>Menor preço cotado</th><th style={{ ...s.th, ...s.num }}>A mais</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ec.itens_acima.map((x) => (
+                <tr key={`${x.pedido_id}-${x.item}`}>
+                  <td style={s.td}>{x.item}<div style={{ fontSize: 11, color: COR.suave }}>{pc(x.numero)} · {fmtNum(x.quantidade, x.quantidade % 1 ? 2 : 0)} {x.unidade || ''}</div></td>
+                  <td style={s.td}>{x.fornecedor}</td>
+                  <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{preco(x.preco)}</td>
+                  <td style={s.td}><span style={{ fontWeight: 700 }}>{preco(x.menor_preco)}</span><div style={{ fontSize: 11, color: COR.suave }}>{x.menor_fornecedor || '–'}</div></td>
+                  <td style={{ ...s.td, ...s.num }}>{preco(x.diferenca)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        </Janela>
       )}
     </div>
   );
@@ -311,11 +355,7 @@ export default function Indicadores() {
                     </div>
                   ))}
                 </div>
-                {ec.acima_menor > 0 && (
-                  <div style={{ fontSize: 12, color: COR.suave, marginTop: 12 }}>
-                    {ec.acima_menor} {ec.acima_menor === 1 ? 'item foi comprado' : 'itens foram comprados'} acima do menor preço da cotação (escolha por prazo, marca ou frete).
-                  </div>
-                )}
+                {ec.acima_menor > 0 && <ItensAcima ec={ec} />}
               </div>
             );
           })()}

@@ -44,8 +44,8 @@ async function carregarDados(q) {
       FROM sup_pedidos p LEFT JOIN sup_solicitacoes s ON s.id = p.solicitacao_id LEFT JOIN sup_usuarios c ON c.id = p.criado_por
       LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave`),
     q(`SELECT id, numero, tipo, prioridade, status, fazenda_id, criado_em, enviado_em, aprovado_em FROM sup_solicitacoes WHERE status <> 'rascunho'`),
-    q('SELECT solicitacao_id, ordem, quantidade FROM sup_solicitacao_itens'),
-    q('SELECT id, cotacao_id, respondeu, moeda FROM sup_cotacao_fornecedores'),
+    q('SELECT solicitacao_id, ordem, quantidade, descricao, unidade FROM sup_solicitacao_itens'),
+    q('SELECT id, cotacao_id, nome, respondeu, moeda FROM sup_cotacao_fornecedores'),
     q('SELECT cotacao_id, fornecedor_id, ordem, preco_unitario, quantidade, escolhido, situacao FROM sup_cotacao_precos'),
     q('SELECT pedido_id, recebido_em, no_destino FROM sup_recebimentos'),
     // itens conferidos: na entrada do CD e na chegada do romaneio à fazenda
@@ -104,13 +104,13 @@ function economiaDoPedido(p, ctx) {
   const precos = ctx.precosPorCotacao.get(p.cotacao_id) || [];
   const forn = ctx.fornecedores;
   const moedaEscolhida = (forn.get(p.fornecedor_id) || {}).moeda || 'R$';
-  const r = { economia: 0, base: 0, itens: 0, acima_menor: 0 };
+  const r = { economia: 0, base: 0, itens: 0, acima_menor: 0, acima: [] };
   for (const esc of precos.filter((x) => Number(x.escolhido) === 1 && x.fornecedor_id === p.fornecedor_id)) {
     const pc = num(esc.preco_unitario);
     if (!(pc > 0)) continue;
-    const validos = precos.filter((x) => x.ordem === esc.ordem && num(x.preco_unitario) > 0 && x.situacao !== 'nao_tem'
-      && Number((forn.get(x.fornecedor_id) || {}).respondeu) === 1 && ((forn.get(x.fornecedor_id) || {}).moeda || 'R$') === moedaEscolhida)
-      .map((x) => num(x.preco_unitario));
+    const propostas = precos.filter((x) => x.ordem === esc.ordem && num(x.preco_unitario) > 0 && x.situacao !== 'nao_tem'
+      && Number((forn.get(x.fornecedor_id) || {}).respondeu) === 1 && ((forn.get(x.fornecedor_id) || {}).moeda || 'R$') === moedaEscolhida);
+    const validos = propostas.map((x) => num(x.preco_unitario));
     if (validos.length < 2) continue;
     const qtd = num(esc.quantidade) || num(ctx.qtdItem.get(`${p.solicitacao_id}|${esc.ordem}`)) || 1;
     const med = validos.reduce((s, x) => s + x, 0) / validos.length;
@@ -119,7 +119,15 @@ function economiaDoPedido(p, ctx) {
     r.economia += (med - pc) * qtd * fator;
     r.base += med * qtd * fator;
     r.itens += 1;
-    if (pc > Math.min(...validos) + 1e-9) r.acima_menor += 1;
+    const menor = Math.min(...validos);
+    if (pc > menor + 1e-9) {
+      r.acima_menor += 1;
+      const deMenor = propostas.filter((x) => Math.abs(num(x.preco_unitario) - menor) < 1e-9).map((x) => (forn.get(x.fornecedor_id) || {}).nome).filter(Boolean);
+      const item = ctx.itemSol.get(`${p.solicitacao_id}|${esc.ordem}`) || {};
+      r.acima.push({ pedido_id: p.id, numero: p.numero, item: item.descricao || `Item ${esc.ordem}`, unidade: item.unidade || null, quantidade: arred(qtd, 4),
+        fornecedor: p.fornecedor, preco: arred(pc * fator, 4), menor_preco: arred(menor * fator, 4), menor_fornecedor: deMenor.join(', ') || null,
+        diferenca: arred((pc - menor) * qtd * fator), moeda: moedaEscolhida });
+    }
   }
   return r;
 }
@@ -175,6 +183,7 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
     fornecedores: new Map((d.cotFornecedores || []).map((f) => [f.id, f])),
     precosPorCotacao: new Map(),
     qtdItem: new Map((d.solItens || []).map((i) => [`${i.solicitacao_id}|${i.ordem}`, i.quantidade])),
+    itemSol: new Map((d.solItens || []).map((i) => [`${i.solicitacao_id}|${i.ordem}`, i])),
     respostas: new Map(),
   };
   for (const x of d.precos || []) { if (!ctx.precosPorCotacao.has(x.cotacao_id)) ctx.precosPorCotacao.set(x.cotacao_id, []); ctx.precosPorCotacao.get(x.cotacao_id).push(x); }
@@ -199,11 +208,13 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
 
   // --- economia negociada
   let economia = 0; let baseEconomia = 0; let itensEconomia = 0; let acimaMenor = 0;
+  const itensAcima = [];
   const economiaPorPedido = new Map();
   for (const p of fluxo) {
     const e = economiaDoPedido(p, ctx);
     economiaPorPedido.set(p.id, e.economia);
     economia += e.economia; baseEconomia += e.base; itensEconomia += e.itens; acimaMenor += e.acima_menor;
+    itensAcima.push(...e.acima);
   }
 
   // --- ciclo por etapa (dias)
@@ -295,7 +306,8 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
       duas: { ...faixas.duas, valor: arred(faixas.duas.valor), pct_valor: pct(faixas.duas.valor, valorTotal) },
       tres: { ...faixas.tres, valor: arred(faixas.tres.valor), pct_valor: pct(faixas.tres.valor, valorTotal) },
     },
-    economia: { valor: arred(economia), base: arred(baseEconomia), pct: pct(economia, baseEconomia), itens: itensEconomia, acima_menor: acimaMenor },
+    economia: { valor: arred(economia), base: arred(baseEconomia), pct: pct(economia, baseEconomia), itens: itensEconomia, acima_menor: acimaMenor,
+      itens_acima: itensAcima.sort((a, b) => b.diferenca - a.diferenca) },
     ciclo: {
       etapas: [
         etapa('aprov_sol', 'Aprovação da solicitação', tAprovSol, 'do envio da solicitação à aprovação'),
