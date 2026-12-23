@@ -196,7 +196,7 @@ export default function Indicadores() {
             alerta={fora.pct_valor == null ? null : acima ? { icone: '▲', texto: `acima da referência de ${fora.referencia}%`, cor: '#b45309' } : { icone: '✓', texto: `dentro da referência de ${fora.referencia}%`, cor: VERDE }} />
           <Numero titulo="Dos pedidos" valor={pctTxt(fora.pct_n)} apoio={`${fora.n} de ${r.pedidos} pedido(s)`} />
           <div style={{ ...s.painel, padding: '16px 18px', marginBottom: 0 }}>
-            <div style={{ ...rotulo, marginBottom: 10 }}>Quem comprou</div>
+            <div style={{ ...rotulo, marginBottom: 10 }}>Responsável pela compra</div>
             <Ranking itens={fora.por_responsavel} cor={LARANJA} extra={(x) => `${x.n} pedido(s)`} vazio="Nenhum pedido direto no período." />
           </div>
         </div>
@@ -204,7 +204,7 @@ export default function Indicadores() {
           <div style={{ overflowX: 'auto' }}>
             <table style={s.tabela}>
               <thead>
-                <tr><th style={s.th}>Pedido</th><th style={s.th}>Aprovado</th><th style={s.th}>Quem comprou</th><th style={s.th}>Lançado por</th><th style={s.th}>Fornecedor</th><th style={s.th}>Para</th><th style={{ ...s.th, ...s.num }}>Valor</th></tr>
+                <tr><th style={s.th}>Pedido</th><th style={s.th}>Aprovado</th><th style={s.th}>Responsável pela compra</th><th style={s.th}>Lançado por</th><th style={s.th}>Fornecedor</th><th style={s.th}>Para</th><th style={{ ...s.th, ...s.num }}>Valor</th></tr>
               </thead>
               <tbody>
                 {fora.lista.map((p) => (
