@@ -155,9 +155,50 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
     return obter(id);
   }
 
+  // --- pesagens (as ativas, na ordem em que foram feitas)
+  const pesagensDe = (romaneioId) => q(`SELECT id, peso, ticket, pesado_em, origem, equipamento, registrado_por_nome, registrado_em FROM lav_romaneio_pesagens
+    WHERE romaneio_id = ? AND excluido_em IS NULL ORDER BY pesado_em, registrado_em`, [romaneioId]);
+  /** Pesagens ativas de vários romaneios (lista): { romaneio_id: [pesagens] }. */
+  async function pesagensDeVarios(ids) {
+    if (!ids.length) return {};
+    const linhas = await q(`SELECT romaneio_id, peso, pesado_em, registrado_em FROM lav_romaneio_pesagens WHERE excluido_em IS NULL AND romaneio_id IN (${ids.map(() => '?').join(', ')})
+      ORDER BY pesado_em, registrado_em`, ids);
+    const por = {};
+    for (const l of linhas) (por[l.romaneio_id] ||= []).push(l);
+    return por;
+  }
+  async function registrarPesagem(romaneioId, { peso, ticket, pesado_em: pesadoEm, origem = 'manual', equipamento = null }, usuario) {
+    const id = novoId();
+    await inserir('lav_romaneio_pesagens', { id, romaneio_id: romaneioId, peso, ticket: ticket || null, pesado_em: pesadoEm, origem, equipamento,
+      registrado_por: usuario?.id ? String(usuario.id) : null, registrado_por_nome: usuario?.nome || null, registrado_em: agora() });
+    await historico(romaneioId, usuario, 'pesagem', { peso, ticket: ticket || null, pesado_em: pesadoEm, origem });
+    await q('UPDATE lav_romaneios SET atualizado_em = ? WHERE id = ?', [agora(), romaneioId]);
+    return id;
+  }
+  const pesagem = (id) => um('SELECT * FROM lav_romaneio_pesagens WHERE id = ? AND excluido_em IS NULL', [id]);
+  async function removerPesagem(p, usuario, motivo) {
+    await q('UPDATE lav_romaneio_pesagens SET excluido_em = ?, excluido_por_nome = ?, excluido_motivo = ? WHERE id = ?', [agora(), usuario?.nome || null, motivo, p.id]);
+    await historico(p.romaneio_id, usuario, 'pesagem_removida', { peso: Number(p.peso), ticket: p.ticket || null, pesado_em: p.pesado_em }, motivo);
+    await q('UPDATE lav_romaneios SET atualizado_em = ? WHERE id = ?', [agora(), p.romaneio_id]);
+  }
+
+  // --- remover / anexar foto (a foto removida é apagada do banco; fica no histórico só que foi removida)
+  async function removerDocumento(d, usuario, motivo) {
+    await q('DELETE FROM lav_romaneio_documentos WHERE id = ?', [d.id]);
+    if (d.romaneio_id) await historico(d.romaneio_id, usuario, 'documento_removido', { tipo: d.tipo }, motivo || null);
+  }
+  async function anexarDocumento(romaneioId, docId, usuario) {
+    const d = await documentoSolto(docId);
+    if (!d) return false;
+    await q('UPDATE lav_romaneio_documentos SET romaneio_id = ? WHERE id = ? AND romaneio_id IS NULL', [romaneioId, docId]);
+    await historico(romaneioId, usuario, 'documento_anexado', { tipo: d.tipo });
+    return true;
+  }
+
   const historicoDe = (id) => q('SELECT quando, usuario_nome, acao, detalhe, motivo FROM lav_romaneio_historico WHERE romaneio_id = ? ORDER BY quando', [id]);
 
-  return { fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe };
+  return { fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe,
+    pesagensDe, pesagensDeVarios, registrarPesagem, pesagem, removerPesagem, removerDocumento, anexarDocumento };
 }
 
 module.exports = { criarRepoRomaneios };

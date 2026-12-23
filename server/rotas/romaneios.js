@@ -22,18 +22,21 @@ const MAX_FOTO = 3 * 1024 * 1024; // base64 (a tela reduz a foto antes de mandar
 let logoSrc;
 try { logoSrc = `data:image/jpeg;base64,${fs.readFileSync(path.join(__dirname, '..', '..', 'dados', 'logo-faz-sete.jpg')).toString('base64')}`; } catch { logoSrc = ''; }
 
-/** Romaneio para a tela (CPF formatado, número RC-00012, dados do veículo em objeto). */
-function paraTela(r) {
+const kg = (v) => (v == null ? '' : `${Number(v).toLocaleString('pt-BR')} kg`);
+
+/** Romaneio para a tela (CPF formatado, número RC-00012, dados do veículo em objeto, pesos calculados das pesagens). */
+function paraTela(r, pesagens = null) {
   if (!r) return null;
   let veiculo = {};
   try { veiculo = r.veiculo_dados ? JSON.parse(r.veiculo_dados) : {}; } catch { veiculo = {}; }
   return { ...r, numero: Number(r.numero), numero_fmt: R.numeroFmt(r.numero), fazenda_id: Number(r.fazenda_id), safra_id: Number(r.safra_id),
     talhao_id: Number(r.talhao_id), talhao_efetivo_id: r.talhao_efetivo_id == null ? null : Number(r.talhao_efetivo_id),
-    cultivo_id: r.cultivo_id == null ? null : Number(r.cultivo_id), motorista_cpf_fmt: R.cpfFmt(r.motorista_cpf), placa_fmt: R.placaFmt(r.placa), veiculo_dados: veiculo };
+    cultivo_id: r.cultivo_id == null ? null : Number(r.cultivo_id), motorista_cpf_fmt: R.cpfFmt(r.motorista_cpf), placa_fmt: R.placaFmt(r.placa), veiculo_dados: veiculo,
+    ...(pesagens ? { pesos: R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) }))) } : {}) };
 }
 
 /** Página A4 do romaneio (imprimir / salvar PDF). */
-function paginaRomaneio(r, docs = []) {
+function paginaRomaneio(r, docs = [], pesagens = []) {
   const v = r.veiculo_dados || {};
   const campo = (rotulo, valor) => `<div><b>${rotulo}</b>${valor ? esc(valor) : '&nbsp;'}</div>`;
   const vazio = (rotulo, alto = 30) => `<div class="vz"><b>${rotulo}</b><div class="linha" style="height:${alto}px"></div></div>`;
@@ -61,8 +64,10 @@ ${r.situacao === 'cancelado' ? `<div class="canc">CANCELADO em ${esc(quando(r.ca
 ${r.cultura ? `<div style="font-size:11.5px;color:#5f6b63;margin-top:4px">Cultura: ${esc(r.cultura)}</div>` : ''}
 <h2>4. Preenchimento no campo</h2><div class="g">${r.talhao_efetivo ? campo('Talhão efetivo', r.talhao_efetivo) : vazio('Talhão efetivo')}${r.variedade_efetiva ? campo('Variedade efetiva', r.variedade_efetiva) : vazio('Variedade efetiva (se diferente)')}${vazio('Hora do carregamento')}</div>
 <div class="vz obs" style="margin-top:10px"><b>Observações e apontamentos complementares (outros talhões carregados)</b>${r.observacao ? `<div style="font-size:13px;padding:4px 0">${esc(r.observacao)}</div>` : ''}<div class="linha" style="height:26px"></div><div class="linha" style="height:26px"></div><div class="linha" style="height:26px"></div></div>
-<h2>5. Pesagem</h2><table><thead><tr><th style="width:22%"></th><th>Peso (kg)</th><th>Data / hora</th><th>Ticket da balança</th></tr></thead><tbody>
-<tr><th>Peso bruto</th><td></td><td></td><td></td></tr><tr><th>Tara</th><td></td><td></td><td></td></tr><tr><th>Peso líquido</th><td></td><td colspan="2" style="color:#5f6b63;font-size:11px">bruto − tara</td></tr></tbody></table>
+<h2>5. Pesagem</h2><table><thead><tr><th style="width:26%"></th><th>Peso</th><th>Data / hora</th><th>Ticket da balança</th></tr></thead><tbody>
+${[0, 1].map((i) => { const p = pesagens[i]; return `<tr><th>${i ? '2ª pesagem (final)' : '1ª pesagem (inicial)'}</th><td>${p ? esc(kg(p.peso)) : ''}</td><td>${p ? esc(quando(p.pesado_em)) : ''}</td><td>${p ? esc(p.ticket || '') : ''}</td></tr>`; }).join('')}
+${(() => { const ps = R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) }))); return `<tr><th>Peso bruto (maior)</th><td>${ps.completo ? esc(kg(ps.bruto)) : ''}</td><td colspan="2" rowspan="3" style="color:#5f6b63;font-size:11px;vertical-align:top">${ps.completo ? (ps.sequencia === 'vazio_cheio' ? 'Pesou vazio e depois cheio.' : 'Pesou cheio e depois vazio.') : 'Líquido = bruto − tara (o maior peso menos o menor).'}</td></tr>
+<tr><th>Tara (menor)</th><td>${ps.completo ? esc(kg(ps.tara)) : ''}</td></tr><tr><th>Peso líquido</th><td><b>${ps.completo ? esc(kg(ps.liquido)) : ''}</b></td></tr>`; })()}</tbody></table>
 <h2>6. Assinaturas</h2><div class="assins">${assin(`Motorista · ${esc(r.motorista_nome)}`)}${assin('Responsável pelo carregamento')}${assin('Responsável pela liberação')}${assin('Responsável pela conferência da pesagem')}</div>
 <div style="margin-top:16px;font-size:10.5px;color:#7a857d">Documentos anexados no portal: ${docs.length ? docs.map((d) => d.tipo.toUpperCase()).join(', ') : 'nenhum'} · Impresso em ${esc(quando(new Date().toISOString()))}</div>
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
@@ -139,11 +144,17 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
 
   router.get('/romaneios', exigir('ver', async (req, res) => {
     const lista = await repo.listar({ busca: req.query.busca, fazenda_id: req.query.fazenda_id, safra_id: req.query.safra_id, situacao: req.query.situacao });
-    res.json({ romaneios: lista.map(paraTela) });
+    const pes = await repo.pesagensDeVarios(lista.map((r) => r.id));
+    res.json({ romaneios: lista.map((r) => paraTela(r, pes[r.id] || [])) });
   }));
 
   router.post('/romaneios', exigir('incluir', async (req, res) => {
     const { dados, erros } = R.validarRomaneio(req.body || {});
+    // a 1ª pesagem (inicial) é feita na emissão
+    const peso = R.pesoValido(req.body?.peso_inicial);
+    const pesadoEm = R.pesadoEmValido(req.body?.pesado_em || new Date().toISOString());
+    if (!peso) erros.push(req.body?.peso_inicial ? 'Peso inicial inválido (em kg, entre 500 e 99.999).' : 'Informe o peso inicial (a pesagem na emissão).');
+    if (!pesadoEm) erros.push('Data/hora da pesagem inválida.');
     if (erros.length) return res.status(400).json({ error: erros.join(' '), erros });
     const talhoes = await repo.talhoes(dados.fazenda_id, dados.safra_id);
     const t = talhoes.find((x) => x.id === dados.talhao_id);
@@ -157,15 +168,16 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     }
     const veic = req.body?.veiculo_dados && typeof req.body.veiculo_dados === 'object' ? JSON.stringify(req.body.veiculo_dados).slice(0, 2000) : null;
     const r = await repo.criar({ ...dados, cultivo_id: t.cultivo_id, cultura: t.cultura, talhao: t.nome, variedade, veiculo_dados: veic }, usuario(req), docs);
-    res.json({ romaneio: paraTela(r) });
+    await repo.registrarPesagem(r.id, { peso, ticket: String(req.body?.ticket_inicial || '').trim().slice(0, 60), pesado_em: pesadoEm }, usuario(req));
+    res.json({ romaneio: paraTela(r, await repo.pesagensDe(r.id)) });
   }));
 
   router.get('/romaneios/:id', exigir('ver', async (req, res) => {
     const r = await repo.obter(String(req.params.id));
     if (!r) return res.status(404).json({ error: 'Romaneio não encontrado.' });
-    const [documentos, historico] = await Promise.all([repo.documentosDe(r.id), repo.historicoDe(r.id)]);
+    const [documentos, historico, pesagens] = await Promise.all([repo.documentosDe(r.id), repo.historicoDe(r.id), repo.pesagensDe(r.id)]);
     const json = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
-    res.json({ romaneio: paraTela(r), documentos: documentos.map((d) => ({ ...d, leitura: json(d.leitura) })), historico: historico.map((h) => ({ ...h, detalhe: json(h.detalhe) })) });
+    res.json({ romaneio: paraTela(r, pesagens), pesagens: pesagens.map((p) => ({ ...p, peso: Number(p.peso) })), documentos: documentos.map((d) => ({ ...d, leitura: json(d.leitura) })), historico: historico.map((h) => ({ ...h, detalhe: json(h.detalhe) })) });
   }));
 
   // apontar o talhão efetivo e corrigir dados (motorista, caminhão): o original fica no histórico
@@ -211,12 +223,63 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     res.json({ romaneio: paraTela(await repo.cancelar(r.id, usuario(req), motivo)) });
   }));
 
+  // 2ª pesagem (final), ou a inicial de um romaneio que ficou sem: quem emite registra; no máximo duas ativas
+  router.post('/romaneios/:id/pesagens', exigir('incluir', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Romaneio não encontrado.' });
+    if (r.situacao === 'cancelado') return res.status(400).json({ error: 'Romaneio cancelado não recebe pesagem.' });
+    const ativas = await repo.pesagensDe(r.id);
+    if (ativas.length >= 2) return res.status(400).json({ error: 'O romaneio já tem as duas pesagens. Para refazer, remova a errada (com motivo).' });
+    const peso = R.pesoValido(req.body?.peso);
+    const pesadoEm = R.pesadoEmValido(req.body?.pesado_em || new Date().toISOString());
+    if (!peso) return res.status(400).json({ error: 'Peso inválido (em kg, entre 500 e 99.999).' });
+    if (!pesadoEm) return res.status(400).json({ error: 'Data/hora da pesagem inválida.' });
+    if (ativas.some((p) => Number(p.peso) === peso)) return res.status(400).json({ error: 'Esse peso é igual ao da outra pesagem: confira o ticket.' });
+    await repo.registrarPesagem(r.id, { peso, ticket: String(req.body?.ticket || '').trim().slice(0, 60), pesado_em: pesadoEm }, usuario(req));
+    const pesagens = await repo.pesagensDe(r.id);
+    res.json({ romaneio: paraTela(r, pesagens) });
+  }));
+
+  router.post('/romaneios/:id/pesagens/:pesagem/remover', exigir('editar', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    const p = r && (await repo.pesagem(String(req.params.pesagem)));
+    if (!r || !p || p.romaneio_id !== r.id) return res.status(404).json({ error: 'Pesagem não encontrada.' });
+    if (r.situacao === 'cancelado') return res.status(400).json({ error: 'Romaneio cancelado não muda.' });
+    const motivo = String(req.body?.motivo || '').trim().slice(0, 500);
+    if (motivo.length < 5) return res.status(400).json({ error: 'Diga o motivo de remover a pesagem (ela fica no histórico).' });
+    await repo.removerPesagem(p, usuario(req), motivo);
+    res.json({ ok: true });
+  }));
+
+  // remover a foto: antes de emitir (solta, quem enviou) ou do romaneio (editar); a foto é apagada do banco
+  router.post('/romaneios/documentos/:id/remover', rota(async (req, res) => {
+    const d = await repo.documento(String(req.params.id));
+    if (!d) return res.status(404).json({ error: 'Foto não encontrada.' });
+    const acao = d.romaneio_id ? 'editar' : 'incluir';
+    if (!(await podeRomaneio(req.sscropUsuario, acao))) return res.status(403).json({ error: 'Sem permissão para remover a foto.' });
+    if (d.romaneio_id) {
+      const r = await repo.obter(d.romaneio_id);
+      if (r?.situacao === 'cancelado') return res.status(400).json({ error: 'Romaneio cancelado não muda.' });
+    }
+    await repo.removerDocumento(d, usuario(req), String(req.body?.motivo || '').trim().slice(0, 500) || null);
+    res.json({ ok: true });
+  }));
+
+  // anexar ao romaneio emitido uma foto enviada agora (ex.: depois de remover a errada)
+  router.post('/romaneios/:id/documentos', exigir('editar', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Romaneio não encontrado.' });
+    if (r.situacao === 'cancelado') return res.status(400).json({ error: 'Romaneio cancelado não muda.' });
+    if (!(await repo.anexarDocumento(r.id, String(req.body?.documento_id || ''), usuario(req)))) return res.status(400).json({ error: 'Foto não encontrada (mande de novo).' });
+    res.json({ ok: true });
+  }));
+
   router.get('/romaneios/:id/imprimir', exigir('ver', async (req, res) => {
     const r = await repo.obter(String(req.params.id));
     if (!r) return res.status(404).send('Romaneio não encontrado.');
-    const docs = await repo.documentosDe(r.id);
+    const [docs, pesagens] = await Promise.all([repo.documentosDe(r.id), repo.pesagensDe(r.id)]);
     await repo.historico(r.id, usuario(req), 'impresso');
-    res.type('html').send(paginaRomaneio(paraTela(r), docs));
+    res.type('html').send(paginaRomaneio(paraTela(r, pesagens), docs, pesagens));
   }));
 }
 

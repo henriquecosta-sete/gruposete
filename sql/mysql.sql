@@ -1058,3 +1058,23 @@ CREATE TABLE IF NOT EXISTS lav_romaneio_historico (
   motivo             TEXT
 ) DEFAULT CHARSET = utf8mb4;
 CREATE INDEX lav_romaneio_historico_romaneio ON lav_romaneio_historico (romaneio_id);
+
+-- Pesagens do romaneio (kg): a 1ª (inicial) é feita na emissão; a 2ª (final) depois. Bruto = maior, tara = menor,
+-- líquido = diferença (cheio→vazio ou vazio→cheio). origem: manual (digitada do ticket do Satellite) ou balanca (agente).
+-- Remover não apaga: marca excluido_em com o motivo (fica no histórico).
+CREATE TABLE IF NOT EXISTS lav_romaneio_pesagens (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  romaneio_id        VARCHAR(40)   NOT NULL,
+  peso               DECIMAL(18,2) NOT NULL,
+  ticket             VARCHAR(60),
+  pesado_em          VARCHAR(30)   NOT NULL,
+  origem             VARCHAR(20)   NOT NULL DEFAULT 'manual',
+  equipamento        VARCHAR(100),
+  registrado_por     VARCHAR(40),
+  registrado_por_nome VARCHAR(255),
+  registrado_em      VARCHAR(30)   NOT NULL,
+  excluido_em        VARCHAR(30),
+  excluido_por_nome  VARCHAR(255),
+  excluido_motivo    TEXT
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX lav_romaneio_pesagens_romaneio ON lav_romaneio_pesagens (romaneio_id);

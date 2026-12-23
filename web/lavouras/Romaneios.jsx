@@ -24,6 +24,12 @@ function cpfValido(v) {
 const placaLimpa = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 7);
 const placaValida = (v) => /^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placaLimpa(v));
 const urlApi = (c) => `${API}${c}`;
+const kgFmt = (v) => (v == null || v === '' ? '–' : `${Number(v).toLocaleString('pt-BR')} kg`);
+const pesoDigitado = (v) => { const n = Number(soDigitos(v)); return n ? n.toLocaleString('pt-BR') : ''; };
+const pesoOk = (v) => { const n = Number(soDigitos(v)); return n >= 500 && n <= 99999; };
+/** "agora" para o campo datetime-local (hora local). */
+const agoraLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const localParaIso = (v) => { const t = new Date(v); return Number.isFinite(t.getTime()) ? t.toISOString() : ''; };
 
 /** Largura estreita (celular): uma coluna, botões grandes. */
 function useEstreito(limite = 720) {
@@ -56,13 +62,21 @@ const secao = { ...s.painel, padding: '18px 18px', marginBottom: 14 };
 const tituloSecao = { margin: '0 0 12px', fontSize: 16, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 };
 const Bola = ({ n, ok }) => <span style={{ width: 24, height: 24, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800, color: '#fff', background: ok ? COR.verdeForte : COR.suave }}>{ok ? '✓' : n}</span>;
 const Situacao = ({ r }) => {
-  const c = r.situacao === 'cancelado' ? { t: 'Cancelado', cor: COR.vermelho, fundo: '#fdecea' } : { t: 'Emitido', cor: COR.verdeForte, fundo: COR.verdeClaro };
+  const c = r.situacao === 'cancelado' ? { t: 'Cancelado', cor: COR.vermelho, fundo: '#fdecea' }
+    : r.pesos?.completo ? { t: 'Pesado', cor: AZUL, fundo: '#e8eefb' }
+      : { t: r.pesos?.pesagens === 1 ? 'Aguarda pesagem final' : 'Emitido', cor: COR.verdeForte, fundo: COR.verdeClaro };
   return <span style={{ padding: '2px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: c.cor, background: c.fundo, whiteSpace: 'nowrap' }}>{c.t}</span>;
 };
 
 /** Foto de um documento: abre a câmera (no celular), manda, mostra a miniatura e devolve o que foi lido. */
-function FotoDocumento({ tipo, rotulo, doc, aoLer }) {
+function FotoDocumento({ tipo, rotulo, doc, aoLer, aoRemover }) {
   const [enviando, setEnviando] = useState(false);
+  const [removendo, setRemovendo] = useState(false);
+  const remover = async () => {
+    if (!window.confirm(`Remover a foto da ${rotulo}? Ela é apagada (os campos preenchidos continuam; confira).`)) return;
+    setRemovendo(true); setErro('');
+    try { await postar(`/romaneios/documentos/${doc.id}/remover`, {}); aoRemover(); } catch (er) { setErro(er.message); } finally { setRemovendo(false); }
+  };
   const [erro, setErro] = useState('');
   const escolher = async (e) => {
     const arq = e.target.files?.[0];
@@ -82,6 +96,7 @@ function FotoDocumento({ tipo, rotulo, doc, aoLer }) {
         <span aria-hidden>📷</span>{enviando ? 'Lendo a foto…' : doc ? `Fotografar a ${rotulo} de novo` : `Fotografar a ${rotulo}`}
         <input type="file" accept="image/*" capture="environment" onChange={escolher} disabled={enviando} style={{ display: 'none' }} />
       </label>
+      {doc && aoRemover && <button type="button" style={{ ...s.botaoSec, color: COR.vermelho, padding: '12px 14px' }} disabled={removendo} onClick={remover}>{removendo ? 'Removendo…' : 'Remover foto'}</button>}
       {doc && !doc.erro_leitura && doc.leitura && <span style={{ fontSize: 12.5, color: COR.verdeForte, fontWeight: 600 }}>Lido. Confira os campos abaixo.</span>}
       {doc?.erro_leitura && <span style={{ fontSize: 12.5, color: AMBAR }}>{doc.erro_leitura}</span>}
       {doc?.leitura?.outro_documento && <span style={{ fontSize: 12.5, color: COR.vermelho, fontWeight: 600 }}>A foto não parece ser a {rotulo}.</span>}
@@ -100,11 +115,11 @@ function Campo({ rotulo, valor, aoMudar, erro, aviso, largo, ...resto }) {
   );
 }
 
-/** Novo romaneio: fazenda/safra → motorista (CNH) → caminhão (CRLV) → talhão → emitir. */
+/** Novo romaneio: fazenda/safra/cultura → motorista (CNH) → caminhão (CRLV) → pesagem inicial → talhão → emitir. */
 function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   const estreito = useEstreito();
   const [d, setD] = useState({ fazenda_id: opcoes.padrao.fazenda_id || '', safra_id: opcoes.padrao.safra_id || '', motorista_nome: '', motorista_cpf: '', motorista_cnh: '',
-    motorista_cnh_categoria: '', placa: '', veiculo_marca_modelo: '', talhao_id: '', variedade: '', observacao: '' });
+    motorista_cnh_categoria: '', placa: '', veiculo_marca_modelo: '', talhao_id: '', variedade: '', observacao: '', peso_inicial: '', ticket_inicial: '', pesado_em: agoraLocal() });
   const [veiculoDados, setVeiculoDados] = useState({});
   const [docs, setDocs] = useState({});
   const [faltando, setFaltando] = useState({ cnh: [], crlv: [] });
@@ -156,10 +171,13 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
     motorista_cnh: soDigitos(d.motorista_cnh).length !== 11 && (soDigitos(d.motorista_cnh) ? 'São 11 números.' : 'Informe o nº da CNH.'),
     placa: !placaValida(d.placa) && (d.placa ? 'Placa inválida (ABC1234 ou ABC1D23).' : 'Informe a placa.'),
     talhao_id: !d.talhao_id && 'Escolha o talhão.',
+    peso_inicial: !pesoOk(d.peso_inicial) && (soDigitos(d.peso_inicial) ? 'Peso em kg, entre 500 e 99.999.' : 'Informe o peso da pesagem inicial.'),
+    pesado_em: !localParaIso(d.pesado_em) && 'Informe a data e a hora.',
   };
+  const okPesagem = !er.peso_inicial && !er.pesado_em;
   const okMotorista = !er.motorista_nome && !er.motorista_cpf && !er.motorista_cnh;
   const okCaminhao = !er.placa;
-  const pronto = okMotorista && okCaminhao && !er.talhao_id && d.fazenda_id && d.safra_id;
+  const pronto = okMotorista && okCaminhao && okPesagem && !er.talhao_id && d.fazenda_id && d.safra_id;
   const mostrar = (c) => (tentou ? er[c] : null);
 
   const emitir = async () => {
@@ -168,6 +186,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
     setSalvando(true); setErro('');
     try {
       const r = await postar('/romaneios', { ...d, motorista_cpf: soDigitos(d.motorista_cpf), placa: placaLimpa(d.placa), veiculo_dados: veiculoDados,
+        peso_inicial: soDigitos(d.peso_inicial), pesado_em: localParaIso(d.pesado_em),
         documentos: [docs.cnh?.id, docs.crlv?.id].filter(Boolean) });
       aoEmitir(r.romaneio);
     } catch (e) { setErro(e.message); } finally { setSalvando(false); }
@@ -202,7 +221,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
 
       <section style={secao}>
         <h2 style={tituloSecao}><Bola n={2} ok={okMotorista} />Motorista</h2>
-        <FotoDocumento tipo="cnh" rotulo="CNH" doc={docs.cnh} aoLer={leuCnh} />
+        <FotoDocumento tipo="cnh" rotulo="CNH" doc={docs.cnh} aoLer={leuCnh} aoRemover={() => { setDocs((x) => ({ ...x, cnh: null })); setFaltando((x) => ({ ...x, cnh: [] })); setValidade(null); }} />
         {faltando.cnh.length > 0 && <div style={{ fontSize: 12.5, color: AMBAR, marginBottom: 10 }}>Não deu para ler: {faltando.cnh.join(', ')}. Preencha à mão.</div>}
         {validade?.vencida && <div style={{ fontSize: 12.5, color: COR.vermelho, fontWeight: 600, marginBottom: 10 }}>⚠ CNH vencida em {fmtData(validade.data)}.</div>}
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -220,7 +239,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
 
       <section style={secao}>
         <h2 style={tituloSecao}><Bola n={3} ok={okCaminhao} />Caminhão</h2>
-        <FotoDocumento tipo="crlv" rotulo="CRLV" doc={docs.crlv} aoLer={leuCrlv} />
+        <FotoDocumento tipo="crlv" rotulo="CRLV" doc={docs.crlv} aoLer={leuCrlv} aoRemover={() => { setDocs((x) => ({ ...x, crlv: null })); setFaltando((x) => ({ ...x, crlv: [] })); setVeiculoDados({}); }} />
         {faltando.crlv.length > 0 && <div style={{ fontSize: 12.5, color: AMBAR, marginBottom: 10 }}>Não deu para ler: {faltando.crlv.join(', ')}. Preencha à mão.</div>}
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <Campo rotulo="Placa" valor={d.placa} aoMudar={(v) => mudar('placa')(placaLimpa(v))} erro={mostrar('placa')} autoComplete="off" autoCapitalize="characters" />
@@ -235,7 +254,20 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
       </section>
 
       <section style={secao}>
-        <h2 style={tituloSecao}><Bola n={4} ok={Boolean(talhao)} />Talhão previsto</h2>
+        <h2 style={tituloSecao}><Bola n={4} ok={okPesagem} />Pesagem inicial</h2>
+        <div style={{ fontSize: 12.5, color: COR.suave, marginBottom: 10 }}>
+          O peso do ticket do Satellite (vazio ou cheio). A 2ª pesagem é registrada depois, no romaneio; o líquido é o maior menos o menor.
+          A captura direto da balança entra quando a integração estiver pronta.
+        </div>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <Campo rotulo="Peso (kg)" valor={d.peso_inicial} aoMudar={(v) => mudar('peso_inicial')(pesoDigitado(v))} erro={mostrar('peso_inicial')} inputMode="numeric" autoComplete="off" />
+          <Campo rotulo="Nº do ticket da balança" valor={d.ticket_inicial} aoMudar={mudar('ticket_inicial')} autoComplete="off" />
+          <Campo rotulo="Data e hora da pesagem" type="datetime-local" valor={d.pesado_em} aoMudar={mudar('pesado_em')} erro={mostrar('pesado_em')} />
+        </div>
+      </section>
+
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={5} ok={Boolean(talhao)} />Talhão previsto</h2>
         {!d.fazenda_id || !d.safra_id ? <div style={s.aviso}>Escolha a fazenda e a safra.</div> : !talhoes ? <div style={s.aviso}>Carregando os talhões…</div> : !talhoes.length ? (
           <div style={s.aviso}>Nenhum talhão com cultivo ativo nessa fazenda e safra.</div>
         ) : (
@@ -268,7 +300,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
       </section>
 
       <section style={secao}>
-        <h2 style={tituloSecao}><Bola n={5} ok={pronto} />Conferir e emitir</h2>
+        <h2 style={tituloSecao}><Bola n={6} ok={pronto} />Conferir e emitir</h2>
         <label style={{ ...rotuloCampo, marginBottom: 12 }}>Observação (opcional)
           <textarea style={{ ...entrada(true), height: 70, lineHeight: 1.4, padding: 10, resize: 'vertical' }} value={d.observacao} onChange={(e) => mudar('observacao')(e.target.value)} />
         </label>
@@ -277,6 +309,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
             <b>{d.motorista_nome}</b> · CPF {cpfFmt(d.motorista_cpf)} · CNH {d.motorista_cnh}{d.motorista_cnh_categoria ? ` (${d.motorista_cnh_categoria})` : ''}<br />
             Placa <b>{placaLimpa(d.placa)}</b>{d.veiculo_marca_modelo ? ` · ${d.veiculo_marca_modelo}` : ''}<br />
             {opcoes.fazendas.find((f) => String(f.id) === String(d.fazenda_id))?.nome} · {opcoes.safras.find((x) => String(x.id) === String(d.safra_id))?.nome} · talhão <b>{talhao.nome}</b>{d.variedade ? ` · ${d.variedade}` : ''}
+            {okPesagem && <><br />Pesagem inicial <b>{d.peso_inicial} kg</b>{d.ticket_inicial ? ` · ticket ${d.ticket_inicial}` : ''}</>}
           </div>
         )}
         {erro && <div style={s.erro}>{erro}</div>}
@@ -293,7 +326,14 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
 
 const NOMES_CAMPO = { motorista_nome: 'nome do motorista', motorista_cpf: 'CPF', motorista_cnh: 'CNH', motorista_cnh_categoria: 'categoria da CNH', placa: 'placa',
   veiculo_marca_modelo: 'marca/modelo', talhao_efetivo_id: 'talhão efetivo (id)', talhao_efetivo: 'talhão efetivo', variedade_efetiva: 'variedade efetiva', observacao: 'observação' };
-const ACOES = { emitido: 'Emitiu', alterado: 'Alterou', cancelado: 'Cancelou', impresso: 'Imprimiu' };
+const ACOES = { emitido: 'Emitiu', alterado: 'Alterou', cancelado: 'Cancelou', impresso: 'Imprimiu', pesagem: 'Registrou pesagem', pesagem_removida: 'Removeu pesagem',
+  documento_removido: 'Removeu foto', documento_anexado: 'Anexou foto' };
+const detalheHist = (h) => {
+  const d = h.detalhe || {};
+  if (h.acao === 'pesagem' || h.acao === 'pesagem_removida') return `${kgFmt(d.peso)}${d.ticket ? ` · ticket ${d.ticket}` : ''} · pesado em ${quando(d.pesado_em)}`;
+  if (h.acao === 'documento_removido' || h.acao === 'documento_anexado') return String(d.tipo || '').toUpperCase();
+  return '';
+};
 
 /** Detalhe: dados, fotos, talhão efetivo, correções, cancelamento e histórico. */
 function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
@@ -303,6 +343,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
   const [efetivo, setEfetivo] = useState({ talhao_efetivo_id: '', variedade_efetiva: '', observacao: '' });
   const [corrigir, setCorrigir] = useState(null);
   const [ok, setOk] = useState('');
+  const [nova, setNova] = useState({ peso: '', ticket: '', pesado_em: agoraLocal() });
   const carregar = () => pedir(`/romaneios/${id}`).then((r) => {
     setX(r);
     setEfetivo({ talhao_efetivo_id: r.romaneio.talhao_efetivo_id || '', variedade_efetiva: r.romaneio.variedade_efetiva || '', observacao: r.romaneio.observacao || '' });
@@ -315,7 +356,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
   }, [r?.id]);
   const enviar = async (caminho, corpo, msg) => {
     setErro(''); setOk('');
-    try { await postar(caminho, corpo); setOk(msg); setCorrigir(null); await carregar(); aoMudar(); } catch (e) { setErro(e.message); }
+    try { await postar(caminho, corpo); setOk(msg); setCorrigir(null); await carregar(); aoMudar(); return true; } catch (e) { setErro(e.message); return false; }
   };
   if (!x) return <section style={secao}>{erro ? <div style={s.erro}>{erro}</div> : <div style={s.aviso}>Carregando…</div>}</section>;
   const cancelado = r.situacao === 'cancelado';
@@ -339,10 +380,28 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
         {x.documentos.length > 0 && (
           <div style={{ display: 'flex', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
             {x.documentos.map((d) => (
-              <a key={d.id} href={urlApi(`/romaneios/documentos/${d.id}`)} target="_blank" rel="noreferrer" style={{ textDecoration: 'none', color: COR.texto, fontSize: 12, fontWeight: 700 }}>
-                <img src={urlApi(`/romaneios/documentos/${d.id}`)} alt={d.tipo} style={{ display: 'block', width: 150, height: 100, objectFit: 'cover', borderRadius: 8, border: `1px solid ${COR.borda}` }} />
-                {d.tipo.toUpperCase()}
-              </a>
+              <div key={d.id} style={{ fontSize: 12, fontWeight: 700 }}>
+                <a href={urlApi(`/romaneios/documentos/${d.id}`)} target="_blank" rel="noreferrer" style={{ textDecoration: 'none', color: COR.texto }}>
+                  <img src={urlApi(`/romaneios/documentos/${d.id}`)} alt={d.tipo} style={{ display: 'block', width: 150, height: 100, objectFit: 'cover', borderRadius: 8, border: `1px solid ${COR.borda}` }} />
+                </a>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                  {d.tipo.toUpperCase()}
+                  {opcoes.pode.editar && !cancelado && (
+                    <button type="button" style={{ background: 'none', border: 0, color: COR.vermelho, fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0, fontFamily: 'inherit' }} onClick={() => {
+                      const motivo = window.prompt(`Remover a foto da ${d.tipo.toUpperCase()}? Ela é apagada do portal (fica no histórico que foi removida).\nMotivo (opcional):`);
+                      if (motivo != null) enviar(`/romaneios/documentos/${d.id}/remover`, { motivo }, 'Foto removida.');
+                    }}>Remover</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {opcoes.pode.editar && !cancelado && ['cnh', 'crlv'].filter((t) => !x.documentos.some((d) => d.tipo === t)).length > 0 && (
+          <div style={{ display: 'flex', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
+            {['cnh', 'crlv'].filter((t) => !x.documentos.some((d) => d.tipo === t)).map((t) => (
+              <FotoDocumento key={t} tipo={t} rotulo={t.toUpperCase()} doc={null}
+                aoLer={(doc) => enviar(`/romaneios/${r.id}/documentos`, { documento_id: doc.id }, `Foto da ${t.toUpperCase()} anexada.`)} />
             ))}
           </div>
         )}
@@ -350,6 +409,41 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
 
       {ok && <div style={{ background: COR.verdeClaro, color: COR.verdeForte, padding: '10px 14px', borderRadius: 10, marginBottom: 12, fontWeight: 600 }}>{ok}</div>}
       {erro && <div style={s.erro}>{erro}</div>}
+
+      <section style={secao}>
+        <h2 style={tituloSecao}>Pesagens</h2>
+        {x.pesagens.length === 0 && <div style={{ ...s.aviso, marginBottom: 10 }}>Sem pesagem.</div>}
+        {x.pesagens.map((p, i) => (
+          <div key={p.id} style={{ display: 'flex', gap: 12, alignItems: 'baseline', flexWrap: 'wrap', padding: '8px 0', borderTop: i ? `1px solid ${COR.linha}` : 'none' }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: COR.suave, minWidth: 130 }}>{i ? '2ª PESAGEM (FINAL)' : '1ª PESAGEM (INICIAL)'}</span>
+            <b style={{ fontSize: 17 }}>{kgFmt(p.peso)}</b>
+            <span style={{ fontSize: 13, color: COR.suave }}>{quando(p.pesado_em)}{p.ticket ? ` · ticket ${p.ticket}` : ''} · {p.origem === 'balanca' ? 'da balança' : 'digitada'}{p.registrado_por_nome ? ` por ${p.registrado_por_nome}` : ''}</span>
+            {opcoes.pode.editar && !cancelado && (
+              <button type="button" style={{ background: 'none', border: 0, color: COR.vermelho, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', padding: 0, fontFamily: 'inherit', marginLeft: 'auto' }} onClick={() => {
+                const motivo = window.prompt(`Remover a pesagem de ${kgFmt(p.peso)}? Ela fica no histórico.\nMotivo (obrigatório):`);
+                if (motivo != null) enviar(`/romaneios/${r.id}/pesagens/${p.id}/remover`, { motivo }, 'Pesagem removida.');
+              }}>Remover</button>
+            )}
+          </div>
+        ))}
+        {r.pesos?.completo && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginTop: 12, background: '#f7f8fa', borderRadius: 10, padding: '12px 14px' }}>
+            {linha('Bruto (maior)', kgFmt(r.pesos.bruto))}{linha('Tara (menor)', kgFmt(r.pesos.tara))}
+            <div><div style={{ ...s.campo, fontSize: 10.5 }}>Líquido</div><div style={{ fontSize: 20, fontWeight: 800, color: AZUL }}>{kgFmt(r.pesos.liquido)}</div></div>
+            <div style={{ fontSize: 12.5, color: COR.suave, alignSelf: 'center' }}>{r.pesos.sequencia === 'vazio_cheio' ? 'Pesou vazio e depois cheio.' : 'Pesou cheio e depois vazio.'}</div>
+          </div>
+        )}
+        {opcoes.pode.incluir && !cancelado && x.pesagens.length < 2 && (
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 12, paddingTop: 12, borderTop: `1px solid ${COR.linha}` }}>
+            <Campo rotulo={x.pesagens.length ? 'Peso da 2ª pesagem (kg)' : 'Peso da pesagem inicial (kg)'} valor={nova.peso} aoMudar={(v) => setNova((n) => ({ ...n, peso: pesoDigitado(v) }))} inputMode="numeric" autoComplete="off" />
+            <Campo rotulo="Nº do ticket da balança" valor={nova.ticket} aoMudar={(v) => setNova((n) => ({ ...n, ticket: v }))} autoComplete="off" />
+            <Campo rotulo="Data e hora" type="datetime-local" valor={nova.pesado_em} aoMudar={(v) => setNova((n) => ({ ...n, pesado_em: v }))} />
+            <button type="button" style={s.botao} disabled={!pesoOk(nova.peso)} onClick={async () => {
+              if (await enviar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em) }, 'Pesagem registrada.')) setNova({ peso: '', ticket: '', pesado_em: agoraLocal() });
+            }}>Registrar pesagem</button>
+          </div>
+        )}
+      </section>
 
       {opcoes.pode.editar && !cancelado && (
         <section style={secao}>
@@ -395,7 +489,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
         <h2 style={tituloSecao}>Histórico</h2>
         {x.historico.map((h, i) => (
           <div key={i} style={{ padding: '7px 0', borderTop: i ? `1px solid ${COR.linha}` : 'none', fontSize: 13.5 }}>
-            <b>{quando(h.quando)}</b> · {h.usuario_nome || '–'} · {ACOES[h.acao] || h.acao}
+            <b>{quando(h.quando)}</b> · {h.usuario_nome || '–'} · {ACOES[h.acao] || h.acao}{detalheHist(h) ? ` · ${detalheHist(h)}` : ''}
             {h.acao === 'alterado' && Array.isArray(h.detalhe) && h.detalhe.map((m, k) => (
               <div key={k} style={{ fontSize: 12.5, color: COR.suave, marginLeft: 12 }}>{NOMES_CAMPO[m.campo] || m.campo}: <s>{m.antes ?? '–'}</s> → <b style={{ color: COR.texto }}>{m.depois ?? '–'}</b></div>
             ))}
@@ -485,11 +579,12 @@ export default function Romaneios() {
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><b>{r.numero_fmt}</b><Situacao r={r} /><span style={{ marginLeft: 'auto', fontSize: 12, color: COR.suave }}>{quando(r.emitido_em)}</span></div>
               <div style={{ fontSize: 13.5, marginTop: 3 }}>{r.placa_fmt} · {r.motorista_nome}</div>
               <div style={{ fontSize: 12.5, color: COR.suave }}>{r.fazenda} · {r.talhao}{r.variedade ? ` · ${r.variedade}` : ''}</div>
+              {r.pesos?.completo && <div style={{ fontSize: 13, fontWeight: 700, color: AZUL, marginTop: 2 }}>Líquido {kgFmt(r.pesos.liquido)}</div>}
             </button>
           ))
         ) : (
           <table style={s.tabela}>
-            <thead><tr><th style={s.th}>Nº</th><th style={s.th}>Emitido</th><th style={s.th}>Fazenda</th><th style={s.th}>Talhão · variedade</th><th style={s.th}>Placa</th><th style={s.th}>Motorista</th><th style={s.th}>Situação</th><th style={s.th} /></tr></thead>
+            <thead><tr><th style={s.th}>Nº</th><th style={s.th}>Emitido</th><th style={s.th}>Fazenda</th><th style={s.th}>Talhão · variedade</th><th style={s.th}>Placa</th><th style={s.th}>Motorista</th><th style={{ ...s.th, textAlign: 'right' }}>Líquido</th><th style={s.th}>Situação</th><th style={s.th} /></tr></thead>
             <tbody>
               {lista.map((r) => (
                 <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => setModo({ tela: 'detalhe', id: r.id })}>
@@ -499,6 +594,7 @@ export default function Romaneios() {
                   <td style={s.td}>{r.talhao}{r.talhao_efetivo && r.talhao_efetivo !== r.talhao && <span style={{ color: AMBAR }}> → {r.talhao_efetivo}</span>}<div style={{ fontSize: 12, color: COR.suave }}>{r.variedade || '–'}</div></td>
                   <td style={{ ...s.td, whiteSpace: 'nowrap', fontWeight: 600 }}>{r.placa_fmt}</td>
                   <td style={s.td}>{r.motorista_nome}<div style={{ fontSize: 12, color: COR.suave }}>{r.motorista_cpf_fmt}</div></td>
+                  <td style={{ ...s.td, textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{r.pesos?.completo ? kgFmt(r.pesos.liquido) : '–'}</td>
                   <td style={s.td}><Situacao r={r} /></td>
                   <td style={s.td}><a href={urlApi(`/romaneios/${r.id}/imprimir`)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} style={{ color: AZUL, fontWeight: 600, fontSize: 13 }}>Imprimir</a></td>
                 </tr>

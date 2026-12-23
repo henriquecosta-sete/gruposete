@@ -99,7 +99,12 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   const foto = r.out.id;
   assert.equal((await chamar('POST /romaneios/documentos', { body: { tipo: 'rg', mime: 'image/jpeg', conteudo: 'AAAA' } })).st, 400);
 
-  const base = { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: '529.982.247-25', motorista_cnh: '12345678901', placa: 'abc-1d23' };
+  const base = { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: '529.982.247-25', motorista_cnh: '12345678901', placa: 'abc-1d23', peso_inicial: '15.320', ticket_inicial: 'T-881' };
+  // sem a pesagem inicial não emite
+  r = await chamar('POST /romaneios', { body: { ...base, peso_inicial: '' } });
+  assert.equal(r.st, 400);
+  assert.match(r.out.error, /peso inicial/);
+  assert.equal((await chamar('POST /romaneios', { body: { ...base, peso_inicial: '120' } })).st, 400);
   r = await chamar('POST /romaneios', { body: { ...base, talhao_id: 2001 } });
   assert.equal(r.st, 400); // talhão de outra fazenda
   r = await chamar('POST /romaneios', { body: { ...base, variedade: 'BRS 1003', documentos: [foto] } });
@@ -109,6 +114,7 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   assert.equal(rc1.variedade, 'BRS 1003'); // escolhida entre as do talhão
   assert.equal(rc1.placa, 'ABC1D23');
   assert.equal(rc1.motorista_cpf_fmt, '529.982.247-25');
+  assert.deepEqual(rc1.pesos, { bruto: null, tara: null, liquido: null, sequencia: null, completo: false, pesagens: 1 });
   r = await chamar('POST /romaneios', { body: { ...base, variedade: 'INVENTADA' } });
   assert.equal(r.out.romaneio.numero, 2);
   assert.equal(r.out.romaneio.variedade, 'TMG 7063'); // fora da lista: a de maior área
@@ -143,7 +149,39 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   const corr = r.out.historico.find((h) => h.motivo === 'placa lida errada');
   assert.deepEqual(corr.detalhe, [{ campo: 'placa', antes: 'ABC1D23', depois: 'XYZ9876' }]);
 
+  // pesagem final (cheio → vazio): líquido = maior − menor
+  r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
+  assert.deepEqual(r.out.pesagens.map((p) => [p.peso, p.ticket]), [[15320, 'T-881']]);
+  assert.equal((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '15320' } })).st, 400); // igual à outra
+  r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '52.140', ticket: 'T-902' } });
+  assert.deepEqual(r.out.romaneio.pesos, { bruto: 52140, tara: 15320, liquido: 36820, sequencia: 'vazio_cheio', completo: true, pesagens: 2 });
+  assert.equal((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '30000' } })).st, 400); // já tem duas
+  r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
+  const errada = r.out.pesagens[1];
+  assert.equal((await chamar('POST /romaneios/:id/pesagens/:pesagem/remover', { params: { id: rc1.id, pesagem: errada.id }, body: {} })).st, 400); // sem motivo
+  await chamar('POST /romaneios/:id/pesagens/:pesagem/remover', { params: { id: rc1.id, pesagem: errada.id }, body: { motivo: 'ticket trocado' } });
+  r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '51900' } });
+  assert.equal(r.out.romaneio.pesos.liquido, 36580);
+  assert.equal((await chamar('GET /romaneios', { query: { busca: 'xyz' } })).out.romaneios[0].pesos.liquido, 36580);
+  r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
+  assert.ok(r.out.historico.some((h) => h.acao === 'pesagem_removida' && h.motivo === 'ticket trocado' && h.detalhe.peso === 52140));
+
+  // remover a foto do romaneio: apaga e fica no histórico; anexar outra
+  const fotoRc = r.out.documentos[0].id;
+  await chamar('POST /romaneios/documentos/:id/remover', { params: { id: fotoRc }, body: {} });
+  r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
+  assert.equal(r.out.documentos.length, 0);
+  assert.ok(r.out.historico.some((h) => h.acao === 'documento_removido'));
+  assert.equal((await query('SELECT COUNT(*)::int AS n FROM lav_romaneio_documentos WHERE id = $1', [fotoRc]))[0].n, 0);
+  const outra = (await chamar('POST /romaneios/documentos', { body: { tipo: 'crlv', mime: 'image/jpeg', conteudo: 'AAAA' } })).out.id;
+  await chamar('POST /romaneios/:id/documentos', { params: { id: rc1.id }, body: { documento_id: outra } });
+  assert.deepEqual((await chamar('GET /romaneios/:id', { params: { id: rc1.id } })).out.documentos.map((d) => d.tipo), ['crlv']);
+  // foto solta (antes de emitir) também sai
+  const solta = (await chamar('POST /romaneios/documentos', { body: { tipo: 'cnh', mime: 'image/jpeg', conteudo: 'AAAA' } })).out.id;
+  assert.equal((await chamar('POST /romaneios/documentos/:id/remover', { params: { id: solta }, body: {} })).out.ok, true);
+
   r = await chamar('GET /romaneios/:id/imprimir', { params: { id: rc1.id } });
+  assert.match(r.out, /36\.580 kg/);
   assert.match(r.out, /RC-00001/);
   assert.match(r.out, /T02/);
 
@@ -162,5 +200,7 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   permissoes.ver = false;
   assert.equal((await chamar('GET /romaneios')).st, 403);
   assert.equal((await chamar('GET /romaneios/documentos/:id', { params: { id: foto } })).st, 403);
+  permissoes.ver = true; permissoes.editar = false;
+  assert.equal((await chamar('POST /romaneios/documentos/:id/remover', { params: { id: outra }, body: {} })).st, 403);
   await db.close();
 });

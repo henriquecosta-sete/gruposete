@@ -76,4 +76,17 @@ function calcularPesos(pesagens = []) {
   return { bruto, tara, liquido: bruto - tara, sequencia: p1 <= p2 ? 'vazio_cheio' : 'cheio_vazio', completo: true, pesagens: 2 };
 }
 
-module.exports = { cpfValido, cpfFmt, placaLimpa, placaValida, placaFmt, cnhValida, numeroFmt, validarRomaneio, calcularPesos, soDigitos, CATEGORIAS_CNH };
+/** Peso da balança em kg (inteiro; aceita "15.320" ou "15320 kg"). Fora de 500–99.999 kg: inválido (null). */
+function pesoValido(v) {
+  const n = Number(String(v ?? '').replace(/[^\d]/g, ''));
+  return Number.isFinite(n) && n >= 500 && n <= 99999 ? n : null;
+}
+
+/** Data/hora da pesagem: ISO válido, não no futuro (tolera 15 min de relógio) nem com mais de 30 dias. */
+function pesadoEmValido(v, agora = Date.now()) {
+  const t = Date.parse(String(v || ''));
+  if (!Number.isFinite(t) || t > agora + 15 * 60000 || t < agora - 30 * 86400000) return null;
+  return new Date(t).toISOString();
+}
+
+module.exports = { pesoValido, pesadoEmValido, cpfValido, cpfFmt, placaLimpa, placaValida, placaFmt, cnhValida, numeroFmt, validarRomaneio, calcularPesos, soDigitos, CATEGORIAS_CNH };
