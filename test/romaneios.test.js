@@ -90,6 +90,8 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   assert.deepEqual(r.out.padrao, { fazenda_id: 1, safra_id: 10 });
   r = await chamar('GET /romaneios/talhoes', { query: { fazenda_id: '1', safra_id: '10' } });
   assert.deepEqual(r.out.talhoes.map((t) => [t.nome, t.variedade, t.variedades.length]), [['T01', 'TMG 7063', 2], ['T02', 'NEO 750', 1]]);
+  assert.deepEqual(r.out.culturas, [{ id: 5, nome: 'Soja', talhoes: 2, area_plantada: 90 }]);
+  assert.equal(r.out.cultura_padrao, 5); // a que já está plantada
 
   r = await chamar('POST /romaneios/documentos', { body: { tipo: 'cnh', mime: 'image/jpeg', conteudo: 'data:image/jpeg;base64,AAAA' } });
   assert.equal(r.st, 200);

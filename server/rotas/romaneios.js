@@ -68,7 +68,7 @@ ${r.cultura ? `<div style="font-size:11.5px;color:#5f6b63;margin-top:4px">Cultur
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
 }
 
-function rotasRomaneios(router, { query, dialeto = 'postgres', rota, podeRomaneio = () => true, lerDocumento = OCR.lerDocumento, iaConfigurada = OCR.iaConfigurada }) {
+function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, podeRomaneio = () => true, lerDocumento = OCR.lerDocumento, iaConfigurada = OCR.iaConfigurada }) {
   const repo = criarRepoRomaneios({ query, dialeto });
   const exigir = (acao, fn) => rota(async (req, res) => {
     if (!(await podeRomaneio(req.sscropUsuario, acao))) return res.status(403).json({ error: 'Sem permissão para os romaneios de carregamento.' });
@@ -96,7 +96,21 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, podeRomanei
     const f = Number(req.query.fazenda_id);
     const s = Number(req.query.safra_id);
     if (!f || !s) return res.status(400).json({ error: 'Escolha a fazenda e a safra.' });
-    res.json({ talhoes: await repo.talhoes(f, s) });
+    const talhoes = await repo.talhoes(f, s);
+    // culturas dos talhões, a de maior área plantada primeiro; abre na SSCROP_CULTURA_PADRAO ou na mais plantada
+    const porCultura = new Map();
+    for (const t of talhoes) {
+      if (t.cultura_id == null) continue;
+      const c = porCultura.get(t.cultura_id) || { id: t.cultura_id, nome: t.cultura || 'Sem cultura', talhoes: 0, area_plantada: 0 };
+      c.talhoes += 1;
+      c.area_plantada = Math.round((c.area_plantada + t.area_plantada) * 100) / 100;
+      porCultura.set(t.cultura_id, c);
+    }
+    const culturas = [...porCultura.values()].sort((a, b) => b.area_plantada - a.area_plantada || a.nome.localeCompare(b.nome));
+    const ignorar = (cfg.culturasIgnorar || []).map(String);
+    const configurada = cfg.culturaPadrao && culturas.find((c) => String(c.id) === String(cfg.culturaPadrao));
+    const padrao = configurada || culturas.find((c) => c.area_plantada > 0 && !ignorar.includes(String(c.id))) || null;
+    res.json({ talhoes, culturas, cultura_padrao: padrao ? padrao.id : null });
   }));
 
   // foto da CNH ou do CRLV: guarda e lê os dados (a tela mostra para conferir); a foto só entra no romaneio ao emitir

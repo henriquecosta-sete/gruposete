@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
  * com a busca, o detalhe, o talhão efetivo, as correções (com motivo) e o cancelamento.
  */
 
-import { API, pedir, fmtData, s, COR } from '../comum';
+import { API, pedir, fmtData, fmtArea, s, COR } from '../comum';
 
 const AMBAR = '#9a5800';
 const AZUL = '#2853a8';
@@ -110,6 +110,8 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   const [faltando, setFaltando] = useState({ cnh: [], crlv: [] });
   const [validade, setValidade] = useState(null);
   const [talhoes, setTalhoes] = useState(null);
+  const [culturas, setCulturas] = useState([]);
+  const [culturaId, setCulturaId] = useState('');
   const [buscaTalhao, setBuscaTalhao] = useState('');
   const [tentou, setTentou] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -117,9 +119,12 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   const mudar = (c) => (v) => setD((x) => ({ ...x, [c]: v }));
 
   useEffect(() => {
-    if (!d.fazenda_id || !d.safra_id) { setTalhoes(null); return; }
+    if (!d.fazenda_id || !d.safra_id) { setTalhoes(null); setCulturas([]); return; }
     setTalhoes(null);
-    pedir(`/romaneios/talhoes?fazenda_id=${d.fazenda_id}&safra_id=${d.safra_id}`).then((r) => setTalhoes(r.talhoes)).catch((e) => setErro(e.message));
+    // a cultura abre na que já está plantada (a de maior área plantada na fazenda e safra)
+    pedir(`/romaneios/talhoes?fazenda_id=${d.fazenda_id}&safra_id=${d.safra_id}`).then((r) => {
+      setTalhoes(r.talhoes); setCulturas(r.culturas || []); setCulturaId(r.cultura_padrao == null ? '' : String(r.cultura_padrao));
+    }).catch((e) => setErro(e.message));
     setD((x) => ({ ...x, talhao_id: '', variedade: '' }));
   }, [d.fazenda_id, d.safra_id]);
 
@@ -142,8 +147,8 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   const talhao = talhoes?.find((t) => String(t.id) === String(d.talhao_id));
   const filtrados = useMemo(() => {
     const b = buscaTalhao.trim().toLowerCase();
-    return (talhoes || []).filter((t) => !b || `${t.nome} ${t.cultura || ''} ${t.variedade || ''}`.toLowerCase().includes(b));
-  }, [talhoes, buscaTalhao]);
+    return (talhoes || []).filter((t) => !culturaId || String(t.cultura_id) === culturaId).filter((t) => !b || `${t.nome} ${t.cultura || ''} ${t.variedade || ''}`.toLowerCase().includes(b));
+  }, [talhoes, buscaTalhao, culturaId]);
 
   const er = {
     motorista_nome: d.motorista_nome.trim().length < 3 && 'Informe o nome.',
@@ -171,7 +176,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   return (
     <div style={{ maxWidth: 820 }}>
       <section style={secao}>
-        <h2 style={tituloSecao}><Bola n={1} ok={d.fazenda_id && d.safra_id} />Fazenda e safra</h2>
+        <h2 style={tituloSecao}><Bola n={1} ok={d.fazenda_id && d.safra_id} />Fazenda, safra e cultura</h2>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Fazenda
             <select style={{ ...s.lista, width: '100%' }} value={d.fazenda_id} onChange={(e) => mudar('fazenda_id')(e.target.value)}>
@@ -183,6 +188,13 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
             <select style={{ ...s.lista, width: '100%' }} value={d.safra_id} onChange={(e) => mudar('safra_id')(e.target.value)}>
               <option value="">Escolha…</option>
               {opcoes.safras.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+            </select>
+          </label>
+          <label style={{ ...rotuloCampo, flex: '1 1 200px' }}>Cultura
+            <select style={{ ...s.lista, width: '100%' }} value={culturaId} disabled={!culturas.length}
+              onChange={(e) => { setCulturaId(e.target.value); setD((x) => ({ ...x, talhao_id: '', variedade: '' })); }}>
+              <option value="">Todas</option>
+              {culturas.map((c) => <option key={c.id} value={c.id}>{c.nome}{c.area_plantada > 0 ? ` · ${fmtArea(c.area_plantada)} ha plantados` : ' · sem plantio'}</option>)}
             </select>
           </label>
         </div>
@@ -242,6 +254,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
                 );
               })}
             </div>
+            {!filtrados.length && <div style={s.aviso}>Nenhum talhão {culturaId ? 'dessa cultura' : ''}{buscaTalhao ? ' com essa busca' : ''}.</div>}
             {talhao && talhao.variedades.length > 1 && (
               <label style={{ ...rotuloCampo, marginTop: 12 }}>Variedade (o talhão tem mais de uma)
                 <select style={{ ...s.lista, width: '100%', maxWidth: 360 }} value={d.variedade} onChange={(e) => mudar('variedade')(e.target.value)}>

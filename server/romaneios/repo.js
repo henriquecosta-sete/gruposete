@@ -44,8 +44,9 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
       const vs = pls.filter((p) => String(p.talhao_id) === String(t.id) && String(p.cultura_id) === String(t.cultura_id))
         .sort((a, b) => Number(b.area) - Number(a.area)).map((p) => String(p.variedade).trim());
       const variedades = [...new Set(vs)];
-      return { id: Number(t.id), nome: t.nome, area: t.area == null ? null : Number(t.area), cultivo_id: Number(t.cultivo_id), cultivo: t.cultivo, cultura: t.cultura,
-        variedade: variedades[0] || null, variedades };
+      const plantado = pls.filter((p) => String(p.talhao_id) === String(t.id) && String(p.cultura_id) === String(t.cultura_id)).reduce((x, p) => x + Number(p.area || 0), 0);
+      return { id: Number(t.id), nome: t.nome, area: t.area == null ? null : Number(t.area), cultivo_id: Number(t.cultivo_id), cultivo: t.cultivo,
+        cultura_id: t.cultura_id == null ? null : Number(t.cultura_id), cultura: t.cultura, area_plantada: Math.round(plantado * 100) / 100, variedade: variedades[0] || null, variedades };
     });
   }
 
