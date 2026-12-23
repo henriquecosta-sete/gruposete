@@ -30,6 +30,7 @@ const dados = () => ({
   ],
   recebimentos: [{ pedido_id: 'p1', recebido_em: '2026-12-06T12:00:00Z' }], // 1 dia depois: no prazo (2 dias)
   conferencias: [{ pedido_id: 'p1', divergencia: 'ok' }, { pedido_id: 'p1', divergencia: 'falta' }],
+  pedItens: [{ pedido_id: 'p1', item_id: 5, quantidade: 10, preco_unitario: 10, categoria: 'Filtros' }, { pedido_id: 'p2', item_id: null, quantidade: 1, preco_unitario: 300 }],
 });
 
 test('painel de compras: fora dos compradores, economia, concorrência, ciclo, prazo e abertos', () => {
@@ -50,6 +51,10 @@ test('painel de compras: fora dos compradores, economia, concorrência, ciclo, p
   assert.equal(r.resumo.pct_urgentes, 50);
   assert.equal(r.abertos.sol_aguardando_compra, 1);
   assert.equal(r.abertos.a_receber, 1);
+  // categoria do item (cadastro da SSCrop); sem item_id: "Item sem cadastro"
+  assert.deepEqual(r.categorias.map((c) => [c.nome, c.valor, c.n, c.pct]), [['Item sem cadastro', 300, 1, 75], ['Filtros', 100, 1, 25]]);
+  // concorrência soma 100% do valor com o pedido direto (sem cotação)
+  assert.deepEqual([r.concorrencia.sem.n, r.concorrencia.sem.pct_valor, r.concorrencia.tres.pct_valor], [1, 75, 25]);
   // ranking: quantos pedidos de cada tipo em cada fornecedor
   const f2 = r.fornecedores.find((f) => f.nome === 'Forn 2');
   assert.deepEqual([f2.n, f2.tipos], [1, { aplicacao: { n: 1, valor: 300 } }]);

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
 import { Painel } from '../ui';
-import { sup, categoriaDe } from './base';
+import { sup } from './base';
 
 /**
  * Suprimentos › Painel de compras: gestão à vista e avaliação das compras. O cálculo está em
@@ -17,7 +17,6 @@ const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'o
 const nomeMes = (m) => `${MESES[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`;
 const pc = (n) => `PC-${String(n).padStart(5, '0')}`;
 const R = (v) => fmtMoeda(v, 'R$', { compacto: true });
-const pedidosTxt = (x) => `${x.n} ${x.n === 1 ? 'pedido' : 'pedidos'}`;
 const pctTxt = (v) => (v == null ? '–' : `${fmtNum(v, v >= 10 || v === 0 ? 0 : 1)}%`);
 const diasTxt = (v) => (v == null ? '–' : v * 24 < 1 ? 'menos de 1 h' : v < 1 ? `${fmtNum(v * 24, 0)} h` : `${fmtNum(v, 1)} dias`);
 
@@ -57,26 +56,51 @@ function Ranking({ itens, cor = VERDE, valor = (x) => R(x.valor), extra, vazio =
   );
 }
 
-/** Barra dividida em partes (concorrência): cada parte com o rótulo escrito embaixo. */
-function Partes({ partes }) {
-  const total = partes.reduce((t, p) => t + (p.valor || 0), 0);
-  if (!total) return <div style={s.aviso}>Nenhum pedido do fluxo no período.</div>;
+/**
+ * Ranking em colunas (nome · pedidos · valor · %): clique em "Pedidos" ou "Valor" para ordenar; a barra acompanha a
+ * coluna escolhida. Mostra os 10 primeiros e "Ver todos".
+ */
+function RankingOrdenavel({ itens, rotuloNome, cor = VERDE, vazio = 'Nada no período.', colunaN = 'Pedidos' }) {
+  const [ordem, setOrdem] = useState('valor');
+  const [todos, setTodos] = useState(false);
+  if (!itens.length) return <div style={s.aviso}>{vazio}</div>;
+  const chave = (x) => (ordem === 'n' ? x.n : x.valor || 0);
+  const lista = [...itens].sort((a, b) => chave(b) - chave(a) || (b.valor || 0) - (a.valor || 0));
+  const max = Math.max(...lista.map(chave), 1);
+  const vistos = todos ? lista : lista.slice(0, 10);
+  const colunas = '1fr 80px 110px 56px';
+  const cab = (k, texto) => (
+    <button type="button" onClick={() => setOrdem(k)} title={`Ordenar por ${texto.toLowerCase()}`}
+      style={{ ...rotulo, border: 'none', background: 'none', padding: 0, cursor: 'pointer', textAlign: 'right', color: ordem === k ? COR.texto : COR.suave,
+        textDecoration: ordem === k ? 'underline' : 'none', textUnderlineOffset: 3 }}>
+      {texto} {ordem === k ? '▼' : ''}
+    </button>
+  );
   return (
     <div>
-      <div style={{ display: 'flex', gap: 2, height: 16, marginBottom: 10 }}>
-        {partes.filter((p) => p.valor > 0).map((p) => (
-          <div key={p.nome} title={`${p.nome}: ${R(p.valor)} (${pctTxt((p.valor / total) * 100)}) · ${p.n} pedido(s)`}
-            style={{ flex: p.valor, background: p.cor, borderRadius: 4, minWidth: 4 }} />
+      <div style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, padding: '0 0 8px', borderBottom: `1px solid ${COR.linha}`, marginBottom: 8 }}>
+        <span style={rotulo}>{rotuloNome}</span>{cab('n', colunaN)}{cab('valor', 'Valor')}<span style={{ ...rotulo, textAlign: 'right' }}>%</span>
+      </div>
+      <div style={{ display: 'grid', gap: 9 }}>
+        {vistos.map((x) => (
+          <div key={x.chave} style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, alignItems: 'center', fontSize: 13 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 3 }} title={x.nome}>{x.nome}</div>
+              <div style={{ height: 7, background: COR.trilha, borderRadius: 4 }}>
+                <div style={{ width: `${Math.max(2, (chave(x) / max) * 100)}%`, height: 7, background: cor, borderRadius: 4 }} />
+              </div>
+            </div>
+            <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: ordem === 'n' ? 700 : 400 }}>{x.n}</span>
+            <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: ordem === 'valor' ? 700 : 400 }}>{R(x.valor)}</span>
+            <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: COR.suave }}>{pctTxt(x.pct)}</span>
+          </div>
         ))}
       </div>
-      <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 12 }}>
-        {partes.map((p) => (
-          <span key={p.nome} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 10, height: 10, borderRadius: 3, background: p.cor }} />
-            {p.nome}: <strong>{pctTxt(total ? (p.valor / total) * 100 : null)}</strong> <span style={{ color: COR.suave }}>({p.n})</span>
-          </span>
-        ))}
-      </div>
+      {lista.length > 10 && (
+        <button type="button" onClick={() => setTodos((v) => !v)} style={{ ...s.botaoSec, marginTop: 12, padding: '5px 12px', fontSize: 12 }}>
+          {todos ? 'Ver só os 10 primeiros' : `Ver todos (${lista.length})`}
+        </button>
+      )}
     </div>
   );
 }
@@ -247,12 +271,44 @@ export default function Indicadores() {
       </div>
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
-        <Painel titulo="Propostas por cotação" subtitulo={`Valor dos pedidos do fluxo pela quantidade de propostas recebidas · ${ec.acima_menor} item(ns) comprados acima do menor preço (prazo, marca, frete)`} semRolagem>
-          <Partes partes={[
-            { nome: '3 ou mais propostas', valor: cc.tres.valor, n: cc.tres.n, cor: VERDE },
-            { nome: '2 propostas', valor: cc.duas.valor, n: cc.duas.n, cor: '#8fc97a' },
-            { nome: '1 proposta', valor: cc.uma.valor, n: cc.uma.n, cor: '#c9d3cb' },
-          ]} />
+        <Painel titulo="Concorrência nas compras" semRolagem
+          subtitulo={`${pctTxt((cc.tres.pct_valor || 0) + (cc.duas.pct_valor || 0))} do valor comprado teve 2 ou mais propostas. Cada linha: quantas propostas o comprador recebeu na cotação daquele pedido.`}>
+          {(() => {
+            const linhas = [
+              ['3 ou mais propostas', cc.tres, VERDE], ['2 propostas', cc.duas, '#8fc97a'], ['1 proposta', cc.uma, '#c9d3cb'],
+              ['Sem cotação (pedido direto)', cc.sem, LARANJA],
+            ];
+            const max = Math.max(...linhas.map(([, x]) => x.valor || 0), 1);
+            const colunas = '1fr 70px 100px 56px';
+            return (
+              <div>
+                <div style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, paddingBottom: 8, borderBottom: `1px solid ${COR.linha}`, marginBottom: 8 }}>
+                  <span style={rotulo}>Propostas recebidas</span><span style={{ ...rotulo, textAlign: 'right' }}>Pedidos</span>
+                  <span style={{ ...rotulo, textAlign: 'right' }}>Valor</span><span style={{ ...rotulo, textAlign: 'right' }}>%</span>
+                </div>
+                <div style={{ display: 'grid', gap: 9 }}>
+                  {linhas.map(([nome, x, cor]) => (
+                    <div key={nome} style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, alignItems: 'center', fontSize: 13 }}>
+                      <div>
+                        <div style={{ marginBottom: 3 }}>{nome}</div>
+                        <div style={{ height: 7, background: COR.trilha, borderRadius: 4 }}>
+                          <div style={{ width: `${x.valor ? Math.max(2, (x.valor / max) * 100) : 0}%`, height: 7, background: cor, borderRadius: 4 }} />
+                        </div>
+                      </div>
+                      <span style={{ textAlign: 'right' }}>{x.n}</span>
+                      <span style={{ textAlign: 'right', fontWeight: 700 }}>{R(x.valor)}</span>
+                      <span style={{ textAlign: 'right', color: COR.suave }}>{pctTxt(x.pct_valor)}</span>
+                    </div>
+                  ))}
+                </div>
+                {ec.acima_menor > 0 && (
+                  <div style={{ fontSize: 12, color: COR.suave, marginTop: 12 }}>
+                    {ec.acima_menor} {ec.acima_menor === 1 ? 'item foi comprado' : 'itens foram comprados'} acima do menor preço da cotação (escolha por prazo, marca ou frete).
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </Painel>
         <Painel titulo="Em aberto agora" subtitulo="Independe do período." semRolagem>
           <div style={grade(150)}>
@@ -266,7 +322,7 @@ export default function Indicadores() {
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
         <Painel titulo="Maiores fornecedores" subtitulo={`Os 5 maiores somam ${pctTxt(d.concentracao_top5)} do valor`} semRolagem>
-          <Ranking itens={d.fornecedores} extra={(x) => `${pctTxt(x.pct)} · ${pedidosTxt(x)}`} />
+          <RankingOrdenavel itens={d.fornecedores} rotuloNome="Fornecedor" />
         </Painel>
         <Painel titulo="Por comprador" subtitulo="Pedidos do fluxo gerados por cada comprador.">
           {d.compradores.length ? (
@@ -290,10 +346,10 @@ export default function Indicadores() {
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
         <Painel titulo="Máquinas e equipamentos com mais compra" subtitulo="Compras de Estoque não entram: nelas a máquina é só referência." semRolagem>
-          <Ranking itens={d.maquinas} extra={pedidosTxt} vazio="Nenhuma compra ligada a máquina no período." />
+          <RankingOrdenavel itens={d.maquinas} rotuloNome="Máquina" vazio="Nenhuma compra ligada a máquina no período." />
         </Painel>
-        <Painel titulo="Por categoria" semRolagem>
-          <Ranking itens={d.categorias.map((c) => ({ ...c, nome: `${categoriaDe(c.chave).icone} ${categoriaDe(c.chave).nome}` }))} extra={(x) => pctTxt(x.pct)} />
+        <Painel titulo="Por categoria do item" subtitulo="Categoria do cadastro do item na SSCrop; o valor é a soma dos itens (sem frete). Pedidos: quantos pedidos tiveram itens da categoria." semRolagem>
+          <RankingOrdenavel itens={d.categorias} rotuloNome="Categoria" />
           {d.por_fazenda.length > 1 && (
             <div style={{ marginTop: 18 }}>
               <div style={{ ...rotulo, marginBottom: 10 }}>Por fazenda</div>

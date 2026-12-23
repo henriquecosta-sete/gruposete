@@ -35,7 +35,7 @@ const valorDe = (p) => num(p.valor_brl != null ? p.valor_brl : p.valor_total);
 
 /** Lê o que o painel precisa (só SELECT). q: (sql, params) => linhas, com placeholders `?`. */
 async function carregarDados(q) {
-  const [pedidos, solicitacoes, solItens, cotFornecedores, precos, recebimentos, conferencias, fazendas] = await Promise.all([
+  const [pedidos, solicitacoes, solItens, cotFornecedores, precos, recebimentos, conferencias, fazendas, pedItens] = await Promise.all([
     q(`SELECT p.id, p.numero, p.solicitacao_id, p.cotacao_id, p.fornecedor_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl,
         p.prazo_entrega_dias, p.status, p.criado_em, p.aprovado_em, p.nota_chave, p.direto, p.observacao, p.motivo,
         COALESCE(p.fazenda_id, s.fazenda_id) AS fazenda_id, COALESCE(p.tipo, s.tipo) AS tipo, s.prioridade,
@@ -52,8 +52,11 @@ async function carregarDados(q) {
     q(`SELECT r.pedido_id, ri.divergencia FROM sup_recebimento_itens ri JOIN sup_recebimentos r ON r.id = ri.recebimento_id
        UNION ALL SELECT ei.pedido_id, ei.divergencia FROM sup_envio_itens ei WHERE ei.quantidade_recebida IS NOT NULL`),
     q('SELECT id, nome FROM sscrop_fazendas'),
+    // itens dos pedidos com a categoria do item no cadastro da SSCrop (sem item_id: item sem cadastro)
+    q(`SELECT i.pedido_id, i.item_id, i.quantidade, i.preco_unitario, c.nome AS categoria
+       FROM sup_pedido_itens i LEFT JOIN sscrop_tipos_despesa t ON t.id = i.item_id LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id`),
   ]);
-  return { pedidos, solicitacoes, solItens, cotFornecedores, precos, recebimentos, conferencias, fazendas };
+  return { pedidos, solicitacoes, solItens, cotFornecedores, precos, recebimentos, conferencias, fazendas, pedItens };
 }
 
 /** Período pelo atalho: mes (este mês), 30, 90, ano, tudo; ou de/ate (AAAA-MM-DD). Datas inclusivas, no fuso do Brasil (−3h). */
@@ -119,6 +122,29 @@ function economiaDoPedido(p, ctx) {
     if (pc > Math.min(...validos) + 1e-9) r.acima_menor += 1;
   }
   return r;
+}
+
+/**
+ * Valor por categoria do item (cadastro da SSCrop): soma quantidade × preço dos itens dos pedidos; n = pedidos com itens
+ * da categoria. Pedido em outra moeda: converte pela razão do próprio pedido. Item sem item_id: "Item sem cadastro".
+ */
+function categoriasDosItens(aprovados, itens) {
+  const porPedido = new Map(aprovados.map((p) => [p.id, p]));
+  const m = new Map();
+  let total = 0;
+  for (const i of itens) {
+    const p = porPedido.get(i.pedido_id);
+    if (!p) continue;
+    const fator = p.valor_brl != null && num(p.valor_total) ? num(p.valor_brl) / num(p.valor_total) : 1;
+    const v = num(i.quantidade) * num(i.preco_unitario) * fator;
+    const nome = i.categoria || (i.item_id ? 'Sem categoria' : 'Item sem cadastro');
+    const g = m.get(nome) || { chave: nome, nome, valor: 0, itens: 0, pedidos: new Set() };
+    g.valor += v; g.itens += 1; g.pedidos.add(p.id);
+    m.set(nome, g);
+    total += v;
+  }
+  return [...m.values()].map((g) => ({ chave: g.chave, nome: g.nome, valor: arred(g.valor), itens: g.itens, n: g.pedidos.size, pct: pct(g.valor, total) }))
+    .sort((a, b) => b.valor - a.valor);
 }
 
 /**
@@ -257,6 +283,7 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
     },
     concorrencia: {
       pedidos: fluxo.length, media_propostas: arred(media(propostas), 1),
+      sem: { n: diretos.length, valor: arred(valorDireto), pct_valor: pct(valorDireto, valorTotal) },
       uma: { ...faixas.uma, valor: arred(faixas.uma.valor), pct_valor: pct(faixas.uma.valor, valorTotal) },
       duas: { ...faixas.duas, valor: arred(faixas.duas.valor), pct_valor: pct(faixas.duas.valor, valorTotal) },
       tres: { ...faixas.tres, valor: arred(faixas.tres.valor), pct_valor: pct(faixas.tres.valor, valorTotal) },
@@ -276,12 +303,12 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
     sem_nf: (() => { const l = aprovados.filter((p) => p.status === 'aprovado' && !p.nota_chave); return { n: l.length, valor: arred(l.reduce((s, p) => s + p.valor, 0)) }; })(),
     abertos,
     meses: [...meses.values()].sort((a, b) => a.mes.localeCompare(b.mes)).map((m) => ({ ...m, fluxo: arred(m.fluxo), direto: arred(m.direto) })),
-    fornecedores: r2(fornecedores.slice(0, 10)), concentracao_top5: pct(top5, valorTotal),
+    fornecedores: r2(fornecedores), concentracao_top5: pct(top5, valorTotal),
     compradores: r2(compradores),
     // máquina: Aplicação direta e Serviço, por código do imobilizado. Estoque não entra: lá a máquina é só referência da compra.
-    maquinas: r2(agrupar(aprovados.filter((p) => ['aplicacao', 'servico'].includes(p.tipo)), (p) => (p.maquina ? p.maquina_codigo || p.maquina : null), (p) => (p.maquina_codigo ? `${p.maquina_codigo} · ${p.maquina}` : p.maquina)).slice(0, 8)),
+    maquinas: r2(agrupar(aprovados.filter((p) => ['aplicacao', 'servico'].includes(p.tipo)), (p) => (p.maquina ? p.maquina_codigo || p.maquina : null), (p) => (p.maquina_codigo ? `${p.maquina_codigo} · ${p.maquina}` : p.maquina))),
     por_fazenda: r2(agrupar(aprovados, (p) => (p.fazenda_id == null ? null : String(p.fazenda_id)), (p) => nomeFazenda.get(String(p.fazenda_id)) || `Fazenda ${p.fazenda_id}`)),
-    categorias: r2(agrupar(aprovados, (p) => (p.tipo === 'servico' ? 'servico' : 'pecas'))),
+    categorias: categoriasDosItens(aprovados, d.pedItens || []),
   };
 }
 
