@@ -1,0 +1,63 @@
+'use strict';
+/** Auditoria › Estoque por produto (server/auditoria-estoque.js): o cruzamento com dados montados à mão. */
+const test = require('node:test');
+const assert = require('node:assert');
+const E = require('../server/auditoria-estoque');
+
+const dados = () => ({
+  produto: { id: 10, nome: 'CLORETO', unidade: 'kg' },
+  estoque: { id: 99, debt_credit_type_id: 10, short_name: 'kg', initial_stock: '100.0', purchases: '1000.0', receipts: '900.0', applieds: '700.0', other_inputs: '50.0', other_outputs: '20.0', stock: '330.0' },
+  compras: [
+    { id: 1, quantidade: 600, recebido: 600, safra_id: '1', safra: 'Safra 25/26', data: '2025-08-01', fornecedor: 'Forn A' },
+    { id: 2, quantidade: 400, recebido: 300, safra_id: '2', safra: 'Safra 26/27', data: '2026-09-01', fornecedor: 'Forn B' },
+  ],
+  recebimentos: [
+    { id: 1, data: '2025-06-20', quantidade: 200, fornecedor: 'Forn A' }, // antes da safra
+    { id: 2, data: '2025-08-02', quantidade: 400, fornecedor: 'Forn A', doc_tipo: 'NF', doc_numero: '55' },
+    { id: 3, data: '2026-09-02', quantidade: 300, fornecedor: 'Forn B' }, // depois da safra
+  ],
+  aplicacoes: [
+    { id: 7, agro_plot_id: 1, initial_date: '2025-07-10', quantity: '100', crop_id: 0, crop_name: 'Safra 24/25', done: true }, // no período, de outra safra
+    { id: 8, agro_plot_id: 2, initial_date: '2025-10-10', quantity: '500', crop_id: 1, crop_name: 'Safra 25/26', done: true, doc_number: '12', farm_name: 'Prata', agro_plot_name: 'T1' },
+    { id: 9, agro_plot_id: 3, initial_date: '2026-10-10', quantity: '100', crop_id: 2, done: true },
+    { id: 10, agro_plot_id: 3, initial_date: '2026-11-10', quantity: '80', crop_id: 2, done: false }, // programada: fora
+  ],
+  outras: [
+    { id: 1, move_type: 'input', other_move_date: '2025-09-01', quantity: '50', notes: 'bonificação' },
+    { id: 2, move_type: 'output', other_move_date: '2026-12-31', quantity: '20', notes: 'sinistro' },
+  ],
+  transferencias: [{ id: 5, transfer_date: '62025-09-05', quantidade: '30', origin_id: 1, destiny_id: 2, item_id: 1 }],
+  pontos: [{ id: 1, nome: 'Fazenda' }, { id: 2, nome: 'CD' }],
+});
+
+test('estoque por produto: conferência com a SSCrop, balanço da safra, compras × aplicado e histórico', () => {
+  const safra = { id: '1', nome: 'Safra 25/26', de: '2025-07-01', ate: '2026-06-30' };
+  const r = E.montarCruzamento(dados(), { safra, hoje: '2026-12-23' });
+  assert.deepEqual(r.conferencia.map((x) => [x.chave, x.sscrop, x.portal, x.diferenca]), [
+    ['comprado', 1000, 1000, 0], ['recebido', 900, 900, 0], ['aplicado', 700, 700, 0],
+    ['outras_entradas', 50, 50, 0], ['outras_saidas', 20, 20, 0], ['estoque', 330, 330, 0]]);
+  assert.equal(r.conferencia_ok, true);
+  // início = 100 (cadastro) + 200 (recebido antes); no período: +400 +50 −100 −500 → fim 150; hoje: +300 −100 −20 = 330
+  assert.deepEqual([r.periodo.inicio, r.periodo.recebido, r.periodo.outras_entradas, r.periodo.aplicado, r.periodo.outras_saidas, r.periodo.fim, r.periodo.hoje_calculado, r.periodo.diferenca_hoje],
+    [300, 400, 50, 600, 0, 150, 330, 0]);
+  assert.equal(r.safra.em_andamento, false);
+  assert.deepEqual(r.periodo.aplicado_por_safra.map((x) => x.quantidade), [500, 100]);
+  assert.deepEqual(r.periodo.aplicado_por_safra.map((x) => x.safra), ['Safra 25/26', 'Safra 24/25']);
+  // compras lançadas na safra × aplicado nos cultivos da safra
+  assert.deepEqual([r.compras_safra.comprado, r.compras_safra.recebido, r.compras_safra.a_receber, r.compras_safra.aplicado, r.compras_safra.sobra], [600, 600, 0, 500, 100]);
+  assert.deepEqual([r.programadas.n, r.programadas.quantidade], [1, 80]);
+  // histórico do período, com o saldo acumulado; a transferência (data corrigida) não muda o saldo
+  assert.deepEqual(r.historico.map((m) => [m.data, m.tipo, m.saldo]), [
+    ['2025-07-10', 'aplicacao', 200], ['2025-08-02', 'recebimento', 600], ['2025-09-01', 'outra_entrada', 650],
+    ['2025-09-05', 'transferencia', 650], ['2025-10-10', 'aplicacao', 150]]);
+  assert.equal(r.historico.find((m) => m.tipo === 'transferencia').quem, 'Fazenda → CD');
+  // o que falta nos movimentos aparece como diferença
+  const d = dados(); d.outras.pop();
+  const r2 = E.montarCruzamento(d, { safra, hoje: '2026-12-23' });
+  assert.equal(r2.conferencia_ok, false);
+  assert.deepEqual([r2.conferencia.find((x) => x.chave === 'outras_saidas').diferenca, r2.periodo.diferenca_hoje], [-20, 20]);
+  // todo o histórico: começa no estoque inicial do cadastro
+  const r3 = E.montarCruzamento(dados(), { safra: null, hoje: '2026-12-23' });
+  assert.deepEqual([r3.periodo.inicio, r3.periodo.fim, r3.compras_safra.comprado, r3.historico.length], [100, 330, 1000, 9]);
+  assert.equal(E.dataLimpa('62026-06-26'), '2026-06-26');
+});

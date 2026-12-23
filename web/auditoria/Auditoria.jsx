@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { API, pedir, fmtData, fmtHora, fmtMoeda, s, COR } from '../comum';
+import { API, pedir, fmtData, fmtHora, fmtMoeda, s, COR, estiloAba } from '../comum';
 import { TopoTela, useSincronizacao, naUrl } from '../ui';
+import EstoqueProduto from './EstoqueProduto';
 
 /**
  * Auditoria de insumos: cada nota fiscal de compra dos fornecedores de insumo × o recebimento lançado na SSCrop.
@@ -493,8 +494,7 @@ function baixarCsv(linhas, semNota, nome) {
 }
 
 // ---------- tela
-export default function Auditoria() {
-  const sync = useSincronizacao();
+function AuditoriaNotas({ sync, abas }) {
   const inicial = useMemo(lerUrl, []);
   const [safras, setSafras] = useState(null);
   const [safra, setSafra] = useState(inicial.safra); // null = ainda não carregou (abre na atual)
@@ -595,6 +595,7 @@ export default function Auditoria() {
   return (
     <>
       <TopoTela titulo="Auditoria de insumos" descricao="Nota fiscal emitida × recebimento lançado na SSCrop" sync={sync} />
+      {abas}
       {erro && <div style={s.erro}>{erro}</div>}
 
       {/* filtros */}
@@ -763,6 +764,38 @@ export default function Auditoria() {
           aoFornecedor={escolherForn} podeClassificar={painel.pode_classificar}
           aoClassificar={async (chave, classificacao, motivo) => { await pedir('/auditoria/insumos/classificar', { method: 'POST', body: JSON.stringify({ chave, classificacao, motivo }) }); setRecarga((x) => x + 1); }} />
       )}
+    </>
+  );
+}
+
+/** Tela Auditoria: duas visões. Notas × recebimentos (a de sempre) e Estoque por produto (compras × baixas × estoque). */
+export default function Auditoria() {
+  const sync = useSincronizacao();
+  const [aba, setAba] = useState(() => (naUrl().get('aba') === 'estoque' ? 'estoque' : 'notas'));
+  const [safras, setSafras] = useState(null);
+  const [atual, setAtual] = useState('');
+  useEffect(() => {
+    if (aba !== 'estoque' || safras) return;
+    pedir('/auditoria/insumos/fornecedores').then((r) => { setSafras(r.safras); setAtual(r.safra_atual || ''); }).catch(() => setSafras([]));
+  }, [aba]);
+  const trocar = (a) => {
+    setAba(a);
+    const u = new URL(window.location.href);
+    u.search = a === 'estoque' ? '?aba=estoque' : '';
+    window.history.replaceState(null, '', u);
+  };
+  const abas = (
+    <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+      <button type="button" style={estiloAba(aba === 'notas')} onClick={() => trocar('notas')}>Notas × recebimentos</button>
+      <button type="button" style={estiloAba(aba === 'estoque')} onClick={() => trocar('estoque')} title="Safra e produto: compras, baixas e estoque têm que bater">Estoque por produto</button>
+    </div>
+  );
+  if (aba === 'notas') return <AuditoriaNotas sync={sync} abas={abas} />;
+  return (
+    <>
+      <TopoTela titulo="Auditoria de insumos" descricao="Compras × baixas × estoque, por produto" sync={sync} />
+      {abas}
+      <EstoqueProduto safras={safras} safraInicial={atual} />
     </>
   );
 }

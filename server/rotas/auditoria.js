@@ -5,6 +5,8 @@
 
 const { cruzarInsumos, resumoCompras, so, catalogoInsumos, pareceInsumo, numerosDoc, raizDoc } = require('../auditoria');
 
+const Estoque = require('../auditoria-estoque');
+
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 
 function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassificarAuditoria = podeVerAuditoria }) {
@@ -182,6 +184,33 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     const daPessoa = pessoas.filter((p) => so(p.documento) === doc);
     const compras = resumoCompras(await repo.auditoriaCompras(daPessoa.map((p) => p.id)), doFornecedor);
     res.json({ fornecedor: { doc, emitente: todas.at(-1)?.fornecedor || null, nome_sscrop: daPessoa[0]?.nome || null }, destinatarios, compras, ...r });
+  }));
+
+  // --- Estoque por produto: safra + insumo → compras, baixas e estoque, que têm que bater, e o histórico
+  router.get('/auditoria/estoque/produtos', exigir(async (req, res) => {
+    const t = String(req.query.q || '').trim().slice(0, 60);
+    res.json({ produtos: t.length < 2 ? [] : (await repo.auditoriaEstoqueProdutos(t)).map((x) => ({ ...x, id: Number(x.id) })) });
+  }));
+  // o que vem da SSCrop fica 10 min em memória por insumo (a consulta leva de 15 s a alguns minutos); ?atualizar=1 busca de novo
+  const cacheSscrop = new Map();
+  router.get('/auditoria/estoque', exigir(async (req, res) => {
+    const id = Number(req.query.produto);
+    if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'Escolha o produto.' });
+    const produto = await repo.auditoriaEstoqueProduto(id);
+    if (!produto) return res.status(404).json({ error: 'Produto não encontrado entre os insumos da SSCrop.' });
+    if (!api) return res.status(503).json({ error: 'A consulta à SSCrop não está disponível aqui.' });
+    const safras = (await repo.safras()).filter((x) => x.data_inicial && x.data_final);
+    const s0 = req.query.safra && req.query.safra !== 'todas' ? safras.find((x) => String(x.id) === String(req.query.safra)) : null;
+    if (req.query.safra && req.query.safra !== 'todas' && !s0) return res.status(400).json({ error: 'Safra não encontrada.' });
+    let doSscrop = cacheSscrop.get(id);
+    if (!doSscrop || req.query.atualizar || Date.now() - doSscrop.em > 10 * 60 * 1000) {
+      doSscrop = { em: Date.now(), dados: await Estoque.buscarNaSscrop(api, id) };
+      cacheSscrop.set(id, doSscrop);
+    }
+    const [compras, recebimentos, pontos] = await Promise.all([repo.auditoriaEstoqueCompras(id), repo.auditoriaEstoqueRecebimentos(id), repo.auditoriaPontosEstoque()]);
+    const r = Estoque.montarCruzamento({ produto: { ...produto, id: Number(produto.id) }, ...doSscrop.dados, compras, recebimentos, pontos },
+      { safra: s0 ? { id: String(s0.id), nome: s0.nome, de: s0.data_inicial, ate: s0.data_final } : null, hoje: new Date().toLocaleDateString('sv-SE') });
+    return res.json({ ...r, consultado_em: new Date(doSscrop.em).toISOString() });
   }));
 }
 

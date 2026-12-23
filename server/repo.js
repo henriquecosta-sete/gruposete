@@ -1045,7 +1045,40 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     return { notas, itens, lancamentos };
   }
 
+  // --- Auditoria › Estoque por produto: compras e recebimentos do insumo (do banco); o resto vem da SSCrop na hora
+  /** Insumos (tipo de despesa de sistema I, não categoria) pelo nome ou código: para escolher o produto. */
+  function auditoriaEstoqueProdutos(texto) {
+    const t = `%${String(texto || '').trim().toLowerCase()}%`;
+    return q(`SELECT t.id, t.nome, c.nome AS categoria, u.sigla AS unidade FROM sscrop_tipos_despesa t
+        LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id LEFT JOIN sscrop_unidades u ON u.id = t.unidade_id
+      WHERE t.excluido_em IS NULL AND t.e_categoria = 0 AND t.tipo_sistema = 'I'
+        AND (LOWER(t.nome) LIKE ? OR CAST(t.id AS ${dialeto === 'postgres' ? 'VARCHAR(20)' : 'CHAR(20)'}) = ?)
+      ORDER BY t.ativo DESC, t.nome LIMIT 40`, [t, String(texto || '').trim()]);
+  }
+  async function auditoriaEstoqueProduto(id) {
+    return (await q(`SELECT t.id, t.nome, c.nome AS categoria, u.sigla AS unidade FROM sscrop_tipos_despesa t
+        LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id LEFT JOIN sscrop_unidades u ON u.id = t.unidade_id
+      WHERE t.id = ? AND t.tipo_sistema = 'I'`, [id]))[0] || null;
+  }
+  /** Compras do insumo (itens de despesa), com a data, a safra, o fornecedor e o documento. */
+  const auditoriaEstoqueCompras = (id) => q(`SELECT i.id, i.lancamento_id, i.quantidade, i.valor, i.recebido, l.data, l.doc_numero, l.safra_id, sa.nome AS safra,
+      p.nome AS fornecedor, f.nome AS fazenda, td.nome AS doc_tipo
+    FROM sscrop_itens_compra i JOIN sscrop_lancamentos l ON l.id = i.lancamento_id AND l.excluido_em IS NULL AND l.tipo_dc = 'D'
+      LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id LEFT JOIN sscrop_pessoas p ON p.id = l.pessoa_id
+      LEFT JOIN sscrop_fazendas f ON f.id = l.fazenda_id LEFT JOIN sscrop_tipos_documento td ON td.id = l.doc_tipo_id
+    WHERE i.excluido_em IS NULL AND i.tipo_id = ? ORDER BY l.data, i.id`, [id]);
+  /** Recebimentos (entrada no estoque) do insumo, com o ponto de estoque, o documento e a compra de origem. */
+  const auditoriaEstoqueRecebimentos = (id) => q(`SELECT r.id, r.data, r.quantidade, r.doc_numero, td.nome AS doc_tipo, pe.nome AS ponto_estoque,
+      i.lancamento_id, l.safra_id, sa.nome AS safra, p.nome AS fornecedor
+    FROM sscrop_recebimentos_insumos r JOIN sscrop_itens_compra i ON i.id = r.item_id AND i.excluido_em IS NULL
+      LEFT JOIN sscrop_lancamentos l ON l.id = i.lancamento_id LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id
+      LEFT JOIN sscrop_pessoas p ON p.id = l.pessoa_id LEFT JOIN sscrop_pontos_estoque pe ON pe.id = r.ponto_estoque_id
+      LEFT JOIN sscrop_tipos_documento td ON td.id = r.doc_tipo_id
+    WHERE r.excluido_em IS NULL AND i.tipo_id = ? ORDER BY r.data, r.id`, [id]);
+  const auditoriaPontosEstoque = () => q('SELECT id, nome FROM sscrop_pontos_estoque');
+
   return {
+    auditoriaEstoqueProdutos, auditoriaEstoqueProduto, auditoriaEstoqueCompras, auditoriaEstoqueRecebimentos, auditoriaPontosEstoque,
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
     auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento, notaParaPdf,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
