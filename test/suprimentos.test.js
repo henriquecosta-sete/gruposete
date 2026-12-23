@@ -1224,6 +1224,9 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     const lPs = lAdm.pedidos.find((p) => p.id === ps.corpo.id);
     assert.deepEqual([lPs.fornecedor, lPs.direto, lPs.status, /^SC-/.test(lPs.solicitacao), /^PC-/.test(lPs.codigo)], ['Oficina X', false, 'aprovado', true, true]);
     assert.equal(lAdm.solicitacoes.find((c) => c.id === rjId).status_nome, 'Em aprovação');
+    // itens de cada solicitação e pedido, para o filtro "Item" da lista
+    assert.ok(lPs.itens_txt.length > 0 && lAdm.solicitacoes.every((c) => Array.isArray(c.itens_txt)));
+    assert.ok(lAdm.solicitacoes.some((c) => c.itens_txt.length > 0));
     const lSol = (await chamar('sol', 'GET', '/lista')).corpo;
     assert.ok(lSol.solicitacoes.every((c) => c.solicitante === 'sol@x.com' || c.acao));
     assert.ok(lSol.pedidos.some((p) => p.id === ps.corpo.id));

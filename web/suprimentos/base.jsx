@@ -74,6 +74,28 @@ export function Janela({ titulo, subtitulo, largura = 760, aoFechar, children })
 /** Célula de tabela centralizada na vertical: texto alinhado com caixas de entrada e botões da mesma linha. */
 export const tdM = { ...s.td, verticalAlign: 'middle' };
 export const entrada = { boxSizing: 'border-box', height: 40, padding: '0 10px', borderRadius: 10, border: `1px solid ${COR.borda}`, fontSize: 14, fontFamily: 'inherit', background: '#fff', color: COR.texto };
+
+const normBusca = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Itens (descrição · código) que têm todas as palavras digitadas, em qualquer ordem: "filtro ar" acha "FILTRO DE AR". */
+export const itensQueBatem = (itens, texto) => {
+  const palavras = normBusca(texto).split(/\s+/).filter(Boolean);
+  return palavras.length ? (itens || []).filter((x) => { const n = normBusca(x); return palavras.every((w) => n.includes(w)); }) : [];
+};
+/** Campo do filtro pelo item. */
+export function CampoItem({ valor, aoMudar }) {
+  return <input style={{ ...entrada, width: 200 }} placeholder="Item: descrição ou código" aria-label="Item" value={valor} onChange={(e) => aoMudar(e.target.value)} />;
+}
+/** Os itens que bateram com o filtro, embaixo do nº (até 2 e "+ N"). */
+export function ItensAchados({ itens, texto }) {
+  const a = texto.trim() ? itensQueBatem(itens, texto) : [];
+  if (!a.length) return null;
+  return (
+    <div style={{ fontSize: 12, color: COR.verdeForte, marginTop: 4, maxWidth: 260 }} title={a.join('\n')}>
+      {a.slice(0, 2).map((x) => <div key={x} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>📦 {x}</div>)}
+      {a.length > 2 && <div>+ {a.length - 2} item(ns)</div>}
+    </div>
+  );
+}
 export const rotulo = { ...s.campo, gap: 5 };
 export const botaoPeq = { ...s.botaoSec, padding: '6px 12px', fontSize: 13 };
 export const botaoPeqVerde = { ...s.botao, padding: '6px 12px', fontSize: 13 };

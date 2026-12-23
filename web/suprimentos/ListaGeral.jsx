@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, estiloAba } from '../comum';
 import { Painel } from '../ui';
-import { sup, entrada, TIPO_NOME, EtiquetaCategoria, categoriaDe, EtiquetaPrioridade, EtiquetaStatus, STATUS_SOL } from './base';
+import { sup, entrada, TIPO_NOME, EtiquetaCategoria, categoriaDe, EtiquetaPrioridade, EtiquetaStatus, STATUS_SOL, itensQueBatem, CampoItem, ItensAchados } from './base';
 import GestaoPedidos from './GestaoPedidos';
 
 /**
@@ -22,6 +22,7 @@ export default function ListaGeral({ aoAbrir, eu, cadastros, visaoInicial = 'sol
   const [erro, setErro] = useState('');
   const [visao, setVisao] = useState(visaoInicial);
   const [busca, setBusca] = useState('');
+  const [item, setItem] = useState(''); // filtro pelo item (descrição ou código), nas solicitações e nos pedidos
   const [status, setStatus] = useState('');
   const carregar = () => sup('/lista').then(setDados).catch((e) => setErro(e.message));
   useEffect(() => { carregar(); }, []);
@@ -30,9 +31,10 @@ export default function ListaGeral({ aoAbrir, eu, cadastros, visaoInicial = 'sol
     const t = norm(busca.trim());
     return (dados?.solicitacoes || []).filter((c) => (!status || c.status === status)
       && (!t || norm([c.numero, c.solicitante, c.comprador, c.aprovador, c.cotacao, c.imobilizado, TIPO_NOME[c.tipo],
-        categoriaDe(c.tipo).nome, ...c.pedidos.flatMap((p) => [p.numero, p.fornecedor])].join(' ')).includes(t)))
+        categoriaDe(c.tipo).nome, ...c.pedidos.flatMap((p) => [p.numero, p.fornecedor])].join(' ')).includes(t))
+      && (!item.trim() || itensQueBatem(c.itens_txt, item).length))
       .sort((a, b) => String(b.numero).localeCompare(String(a.numero), 'pt-BR', { numeric: true }));
-  }, [dados, busca, status]);
+  }, [dados, busca, status, item]);
 
   if (erro) return <div style={s.erro}>{erro}</div>;
   if (!dados) return <div style={s.aviso}>Carregando…</div>;
@@ -44,7 +46,8 @@ export default function ListaGeral({ aoAbrir, eu, cadastros, visaoInicial = 'sol
     </>
   );
   if (visao === 'pedidos') {
-    return <GestaoPedidos lista={dados.pedidos} extraAcoes={alternar} cadastros={cadastros} eu={eu} aoAbrir={aoAbrir} aoRecarregar={carregar} avisoInicial={avisoInicial} />;
+    return <GestaoPedidos lista={dados.pedidos} extraAcoes={alternar} cadastros={cadastros} eu={eu} aoAbrir={aoAbrir} aoRecarregar={carregar} avisoInicial={avisoInicial}
+      filtroItem={item} aoFiltroItem={setItem} />;
   }
   const presentes = new Set(dados.solicitacoes.map((x) => x.status));
   return (
@@ -57,14 +60,15 @@ export default function ListaGeral({ aoAbrir, eu, cadastros, visaoInicial = 'sol
             {Object.entries(STATUS_SOL).filter(([k]) => presentes.has(k)).map(([k, [nome]]) => <option key={k} value={k}>{nome}</option>)}
           </select>
           <input style={{ ...entrada, width: 230 }} placeholder="Procurar nº, pessoa, fornecedor, máquina" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          <CampoItem valor={item} aoMudar={setItem} />
         </div>
       )}>
-      <TabelaSolicitacoes lista={sols} aoAbrir={aoAbrir} />
+      <TabelaSolicitacoes lista={sols} aoAbrir={aoAbrir} item={item} />
     </Painel>
   );
 }
 
-function TabelaSolicitacoes({ lista, aoAbrir }) {
+function TabelaSolicitacoes({ lista, aoAbrir, item = '' }) {
   if (!lista.length) return <div style={{ ...s.aviso, padding: 16 }}>Nenhuma solicitação com esse filtro.</div>;
   return (
     <div style={{ overflowX: 'auto' }}>
@@ -81,6 +85,7 @@ function TabelaSolicitacoes({ lista, aoAbrir }) {
             <tr key={c.id} style={linha} onClick={() => aoAbrir(c.id)} title="Abrir a solicitação">
               <td style={td}>
                 <b>{c.numero}</b>
+                <ItensAchados itens={c.itens_txt} texto={item} />
                 {c.imobilizado && <div style={{ ...pequeno, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={c.imobilizado}>🚜 {c.imobilizado}</div>}
               </td>
               <td style={td}>

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
 import { Painel, BarraAndamento } from '../ui';
-import { sup, postar, urlSup, temPerm, Etiqueta, EtiquetaCategoria, categoriaDe, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM } from './base';
+import { sup, postar, urlSup, temPerm, Etiqueta, EtiquetaCategoria, categoriaDe, EtiquetaPrioridade, entrada, botaoPeq, botaoPeqVerde, diasDesde, tdM, itensQueBatem, CampoItem, ItensAchados } from './base';
 import { JanelaNotas } from './Detalhe';
 import { JanelaDetalheDireto } from './PedidoDireto';
 
@@ -33,10 +33,14 @@ const TITULO = { todos: ['Lista geral', 'Todos os pedidos, da solicitação e di
 
 /** lista e aoRecarregar vêm de Recebimento e envio (que conta os pedidos de cada guia). */
 /** Lista dos pedidos (Lista geral › Pedidos). extraAcoes: os botões Solicitações | Pedidos da Lista geral. */
-export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null, cadastros, eu, aoAbrir, aoRecarregar, avisoInicial = '' }) {
+export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null, cadastros, eu, aoAbrir, aoRecarregar, avisoInicial = '', filtroItem, aoFiltroItem }) {
   const [filtro, setFiltro] = useState('todos');
   const [origem, setOrigem] = useState('');
   const [busca, setBusca] = useState('');
+  // filtro pelo item: vem da Lista geral (o mesmo das solicitações) ou fica aqui
+  const [itemLocal, setItemLocal] = useState('');
+  const item = filtroItem ?? itemLocal;
+  const setItem = aoFiltroItem || setItemLocal;
   const [janela, setJanela] = useState(null); // { p, notas }
   const [direto, setDireto] = useState(null);
   const [aviso, setAviso] = useState(avisoInicial);
@@ -47,8 +51,9 @@ export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null
     const t = busca.trim().toLowerCase();
     return (lista || []).filter((p) => (!origem || (origem === 'direto') === Boolean(p.direto))
       && (!t || [p.codigo, p.solicitacao, p.fornecedor, p.documento, p.nota_numero, p.imobilizado_codigo, p.imobilizado_descricao, p.responsavel, p.solicitante,
-        p.destino, categoriaDe(p.tipo).nome, p.direto ? 'pedido direto' : ''].join(' ').toLowerCase().includes(t)));
-  }, [lista, origem, busca]);
+        p.destino, categoriaDe(p.tipo).nome, p.direto ? 'pedido direto' : ''].join(' ').toLowerCase().includes(t))
+      && (!item.trim() || itensQueBatem(p.itens_txt, item).length));
+  }, [lista, origem, busca, item]);
   const mostrados = base.filter((p) => entraPedido(p, filtro));
   const umaEtapa = ['servico', 'cancelado', 'reprovado', 'em_aprovacao'].includes(filtro); // a coluna Etapa repetiria a guia
 
@@ -85,6 +90,7 @@ export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null
             <option value="">Normais e diretos</option><option value="normal">Só normais</option><option value="direto">Só diretos</option>
           </select>
           <input style={{ ...entrada, width: 240 }} placeholder="Procurar pedido, fornecedor, NF, máquina" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          {(lista || []).some((p) => p.itens_txt) && <CampoItem valor={item} aoMudar={setItem} />}
         </div>
       )}>
       {(erro || erroLista) && <div style={s.erro}>{erro || erroLista}</div>}
@@ -114,6 +120,7 @@ export default function GestaoPedidos({ lista, erroLista = '', extraAcoes = null
                       {p.direto ? <button type="button" title="Abrir o pedido direto" style={link} onClick={() => setDireto(p.id)}>{p.codigo}</button>
                         : <button type="button" title="Abrir a solicitação" style={link} onClick={() => aoAbrir(p.solicitacao_id)}>{p.codigo}</button>}
                       <div style={{ marginTop: 4 }}><EtiquetaCategoria tipo={p.tipo} /></div>
+                      <ItensAchados itens={p.itens_txt} texto={item} />
                       {/* prioridade só quando foge do normal (o "Normal" repetia o da origem) */}
                       {p.prioridade && p.prioridade !== 'normal' && <div style={{ marginTop: 4 }}><EtiquetaPrioridade p={p.prioridade} /></div>}
                     </td>

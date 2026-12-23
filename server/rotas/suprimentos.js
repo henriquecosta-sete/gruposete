@@ -369,8 +369,14 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const cards = (await montarCards(u)).filter((c) => F.pode(u, 'solicitacoes', 'ver') || c.acao || c.solicitante_id === u.id);
     const minhas = new Set(cards.map((c) => c.id));
     const todos = veTodosPedidos(u);
-    const [todosPed, log] = await Promise.all([repo.pedidos.lista(), montarLogistica()]);
+    const [todosPed, log, solItens, pedItens] = await Promise.all([repo.pedidos.lista(), montarLogistica(),
+      repo.q('SELECT solicitacao_id, codigo, descricao FROM sup_solicitacao_itens ORDER BY solicitacao_id, ordem'),
+      repo.q('SELECT pedido_id, codigo, descricao FROM sup_pedido_itens ORDER BY pedido_id, ordem')]);
     const porId = new Map(log.pedidos.map((p) => [p.id, p]));
+    // itens de cada solicitação e pedido (filtro "Item" da lista): descrição e código
+    const juntar = (linhas, campo) => { const m = new Map(); for (const i of linhas) { const k = String(i[campo]); if (!m.has(k)) m.set(k, []); m.get(k).push([i.codigo, i.descricao].filter(Boolean).join(' · ')); } return m; };
+    const itensSol = juntar(solItens, 'solicitacao_id');
+    const itensPed = juntar(pedItens, 'pedido_id');
     const pedidos = todosPed.filter((p) => todos || (p.solicitacao_id && minhas.has(p.solicitacao_id))).map((p) => {
       // etapa: em aprovação, reprovado, cancelado; aprovado → onde está (a receber, em parte, no CD, em trânsito, entregue); serviço à parte
       const l = porId.get(p.id);
@@ -379,9 +385,9 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
       const pedida = l ? l.saldos.reduce((x, s) => x + (Number(s.pedida) || 0), 0) : 0;
       const recebida = l ? l.saldos.reduce((x, s) => x + (Number(s.recebida) || 0), 0) : 0;
       return { ...p, codigo: F.numeroFmt('PC', p.numero), solicitacao: p.sol_numero ? F.numeroFmt('SC', p.sol_numero) : null, direto: Boolean(Number(p.direto)),
-        situacao, destino: l?.destino || null, pct_recebido: pedida > 0 ? Math.min(100, (recebida / pedida) * 100) : 0 };
+        situacao, destino: l?.destino || null, pct_recebido: pedida > 0 ? Math.min(100, (recebida / pedida) * 100) : 0, itens_txt: itensPed.get(String(p.id)) || [] };
     });
-    return { solicitacoes: cards.map((c) => ({ ...c, status_nome: STATUS_SOL_NOME[c.status] || c.status })), pedidos };
+    return { solicitacoes: cards.map((c) => ({ ...c, status_nome: STATUS_SOL_NOME[c.status] || c.status, itens_txt: itensSol.get(String(c.id)) || [] })), pedidos };
   }
   router.get('/sup/lista', logado(async (req, res) => res.json(await listaGeral(req.sup))));
 
