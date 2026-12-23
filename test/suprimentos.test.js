@@ -457,6 +457,14 @@ test('fluxo completo pelas rotas: solicitação → aprovação → cotação (p
     // o perfil muda e vale no próximo clique (o cache é limpo ao salvar)
     assert.equal((await chamar('adm', 'POST', '/perfis', { id: perf.corpo.id, nome: 'Consulta recebimento', permissoes: ['recebimento.ver', 'pedidos_aprovados.ver'] })).status, 200);
     assert.equal((await chamar('rec', 'GET', '/pedidos-aprovados')).status, 200);
+    // Painel de compras: permissão própria; ver pedidos ou ser comprador não basta; o administrador sempre vê
+    assert.equal((await chamar('rec', 'GET', '/indicadores')).status, 403);
+    assert.equal((await chamar('rec', 'GET', '/sessao')).corpo.usuario.ve_indicadores, false);
+    assert.equal((await chamar('sol', 'GET', '/indicadores')).status, 403);
+    assert.equal((await chamar('adm', 'GET', '/sessao')).corpo.usuario.ve_indicadores, true);
+    assert.equal((await chamar('adm', 'POST', '/perfis', { id: perf.corpo.id, nome: 'Consulta recebimento', permissoes: ['recebimento.ver', 'pedidos_aprovados.ver', 'painel_compras.ver'] })).status, 200);
+    assert.equal((await chamar('rec', 'GET', '/sessao')).corpo.usuario.ve_indicadores, true);
+    assert.equal((await chamar('rec', 'GET', '/indicadores?atalho=tudo')).status, 200);
 
     // esqueci minha senha: mesma resposta exista ou não o e-mail; link de uso único que derruba as sessões e já entra
     const nEmails = emails.length;

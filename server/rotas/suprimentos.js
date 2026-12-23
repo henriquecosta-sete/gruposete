@@ -149,7 +149,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
 
   router.get('/sup/sessao', rota(async (req, res) => {
     const u = await usuarioDaSessao(req);
-    res.json({ usuario: u ? { ...u, papeis: [...F.papeisDe(u)], permissoes: [...F.permissoesDe(u)], ve_indicadores: veTodosPedidos(u) } : null, configurar: (await repo.usuarios.contar()) === 0 });
+    res.json({ usuario: u ? { ...u, papeis: [...F.papeisDe(u)], permissoes: [...F.permissoesDe(u)], ve_indicadores: F.pode(u, 'painel_compras', 'ver') } : null, configurar: (await repo.usuarios.contar()) === 0 });
   }));
   // primeiro acesso: cria o administrador
   router.post('/sup/configurar', rota(async (req, res) => {
@@ -387,7 +387,8 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
 
   // Painel de compras (gestão à vista): quem vê todos os pedidos. ?atalho=mes|30|90|ano|tudo ou ?de=&ate= (AAAA-MM-DD); ?fazenda=<id>
   router.get('/sup/indicadores', logado(async (req, res) => {
-    if (!veTodosPedidos(req.sup)) return res.status(403).json({ error: 'Seu perfil de acesso não permite ver o painel de compras.' });
+    // permissão própria (Usuários › perfil › Painel de compras · Ver); o administrador sempre vê
+    if (!F.pode(req.sup, 'painel_compras', 'ver')) return res.status(403).json({ error: 'Seu perfil de acesso não permite ver o painel de compras.' });
     const data = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
     const per = Indicadores.periodo({ atalho: String(req.query.atalho || '90'), de: data(req.query.de), ate: data(req.query.ate) });
     const fazendaId = /^\d+$/.test(String(req.query.fazenda || '')) ? String(req.query.fazenda) : null;

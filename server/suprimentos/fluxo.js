@@ -58,6 +58,8 @@ const RECURSOS = {
   // cancelar pedido aprovado (da solicitação ou direto): só o administrador
   pedido_direto: { nome: 'Pedido direto', acoes: ['incluir', 'editar'], ajuda: 'Incluir: lançar pedido direto. Editar: acertar o destino (estoque ou máquina). Cancelar pedido aprovado: só o administrador.' },
   pedidos_aprovados: { nome: 'Pedidos aprovados · NF', acoes: ['ver', 'editar'], ajuda: 'Editar: vincular e retirar a nota fiscal. Cancelar pedido aprovado: só o administrador.' },
+  painel_compras: { nome: 'Painel de compras', acoes: ['ver'],
+    ajuda: 'Gestão à vista das compras: valores, compras fora dos compradores, concorrência, economia, desempenho dos compradores e fornecedores.' },
   // recebimento: duas partes separadas (no CD e na fazenda), para pedido com solicitação e pedido direto
   recebimento_cd: { nome: 'Recebimento no CD e envio', acoes: ['ver', 'incluir', 'excluir'],
     ajuda: 'Ver: a aba Recebimento e envio. Incluir: receber no CD, montar e enviar o romaneio e informar entrega direto na fazenda. Excluir: cancelar envio. Pedido com solicitação e pedido direto.' },
@@ -71,7 +73,7 @@ const RECURSOS = {
   sincronizacao: { nome: 'Sincronizar com a SSCrop', acoes: ['editar'], ajuda: 'Editar: mostra o botão "Sincronizar agora" no alto das telas (atualiza produtos, cadastros, notas, financeiro...).' },
 };
 /** Partes que fazem parte da tela Suprimentos (qualquer uma delas abre a tela). */
-const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'rejeitar_aprovada', 'pedido_direto', 'pedidos_aprovados', 'recebimento_cd', 'recebimento_fazenda'];
+const RECURSOS_SUPRIMENTOS = ['solicitacoes', 'cotacao', 'troca_comprador', 'rejeitar_aprovada', 'pedido_direto', 'pedidos_aprovados', 'painel_compras', 'recebimento_cd', 'recebimento_fazenda'];
 const TODAS_PERMISSOES = Object.entries(RECURSOS).flatMap(([r, x]) => x.acoes.map((a) => `${r}.${a}`));
 /**
  * Recebimento: a linha antiga "Recebimento e envio" (recebimento.ver/incluir/editar/excluir) virou duas. Os perfis
