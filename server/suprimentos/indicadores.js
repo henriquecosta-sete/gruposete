@@ -40,9 +40,9 @@ async function carregarDados(q) {
         p.prazo_entrega_dias, p.status, p.criado_em, p.aprovado_em, p.nota_chave, p.direto, p.observacao, p.motivo,
         COALESCE(p.fazenda_id, s.fazenda_id) AS fazenda_id, COALESCE(p.tipo, s.tipo) AS tipo, s.prioridade,
         COALESCE(p.imobilizado_descricao, s.imobilizado_descricao) AS maquina, COALESCE(p.imobilizado_codigo, s.imobilizado_codigo) AS maquina_codigo,
-        c.nome AS lancado_por, r.nome AS responsavel
+        c.nome AS lancado_por, r.nome AS responsavel, n.numero AS nota_numero, n.emissao AS nota_emissao
       FROM sup_pedidos p LEFT JOIN sup_solicitacoes s ON s.id = p.solicitacao_id LEFT JOIN sup_usuarios c ON c.id = p.criado_por
-      LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id`),
+      LEFT JOIN sup_responsaveis_compra r ON r.id = p.responsavel_id LEFT JOIN sscrop_notas_compra n ON n.chave = p.nota_chave`),
     q(`SELECT id, numero, tipo, prioridade, status, fazenda_id, criado_em, enviado_em, aprovado_em FROM sup_solicitacoes WHERE status <> 'rascunho'`),
     q('SELECT solicitacao_id, ordem, quantidade FROM sup_solicitacao_itens'),
     q('SELECT id, cotacao_id, respondeu, moeda FROM sup_cotacao_fornecedores'),
@@ -251,7 +251,8 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
       por_lancador: r2(agrupar(diretos, (p) => p.lancado_por || '–')),
       lista: diretos.sort((a, b) => String(b.aprovado_em).localeCompare(String(a.aprovado_em))).map((p) => ({
         id: p.id, numero: p.numero, fornecedor: p.fornecedor, valor: arred(p.valor), responsavel: p.responsavel || null, lancado_por: p.lancado_por || null,
-        aprovado_em: p.aprovado_em, fazenda: nomeFazenda.get(String(p.fazenda_id)) || null, tipo: p.tipo, maquina: p.maquina || null, observacao: p.observacao || null,
+        lancado_em: p.criado_em, nota_numero: p.nota_numero || null, nota_emissao: p.nota_emissao || null,
+        fazenda: nomeFazenda.get(String(p.fazenda_id)) || null, tipo: p.tipo, maquina: p.maquina || null, observacao: p.observacao || null,
       })),
     },
     concorrencia: {

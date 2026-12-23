@@ -208,16 +208,16 @@ export default function Indicadores() {
           <div style={{ overflowX: 'auto' }}>
             <table style={s.tabela}>
               <thead>
-                <tr><th style={s.th}>Pedido</th><th style={s.th}>Aprovado</th><th style={s.th}>Responsável pela compra</th><th style={s.th}>Lançado por</th><th style={s.th}>Fornecedor</th><th style={s.th}>Para</th><th style={{ ...s.th, ...s.num }}>Valor</th></tr>
+                <tr><th style={s.th}>Pedido</th><th style={s.th}>Nota fiscal</th><th style={s.th}>Responsável pela compra</th><th style={s.th}>Lançado por</th><th style={s.th}>Fornecedor</th><th style={s.th}>Para</th><th style={{ ...s.th, ...s.num }}>Valor</th></tr>
               </thead>
               <tbody>
                 {fora.lista.map((p) => (
                   <tr key={p.id}>
-                    <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{pc(p.numero)}<div style={{ fontSize: 11, fontWeight: 400, color: COR.suave }}>{categoriaDe(p.tipo).nome}</div></td>
-                    <td style={s.td}>{fmtData(p.aprovado_em)}</td>
+                    <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{pc(p.numero)}<div style={{ fontSize: 11, fontWeight: 400, color: COR.suave }}>{TIPO_NOME[p.tipo] || '–'}</div></td>
+                    <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{p.nota_emissao ? fmtData(p.nota_emissao) : '–'}{p.nota_numero && <div style={{ fontSize: 11, color: COR.suave }}>NF {p.nota_numero}</div>}</td>
                     <td style={s.td}>{p.responsavel || '–'}</td>
-                    <td style={s.td}>{p.lancado_por || '–'}</td>
-                    <td style={s.td}>{p.fornecedor}</td>
+                    <td style={s.td}>{p.lancado_por || '–'}<div style={{ fontSize: 11, color: COR.suave }}>em {fmtData(p.lancado_em)}</div></td>
+                    <td style={s.td}>{p.fornecedor}{p.observacao && <div style={{ fontSize: 12, color: COR.suave, fontStyle: 'italic', marginTop: 2 }}>“{p.observacao}”</div>}</td>
                     <td style={{ ...s.td, fontSize: 12 }}>{[p.fazenda, p.maquina].filter(Boolean).join(' · ') || '–'}</td>
                     <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{fmtMoeda(p.valor)}</td>
                   </tr>
