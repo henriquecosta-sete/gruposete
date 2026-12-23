@@ -117,16 +117,19 @@ function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().t
   for (const f of d.abastecimentos || []) {
     movs.push({ tipo: 'aplicacao', data: dataLimpa(f.fuelling_date), quantidade: num(f.quantity), sinal: -1,
       documento: num(f.horimetre) ? `Horímetro ${num(f.horimetre).toLocaleString('pt-BR')}` : '', quem: txt(f.machine_name).replace(/\s*-\s*$/, ''),
-      ponto: txt(f.stock_point_name), detalhe: [txt(f.service_type_name), txt(f.farm_name), txt(f.person_name), txt(f.notes)].filter(Boolean).join(' · '), ponto_id: f.stock_point_id, id: `f${f.id}` });
+      ponto: txt(f.stock_point_name), detalhe: [txt(f.service_type_name), txt(f.farm_name), txt(f.person_name), txt(f.notes)].filter(Boolean).join(' · '), ponto_id: f.stock_point_id,
+      lanc: { tipo: 'abastecimento', id: f.id, data: dataLimpa(f.fuelling_date) }, responsavel: txt(f.person_name) || null, id: `f${f.id}` });
   }
   for (const o of d.outras || []) {
     const entra = o.move_type === 'input';
     movs.push({ tipo: entra ? 'outra_entrada' : 'outra_saida', data: dataLimpa(o.other_move_date), quantidade: num(o.quantity), sinal: entra ? 1 : -1,
-      documento: o.doc_number ? `Doc ${txt(o.doc_number)}` : '', quem: txt(o.person_name), ponto: txt(o.stock_point_name), detalhe: txt(o.notes), ponto_id: o.stock_point_id, id: `o${o.id}` });
+      documento: o.doc_number ? `Doc ${txt(o.doc_number)}` : '', quem: txt(o.person_name), ponto: txt(o.stock_point_name), detalhe: txt(o.notes), ponto_id: o.stock_point_id,
+      lanc: o.other_move_id ? { tipo: 'outra', id: o.other_move_id, data: String(o.other_move_date || '').slice(0, 10) } : null, responsavel: txt(o.person_name) || null, id: `o${o.id}` });
   }
   for (const t of d.transferencias || []) {
     movs.push({ tipo: 'transferencia', data: dataLimpa(t.transfer_date), quantidade: num(t.quantidade), sinal: 0, documento: t.doc_number ? `Doc ${txt(t.doc_number)}` : '',
-      quem: `${pontos.get(String(t.origin_id)) || t.origin_id} → ${pontos.get(String(t.destiny_id)) || t.destiny_id}`, ponto: '', detalhe: txt(t.notes), origem_id: t.origin_id, destino_id: t.destiny_id, id: `t${t.id}-${t.item_id}` });
+      quem: `${pontos.get(String(t.origin_id)) || t.origin_id} → ${pontos.get(String(t.destiny_id)) || t.destiny_id}`, ponto: '', detalhe: txt(t.notes), origem_id: t.origin_id, destino_id: t.destiny_id,
+      lanc: { tipo: 'transferencia', id: t.id, data: String(t.transfer_date || '').slice(0, 10) }, id: `t${t.id}-${t.item_id}` });
   }
   // busca a partir de uma data: os movimentos do portal (compras) também começam nela
   if (desde) movs = movs.filter((m) => m.data && m.data >= desde);
@@ -239,4 +242,25 @@ function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().t
   };
 }
 
-module.exports = { buscarNaSscrop, montarCruzamento, dataLimpa, eCombustivel };
+/**
+ * Quando e por quem o lançamento foi feito na SSCrop. A API não diz o usuário que lançou: traz a data e a hora em que foi
+ * criado e alterado (created_at/updated_at) e a pessoa responsável informada no lançamento (person_id, pode vir vazia).
+ * Busca os lançamentos do dia (o endpoint filtra pela data) e acha pelo id. tipo: outra | abastecimento | transferencia.
+ */
+const LANCAMENTOS = {
+  outra: { caminho: '/other_moves', campo: 'other_move_date' },
+  abastecimento: { caminho: '/fuellings', campo: 'fuelling_date' },
+  transferencia: { caminho: '/transfers', campo: 'transfer_date' },
+};
+async function buscarLancamento(api, { tipo, id, data }) {
+  const def = LANCAMENTOS[tipo];
+  if (!def) return null;
+  const filters = { [`g_${def.campo}`]: data, [`l_${def.campo}`]: data };
+  for await (const pagina of api.paginar(def.caminho, { params: { filters } })) {
+    const x = pagina.find((r) => String(r.id) === String(id));
+    if (x) return { criado_em: x.created_at || null, alterado_em: x.updated_at || null, pessoa_id: x.person_id ?? null, notas: txt(x.notes) };
+  }
+  return null;
+}
+
+module.exports = { buscarLancamento, buscarNaSscrop, montarCruzamento, dataLimpa, eCombustivel };

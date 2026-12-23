@@ -219,6 +219,18 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     await repo.salvarAuditoriaPontoFazenda(mapa);
     res.json({ ok: true, vinculados: Object.keys(mapa).length });
   }));
+  // quem e quando lançou um movimento na SSCrop (a pedido, linha a linha: buscar de todos deixaria a consulta lenta)
+  router.get('/auditoria/estoque/lancamento', exigir(async (req, res) => {
+    const tipo = String(req.query.tipo || '');
+    const id = String(req.query.id || '');
+    const data = String(req.query.data || '');
+    if (!['outra', 'abastecimento', 'transferencia'].includes(tipo) || !/^\d+$/.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return res.status(400).json({ error: 'Lançamento inválido.' });
+    if (!api) return res.status(503).json({ error: 'A consulta à SSCrop não está disponível aqui.' });
+    const x = await Estoque.buscarLancamento(api, { tipo, id, data });
+    if (!x) return res.status(404).json({ error: 'Lançamento não encontrado na SSCrop.' });
+    const pessoa = x.pessoa_id == null ? null : await repo.auditoriaPessoaNome(x.pessoa_id);
+    res.json({ criado_em: x.criado_em, alterado_em: x.alterado_em, pessoa: pessoa || null });
+  }));
   // o que vem da SSCrop fica 10 min em memória por insumo (a consulta leva de 15 s a alguns minutos); ?atualizar=1 busca de novo
   const cacheSscrop = new Map();
   router.get('/auditoria/estoque', exigir(async (req, res) => {

@@ -128,6 +128,41 @@ function PontosFazenda({ aoSalvar, aoFechar }) {
   );
 }
 
+/**
+ * Quem e quando lançou o movimento na SSCrop, a pedido (a API não diz o usuário: traz quando foi criado e alterado e a
+ * pessoa responsável informada no lançamento).
+ */
+const fmtQuando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–');
+function QuemLancou({ m }) {
+  const [x, setX] = useState(null);
+  const [estado, setEstado] = useState('');
+  if (!m.lanc) return null;
+  const buscar = (e) => {
+    e.stopPropagation();
+    setEstado('buscando');
+    pedir(`/auditoria/estoque/lancamento?${new URLSearchParams({ tipo: m.lanc.tipo, id: m.lanc.id, data: m.lanc.data })}`)
+      .then((r) => { setX(r); setEstado(''); }).catch((er) => setEstado(er.message));
+  };
+  const responsavel = (x && x.pessoa) || m.responsavel;
+  if (!x) {
+    return (
+      <div style={{ fontSize: 11.5, marginTop: 2 }}>
+        {estado === 'buscando' ? <span style={{ color: COR.suave }}>buscando na SSCrop…</span>
+          : <button type="button" onClick={buscar} style={{ border: 'none', background: 'none', padding: 0, color: AZUL, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5 }}>quem e quando lançou?</button>}
+        {estado && estado !== 'buscando' && <span style={{ color: COR.vermelho, marginLeft: 6 }}>{estado}</span>}
+      </div>
+    );
+  }
+  const alterado = x.alterado_em && x.criado_em && Math.abs(new Date(x.alterado_em) - new Date(x.criado_em)) > 60000;
+  return (
+    <div style={{ fontSize: 11.5, marginTop: 2, color: COR.texto }}>
+      Lançado na SSCrop em <b>{fmtQuando(x.criado_em)}</b>{alterado && <> · alterado em <b>{fmtQuando(x.alterado_em)}</b></>}
+      {' · '}responsável: {responsavel ? <b>{responsavel}</b> : <span style={{ color: AMBAR, fontWeight: 600 }}>não informado</span>}
+      <span style={{ color: COR.suave }}> (a SSCrop não informa o usuário que lançou)</span>
+    </div>
+  );
+}
+
 /** Uma linha do balanço: sinal, nome, quantidade. */
 function LinhaBalanco({ sinal, nome, valor, un, forte, ajuda, cor, movs, aoVerNoHistorico }) {
   const [aberto, setAberto] = useState(false);
@@ -149,7 +184,7 @@ function LinhaBalanco({ sinal, nome, valor, un, forte, ajuda, cor, movs, aoVerNo
                 <tr key={m.id} style={{ borderBottom: `1px solid ${COR.linha}` }}>
                   <td style={{ padding: '5px 6px', whiteSpace: 'nowrap', verticalAlign: 'top' }}>{m.data ? fmtData(m.data) : '–'}</td>
                   <td style={{ padding: '5px 6px', whiteSpace: 'nowrap', verticalAlign: 'top' }}>{m.documento || '–'}</td>
-                  <td style={{ padding: '5px 6px', verticalAlign: 'top' }}>{m.quem || m.ponto || '–'}{m.detalhe && <div style={{ color: COR.suave }}>{m.detalhe}</div>}{m.quem && m.ponto && <div style={{ color: COR.suave }}>{m.ponto}</div>}</td>
+                  <td style={{ padding: '5px 6px', verticalAlign: 'top' }}>{m.quem || m.ponto || '–'}{m.detalhe && <div style={{ color: COR.suave }}>{m.detalhe}</div>}{m.quem && m.ponto && <div style={{ color: COR.suave }}>{m.ponto}</div>}<QuemLancou m={m} /></td>
                   <td style={{ padding: '5px 6px', textAlign: 'right', whiteSpace: 'nowrap', verticalAlign: 'top', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtQ(m.quantidade, un)}</td>
                 </tr>
               ))}
@@ -378,7 +413,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
                         <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{m.data ? fmtData(m.data) : '–'}</td>
                         <td style={s.td}><Selo tipo={m.tipo} comb={comb} /></td>
                         <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{m.documento || '–'}</td>
-                        <td style={s.td}>{m.quem || '–'}{m.detalhe && <div style={{ fontSize: 11.5, color: COR.suave, maxWidth: 380 }}>{m.detalhe}</div>}</td>
+                        <td style={s.td}>{m.quem || '–'}{m.detalhe && <div style={{ fontSize: 11.5, color: COR.suave, maxWidth: 380 }}>{m.detalhe}</div>}<QuemLancou m={m} /></td>
                         <td style={{ ...s.td, fontSize: 12 }}>{m.ponto || '–'}</td>
                         <td style={{ ...s.td, ...s.num, whiteSpace: 'nowrap', color: COR.verdeForte }}>{m.sinal > 0 ? fmtQ(m.quantidade, un) : m.sinal === 0 ? <span style={{ color: CINZA }} title="Transferência: não muda o total">({fmtQ(m.quantidade, un)})</span> : ''}</td>
                         <td style={{ ...s.td, ...s.num, whiteSpace: 'nowrap', color: COR.vermelho }}>{m.sinal < 0 ? fmtQ(m.quantidade, un) : ''}</td>
