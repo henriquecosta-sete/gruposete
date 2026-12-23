@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
 import { Painel } from '../ui';
-import { sup, categoriaDe, TIPO_NOME } from './base';
+import { sup, categoriaDe } from './base';
 
 /**
  * Suprimentos › Painel de compras: gestão à vista e avaliação das compras. O cálculo está em
@@ -17,10 +17,7 @@ const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'o
 const nomeMes = (m) => `${MESES[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`;
 const pc = (n) => `PC-${String(n).padStart(5, '0')}`;
 const R = (v) => fmtMoeda(v, 'R$', { compacto: true });
-/** Pedidos por tipo de compra, com os nomes padrão do sistema: "Aplicação direta: 2 · Serviço: 1 · Estoque: 1" (o maior valor primeiro). */
-const porTipo = (x) => Object.entries(x.tipos || {}).sort((a, b) => b[1].valor - a[1].valor);
-const pedidosTxt = (x) => porTipo(x).map(([k, v]) => `${TIPO_NOME[k] || k}: ${v.n}`).join(' · ');
-const dicaTipos = (x) => porTipo(x).map(([k, v]) => `${TIPO_NOME[k] || k}: ${R(v.valor)}`).join(' · ');
+const pedidosTxt = (x) => `${x.n} ${x.n === 1 ? 'pedido' : 'pedidos'}`;
 const pctTxt = (v) => (v == null ? '–' : `${fmtNum(v, v >= 10 || v === 0 ? 0 : 1)}%`);
 const diasTxt = (v) => (v == null ? '–' : v * 24 < 1 ? 'menos de 1 h' : v < 1 ? `${fmtNum(v * 24, 0)} h` : `${fmtNum(v, 1)} dias`);
 
@@ -46,7 +43,7 @@ function Ranking({ itens, cor = VERDE, valor = (x) => R(x.valor), extra, vazio =
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       {itens.map((x) => (
-        <div key={x.chave} title={`${x.nome}: ${R(x.valor)} · ${x.n} pedido(s)${x.pct != null ? ` · ${pctTxt(x.pct)} do total` : ''}${x.tipos ? ` · ${dicaTipos(x)}` : ''}`}>
+        <div key={x.chave} title={`${x.nome}: ${R(x.valor)} · ${x.n} pedido(s)${x.pct != null ? ` · ${pctTxt(x.pct)} do total` : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13, marginBottom: 3 }}>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.nome}</span>
             <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{valor(x)}{extra ? <span style={{ fontWeight: 400, color: COR.suave }}> · {extra(x)}</span> : null}</span>
@@ -213,7 +210,7 @@ export default function Indicadores() {
               <tbody>
                 {fora.lista.map((p) => (
                   <tr key={p.id}>
-                    <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{pc(p.numero)}<div style={{ fontSize: 11, fontWeight: 400, color: COR.suave }}>{TIPO_NOME[p.tipo] || '–'}</div></td>
+                    <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{pc(p.numero)}</td>
                     <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{p.nota_emissao ? fmtData(p.nota_emissao) : '–'}{p.nota_numero && <div style={{ fontSize: 11, color: COR.suave }}>NF {p.nota_numero}</div>}</td>
                     <td style={s.td}>{p.responsavel || '–'}</td>
                     <td style={s.td}>{p.lancado_por || '–'}<div style={{ fontSize: 11, color: COR.suave }}>em {fmtData(p.lancado_em)}</div></td>
@@ -268,7 +265,7 @@ export default function Indicadores() {
       </div>
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
-        <Painel titulo="Maiores fornecedores" subtitulo={`Os 5 maiores somam ${pctTxt(d.concentracao_top5)} do valor · pedidos por tipo: Estoque, Aplicação direta e Serviço`} semRolagem>
+        <Painel titulo="Maiores fornecedores" subtitulo={`Os 5 maiores somam ${pctTxt(d.concentracao_top5)} do valor`} semRolagem>
           <Ranking itens={d.fornecedores} extra={(x) => `${pctTxt(x.pct)} · ${pedidosTxt(x)}`} />
         </Painel>
         <Painel titulo="Por comprador" subtitulo="Pedidos do fluxo gerados por cada comprador.">
@@ -292,7 +289,7 @@ export default function Indicadores() {
       </div>
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
-        <Painel titulo="Máquinas e equipamentos com mais compra" subtitulo="Aplicação direta e Serviço. Estoque não entra: a máquina ali é só referência da compra." semRolagem>
+        <Painel titulo="Máquinas e equipamentos com mais compra" subtitulo="Compras de Estoque não entram: nelas a máquina é só referência." semRolagem>
           <Ranking itens={d.maquinas} extra={pedidosTxt} vazio="Nenhuma compra ligada a máquina no período." />
         </Painel>
         <Painel titulo="Por categoria" semRolagem>
