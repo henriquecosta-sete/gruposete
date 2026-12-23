@@ -75,6 +75,16 @@ const fmtQtd = (v) => (v == null ? '–' : Number(v).toLocaleString('pt-BR', { m
 /** Valor unitário: 2 casas; abaixo de R$ 1, 4 casas. */
 const fmtUnit = (v) => (v == null ? '–' : fmtMoeda(v, 'R$', { casas: Math.abs(v) < 1 && v !== 0 ? 4 : 2 }));
 
+/** Soma a quantidade dos produtos por unidade, da maior para a menor: [{ unidade, quantidade }]. */
+function quantidadePorUnidade(produtos) {
+  const m = new Map();
+  for (const p of produtos || []) {
+    const un = String(p.unidade || '').trim().toUpperCase();
+    m.set(un, (m.get(un) || 0) + (Number(p.quantidade) || 0));
+  }
+  return [...m.entries()].map(([unidade, quantidade]) => ({ unidade, quantidade })).sort((a, b) => b.quantidade - a.quantidade);
+}
+
 export default function Compras() {
   const sync = useSincronizacao();
   const [filtros, setFiltros] = useState(null);
@@ -355,7 +365,10 @@ export default function Compras() {
                 <tr>
                   <td style={totalTd} colSpan={3}>Total <span style={{ ...s.aviso, fontWeight: 500 }}>· {fmtNum(dados.produtos.length, 0)} produtos</span></td>
                   <td style={{ ...totalTd, ...s.num }}>{fmtNum(t.notas, 0)}</td>
-                  <td style={totalTd} />
+                  <td style={{ ...totalTd, ...s.num, whiteSpace: 'nowrap' }}>
+                    {/* quantidade total somada por unidade (não se soma kg com litro) */}
+                    {quantidadePorUnidade(dados.produtos).map((x) => <div key={x.unidade}>{fmtQtd(x.quantidade)}{x.unidade ? <span style={{ ...s.aviso, fontWeight: 500 }}> {x.unidade}</span> : null}</div>)}
+                  </td>
                   <td style={totalTd} />
                   <td style={totalTd} />
                   <td style={{ ...totalTd, ...s.num, whiteSpace: 'nowrap' }}>{fmtMoeda(t.valor_total, 'R$')}</td>
