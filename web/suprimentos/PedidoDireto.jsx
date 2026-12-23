@@ -70,6 +70,53 @@ export function CampoResponsavel({ valor, aoMudar, setErro }) {
   );
 }
 
+/**
+ * Produto da SSCrop do item (obrigatório no pedido direto: a categoria do item vem dele). Procura por nome, código ou
+ * fabricante; escolhido, mostra o nome e a categoria com "Trocar".
+ */
+export function CampoProduto({ valor, aoMudar, sugestao = '' }) {
+  const [busca, setBusca] = useState(null); // null: fechado (mostra o escolhido)
+  const [achados, setAchados] = useState([]);
+  useEffect(() => {
+    const t0 = (busca || '').trim();
+    if (t0.length < 2) { setAchados([]); return undefined; }
+    const h = setTimeout(() => sup(`/itens?q=${encodeURIComponent(t0)}`).then((r) => setAchados(r.itens)).catch(() => setAchados([])), 250);
+    return () => clearTimeout(h);
+  }, [busca]);
+  if (valor && busca === null) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={valor.nome}>{valor.nome}</div>
+          <div style={{ fontSize: 11.5, color: COR.suave }}>{[valor.id, valor.categoria].filter(Boolean).join(' · ')}</div>
+        </div>
+        <button type="button" style={botaoPeq} onClick={() => setBusca('')}>Trocar</button>
+      </div>
+    );
+  }
+  const aberto = (busca || '').trim().length >= 2;
+  return (
+    <div style={{ position: 'relative', minWidth: 0 }}>
+      <input style={{ ...entrada, width: '100%', borderColor: valor ? COR.borda : '#e0a46a' }} autoFocus={busca !== null}
+        placeholder={sugestao ? `Produto da SSCrop (ex.: ${sugestao.slice(0, 30)})` : 'Procurar o produto da SSCrop'} value={busca || ''}
+        onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setBusca(null); if (e.key === 'Enter' && achados[0]) { e.preventDefault(); aoMudar(achados[0]); setBusca(null); } }} />
+      {aberto && (
+        <div style={{ position: 'absolute', zIndex: 30, left: 0, right: 0, top: 'calc(100% + 4px)', minWidth: 320, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 10, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 260, overflowY: 'auto' }}>
+          {!achados.length && <div style={{ padding: 10, ...s.aviso }}>Nada no cadastro da SSCrop. Cadastrou agora? Use “Atualizar produtos” no alto da tela.</div>}
+          {achados.map((it) => (
+            <button key={it.id} type="button" onClick={() => { aoMudar(it); setBusca(null); }}
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', borderBottom: `1px solid ${COR.linha}`, background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: COR.texto }}>
+              {it.nome}{it.fabricante ? <span style={{ color: COR.suave }}> · {it.fabricante}</span> : null}
+              <div style={{ fontSize: 11.5, color: COR.suave }}>{[it.id, it.categoria, it.unidade].filter(Boolean).join(' · ')}</div>
+            </button>
+          ))}
+        </div>
+      )}
+      {valor && busca !== null && <button type="button" style={{ ...botaoPeq, marginTop: 4 }} onClick={() => setBusca(null)}>Manter {valor.nome.slice(0, 24)}</button>}
+    </div>
+  );
+}
+
 /** Destino da compra (como na solicitação): estoque com o ponto de estoque, ou aplicação direta na máquina. */
 const pontoPadrao = (cad) => (cad?.pontos_estoque || []).find((x) => PONTO_PADRAO.test(String(x.nome).trim()))?.id || '';
 export function CamposDestino({ cadastros, valor, aoMudar }) {
@@ -106,7 +153,7 @@ const corpoDestino = (d) => ({ tipo: d.tipo, ponto_estoque_id: d.tipo === 'estoq
 const faltaDestino = (d) => (!d.tipo ? 'Escolha o destino: estoque ou aplicação direta.' : d.tipo === 'estoque' && !d.ponto_estoque_id ? 'Escolha o ponto de estoque.'
   : d.tipo === 'aplicacao' && !d.imob ? 'Escolha a máquina (imobilizado) onde será aplicado.' : '');
 
-const itemVazio = () => ({ descricao: '', quantidade: '1', unidade: 'UN', preco_unitario: '' });
+const itemVazio = () => ({ produto: null, quantidade: '1', unidade: '', preco_unitario: '' });
 const num = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.')) || 0;
 
 export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
@@ -116,6 +163,7 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
   const [nota, setNota] = useState(null);
   const [form, setForm] = useState({ responsavel_id: '', fazenda_id: '', observacao: '', fornecedor: '', documento: '' });
   const [itens, setItens] = useState([itemVazio()]);
+  const [produtosNota, setProdutosNota] = useState([]); // produto da SSCrop de cada linha da nota
   const [destino, setDestino] = useState(() => ({ tipo: 'estoque', ponto_estoque_id: pontoPadrao(cadastros), imob: null }));
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
@@ -133,11 +181,17 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
     if (!form.responsavel_id) { setErro('Escolha (ou cadastre) o responsável pela compra.'); return; }
     if (modo === 'nota' && !nota) { setErro('Escolha a nota fiscal, ou use "A nota ainda não chegou".'); return; }
     if (faltaDestino(destino)) { setErro(faltaDestino(destino)); return; }
+    const linhas = modo === 'nota' ? (nota.itens?.length ? nota.itens.length : 1) : 0;
+    const semNota = modo === 'nota' ? Array.from({ length: linhas }, (_, k) => produtosNota[k]).filter((x) => !x).length : 0;
+    const usados = itens.filter((i) => i.produto || num(i.preco_unitario) > 0);
+    const semDig = modo === 'digitar' ? usados.filter((i) => !i.produto).length : 0;
+    if (semNota || semDig) { setErro(`Escolha o produto da SSCrop em cada item (${semNota || semDig} sem produto).`); return; }
     setSalvando(true);
     try {
       const corpo = { responsavel_id: form.responsavel_id, fazenda_id: form.fazenda_id || null, observacao: form.observacao, ...corpoDestino(destino) };
-      const r = await postar('/pedidos-diretos', modo === 'nota' ? { ...corpo, nota_chave: nota.chave }
-        : { ...corpo, fornecedor: form.fornecedor, documento: form.documento, itens: itens.filter((i) => i.descricao.trim()) });
+      const r = await postar('/pedidos-diretos', modo === 'nota' ? { ...corpo, nota_chave: nota.chave, produtos: Array.from({ length: linhas }, (_, k) => produtosNota[k]?.id || null) }
+        : { ...corpo, fornecedor: form.fornecedor, documento: form.documento,
+          itens: usados.map((i) => ({ item_id: i.produto.id, descricao: i.produto.nome, unidade: i.unidade, quantidade: i.quantidade, preco_unitario: i.preco_unitario })) });
       aoCriar(r);
     } catch (x) { setErro(x.message); } finally { setSalvando(false); }
   };
@@ -171,7 +225,9 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
                     <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{fmtMoeda(n.valor_total, 'R$')}</td>
                     <td style={{ ...tdM, textAlign: 'right' }}>
                       {n.pedido ? <span style={{ fontSize: 12.5, color: COR.suave }}>já no {n.pedido}</span>
-                        : <button type="button" style={botaoPeq} onClick={async () => { try { setNota({ ...n, ...(await sup(`/notas/${encodeURIComponent(n.chave)}`)) }); } catch { setNota(n); } }}>Escolher</button>}
+                        : <button type="button" style={botaoPeq} onClick={async () => {
+                          try { const nn = { ...n, ...(await sup(`/notas/${encodeURIComponent(n.chave)}`)) }; setNota(nn); setProdutosNota((nn.itens || []).map((i) => i.produto || null)); }
+                          catch { setNota(n); setProdutosNota([]); } }}>Escolher</button>}
                     </td>
                   </tr>
                 ))}
@@ -188,15 +244,20 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
             <div style={{ fontWeight: 800 }}>{fmtMoeda(nota.valor_total, 'R$')} <button type="button" style={{ ...botaoPeq, marginLeft: 8 }} onClick={() => setNota(null)}>Trocar nota</button></div>
           </div>
           <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 2 }}>emitida em {fmtData(nota.emissao)}</div>
-          {nota.itens?.length > 0 && (
-            <table style={{ ...s.tabela, marginTop: 8, fontSize: 13 }}>
-              <tbody>
-                {nota.itens.map((i, k) => (
-                  <tr key={k}><td style={tdM}>{i.descricao}</td><td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, Number.isInteger(Number(i.quantidade)) ? 0 : 2)} {i.unidade}</td><td style={{ ...tdM, ...s.num }}>{fmtMoeda(i.valor_total, 'R$')}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <table style={{ ...s.tabela, marginTop: 8, fontSize: 13 }}>
+            <thead><tr><th style={s.th}>Item da nota</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th><th style={{ ...s.th, width: '40%' }}>Produto da SSCrop (obrigatório)</th></tr></thead>
+            <tbody>
+              {(nota.itens?.length ? nota.itens : [{ descricao: `Nota ${nota.numero || ''} de ${nota.fornecedor || ''}`, quantidade: 1, valor_total: nota.valor_total }]).map((i, k) => (
+                <tr key={k}>
+                  <td style={tdM}>{i.descricao}{i.codigo && <div style={{ fontSize: 11.5, color: COR.suave }}>cód. {i.codigo}</div>}</td>
+                  <td style={{ ...tdM, ...s.num, whiteSpace: 'nowrap' }}>{fmtNum(i.quantidade, Number.isInteger(Number(i.quantidade)) ? 0 : 2)} {i.unidade}</td>
+                  <td style={{ ...tdM, ...s.num, whiteSpace: 'nowrap' }}>{fmtMoeda(i.valor_total, 'R$')}</td>
+                  <td style={tdM}><CampoProduto valor={produtosNota[k]} sugestao={i.descricao} aoMudar={(pr) => setProdutosNota((l) => { const c = [...l]; c[k] = pr; return c; })} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {nota.itens?.some((i) => i.produto) && <div style={{ fontSize: 12, color: COR.suave, marginTop: 4 }}>Produtos sugeridos pelas notas anteriores deste fornecedor: confira.</div>}
         </div>
       )}
 
@@ -207,13 +268,13 @@ export default function JanelaPedidoDireto({ cadastros, aoFechar, aoCriar }) {
             <label style={rotulo}>CNPJ<input style={entrada} value={form.documento} onChange={(e) => mudar('documento', e.target.value)} /></label>
           </div>
           <table style={{ ...s.tabela, marginTop: 12 }}>
-            <thead><tr><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Un.</th><th style={{ ...s.th, textAlign: 'right' }}>Valor unitário (R$)</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th><th style={s.th} /></tr></thead>
+            <thead><tr><th style={s.th}>Produto da SSCrop</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={s.th}>Un.</th><th style={{ ...s.th, textAlign: 'right' }}>Valor unitário (R$)</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th><th style={s.th} /></tr></thead>
             <tbody>
               {itens.map((i, k) => {
                 const m = (c, v) => setItens((l) => l.map((x, j) => (j === k ? { ...x, [c]: v } : x)));
                 return (
                   <tr key={k}>
-                    <td style={tdM}><input style={{ ...entrada, width: '100%' }} value={i.descricao} onChange={(e) => m('descricao', e.target.value)} /></td>
+                    <td style={{ ...tdM, minWidth: 260 }}><CampoProduto valor={i.produto} aoMudar={(pr) => setItens((l) => l.map((x, j) => (j === k ? { ...x, produto: pr, unidade: x.unidade || pr.unidade || '' } : x)))} /></td>
                     <td style={tdM}><input style={{ ...entrada, width: 90, textAlign: 'right' }} inputMode="decimal" value={i.quantidade} onChange={(e) => m('quantidade', e.target.value)} /></td>
                     <td style={tdM}><input style={{ ...entrada, width: 70 }} value={i.unidade} onChange={(e) => m('unidade', e.target.value)} /></td>
                     <td style={tdM}><input style={{ ...entrada, width: 120, textAlign: 'right' }} inputMode="decimal" value={i.preco_unitario} onChange={(e) => m('preco_unitario', e.target.value)} /></td>
@@ -305,13 +366,25 @@ export function JanelaDetalheDireto({ id, cadastros, eu, aoFechar, aoMudar }) {
               </div>
             </div>
           )}
+          {d.pode_editar && d.itens.some((i) => !i.produto) && (
+            <div style={{ ...s.aviso, marginTop: 12, color: '#9a5800' }}>⚠ {d.itens.filter((i) => !i.produto).length} item(ns) sem o produto da SSCrop: escolha abaixo (a categoria do item no Painel de compras vem dele).</div>
+          )}
           <table style={{ ...s.tabela, marginTop: 14 }}>
-            <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={{ ...s.th, textAlign: 'right' }}>Valor unitário</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
+            <thead><tr><th style={s.th}>#</th><th style={s.th}>Item</th><th style={s.th}>Produto da SSCrop</th><th style={{ ...s.th, textAlign: 'right' }}>Quantidade</th><th style={{ ...s.th, textAlign: 'right' }}>Valor unitário</th><th style={{ ...s.th, textAlign: 'right' }}>Total</th></tr></thead>
             <tbody>
               {d.itens.map((i, k) => (
                 <tr key={k}>
                   <td style={tdM}>{k + 1}</td>
                   <td style={tdM}>{i.codigo && <div style={{ fontSize: 12, color: COR.suave }}>{i.codigo}</div>}<b>{i.descricao}</b></td>
+                  <td style={{ ...tdM, minWidth: 220 }}>
+                    {d.pode_editar ? (
+                      <CampoProduto valor={i.produto} sugestao={i.descricao} aoMudar={async (pr) => {
+                        setErro('');
+                        try { await postar(`/pedidos/${id}/produtos`, { itens: [{ ordem: i.ordem, item_id: pr.id }] }); carregar(); aoMudar?.(); } catch (x) { setErro(x.message); }
+                      }} />
+                    ) : i.produto ? <span style={{ fontSize: 13 }}>{i.produto.nome}<div style={{ fontSize: 11.5, color: COR.suave }}>{i.produto.categoria || ''}</div></span>
+                      : <span style={{ color: COR.suave }}>–</span>}
+                  </td>
                   <td style={{ ...tdM, ...s.num }}>{fmtNum(i.quantidade, Number.isInteger(Number(i.quantidade)) ? 0 : 2)} {i.unidade}</td>
                   <td style={{ ...tdM, ...s.num }}>{fmtMoeda(i.preco_unitario, 'R$')}</td>
                   <td style={{ ...tdM, ...s.num, fontWeight: 700 }}>{fmtMoeda(Number(i.quantidade) * Number(i.preco_unitario), 'R$')}</td>

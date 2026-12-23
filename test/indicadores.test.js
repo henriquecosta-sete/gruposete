@@ -51,6 +51,14 @@ test('painel de compras: fora dos compradores, economia, concorrência, ciclo, p
   assert.deepEqual(e3.itens_acima.map((x) => [x.item, x.fornecedor, x.preco, x.menor_preco, x.menor_fornecedor, x.diferenca]),
     [['FILTRO DE AR', 'Forn 1', 13, 12, 'Forn Barato', 10]]);
   assert.equal(r.concorrencia.tres.n, 1);
+  // regra de concorrência: padrão 3 propostas sempre; parametrizada por mínimo e valor a partir do qual vale
+  assert.deepEqual([r.concorrencia.regra.minimo, r.concorrencia.regra.sujeitos, r.concorrencia.regra.conformes, r.concorrencia.regra.pct_valor, r.concorrencia.regra.fora.length], [3, 1, 1, 100, 0]);
+  const per = { periodo: { de: '2026-12-01', ate: '2026-12-31' } };
+  const r4 = I.montarIndicadores(dados(), { ...per, regra: { minimo: 4, a_partir_de: 0 } }).concorrencia.regra;
+  assert.deepEqual([r4.conformes, r4.pct_valor, r4.fora.map((p) => [p.numero, p.propostas, p.valor])], [0, 0, [[1, 3, 100]]]);
+  const r5 = I.montarIndicadores(dados(), { ...per, regra: { minimo: 4, a_partir_de: 150 } }).concorrencia.regra;
+  assert.deepEqual([r5.sujeitos, r5.dispensados, r5.valor_dispensado, r5.fora.length, r5.pct_valor], [0, 1, 100, 0, null]);
+  assert.deepEqual(I.regraConcorrencia({ minimo: 'x', a_partir_de: -1 }), { minimo: 3, a_partir_de: 0 });
   assert.equal(r.ciclo.pedido.mediana, 4); // enviada 01/12 → pedido aprovado 05/12
   assert.equal(r.ciclo.etapas.find((e) => e.chave === 'entrega').mediana, 1);
   assert.deepEqual([r.entrega.com_prazo, r.entrega.no_prazo, r.entrega.pct], [1, 1, 100]);

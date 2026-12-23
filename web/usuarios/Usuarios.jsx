@@ -243,6 +243,43 @@ function Distribuicao() {
   );
 }
 
+/** Regra de concorrência: quantas propostas a cotação precisa ter e a partir de qual valor do pedido (abaixo: dispensado). */
+function RegraConcorrencia() {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState('');
+  const [ok, setOk] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  useEffect(() => { sup('/regra-concorrencia').then((x) => setD({ minimo: String(x.minimo), a_partir_de: String(x.a_partir_de) })).catch((e) => setErro(e.message)); }, []);
+  if (!d) return <Painel>{erro ? <div style={s.erro}>{erro}</div> : 'Carregando…'}</Painel>;
+  const bruto = String(d.a_partir_de).trim();
+  const valor = Number(bruto.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(bruto) ? bruto.replace(/\./g, '').replace(',', '.') : bruto) || 0; // 5.000,00, 5.000 ou 5000
+  const salvar = async () => {
+    setErro(''); setOk(''); setSalvando(true);
+    try {
+      await postar('/regra-concorrencia', { minimo: Number(d.minimo), a_partir_de: valor });
+      setOk('Regra salva. O Painel de compras já mede por ela.');
+    } catch (x) { setErro(x.message); } finally { setSalvando(false); }
+  };
+  return (
+    <Painel titulo="Regra de concorrência" subtitulo="Quantas propostas a cotação precisa ter. Para não cotar várias vezes compras pequenas, a regra vale só a partir de um valor do pedido; abaixo dele o pedido fica dispensado. O Painel de compras mede por esta regra.">
+      {erro && <div style={s.erro}>{erro}</div>}
+      {ok && <div style={{ ...s.erro, background: COR.verdeClaro, color: COR.verdeForte }}>{ok}</div>}
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label style={rotulo}>Mínimo de propostas
+          <input style={{ ...entrada, width: 120 }} type="number" min="1" max="10" step="1" value={d.minimo} onChange={(e) => setD({ ...d, minimo: e.target.value })} />
+        </label>
+        <label style={rotulo}>Vale para pedidos a partir de (R$)
+          <input style={{ ...entrada, width: 180 }} inputMode="decimal" value={d.a_partir_de} onChange={(e) => setD({ ...d, a_partir_de: e.target.value })} placeholder="0" />
+        </label>
+        <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Salvando…' : 'Salvar regra'}</button>
+      </div>
+      <div style={{ ...s.aviso, marginTop: 10 }}>
+        {valor > 0 ? `Pedidos de ${fmtMoeda(valor)} para cima precisam de ${d.minimo || '–'} ou mais propostas; abaixo disso, dispensados.` : `Todos os pedidos precisam de ${d.minimo || '–'} ou mais propostas (R$ 0: a regra vale sempre).`}
+      </div>
+    </Painel>
+  );
+}
+
 export default function Usuarios() {
   const [sessao, setSessao] = useState(null);
   const [erro, setErro] = useState('');
@@ -260,7 +297,7 @@ export default function Usuarios() {
       {!sessao ? (erro ? <div style={s.erro}>{erro}</div> : 'Carregando…')
         : !eu ? <Entrar configurar={sessao.configurar} aoEntrar={carregarSessao} titulo="Entre como administrador" />
           : !eu.papeis.includes('admin') ? <div style={s.erro}>Só o administrador cadastra usuários.</div>
-            : <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}><CadastroEPerfis eu={eu} /><Distribuicao /></div>}
+            : <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}><CadastroEPerfis eu={eu} /><Distribuicao /><RegraConcorrencia /></div>}
     </div>
   );
 }

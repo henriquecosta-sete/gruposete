@@ -294,6 +294,17 @@ function parecenca(a, b) {
   return (2 * soma) / (A.length + B.length);
 }
 /**
+ * Pedido direto: o produto da SSCrop de cada linha da nota, pelo de-para já feito com este fornecedor (código dele ou,
+ * sem código, a descrição igual). → [item_id | null] na ordem das linhas.
+ */
+function produtosPeloDepara(linhas, depara = []) {
+  return linhas.map((l) => {
+    const d = depara.find((x) => x.item_id && (x.codigo_fornecedor && l.codigo ? normCod(x.codigo_fornecedor) === normCod(l.codigo)
+      : !x.codigo_fornecedor && normTxt(x.descricao_fornecedor) === normTxt(l.descricao)));
+    return d ? Number(d.item_id) : null;
+  });
+}
+/**
  * Liga cada item da solicitação a uma linha da cotação do fornecedor. Ordem de confiança: o de-para salvo do
  * fornecedor, o código (o número de peça na descrição, no código ou na observação do nosso item) e a descrição.
  * nossos: [{ ordem, item_id, codigo, descricao, observacao, quantidade, unidade }]; linhas: [{ codigo, descricao,
@@ -611,4 +622,4 @@ function ordensRecusadas(v) {
   return [...new Set(lista.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
 }
 
-module.exports = { ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, conteudoEmbalagem, fatorEmbalagem, fatoresEmbalagem, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, PRIORIDADES_ESCOLHA, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, extrasProposta, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };
+module.exports = { produtosPeloDepara, ordensRecusadas, ACOES, RECURSOS, RECURSOS_SUPRIMENTOS, TODAS_PERMISSOES, PERFIS_PADRAO, permissoesDe, pode, permissoesValidas, semLimite, superiorAtivo, proximoAprovador, cadeiaAprovacao, cicloSuperior, podeAprovarSolicitacao, podeAprovarPedidoAgora, MOTIVOS_REPROVACAO, veSuprimentos, chaveFornecedor, parecenca, vincularItens, conteudoEmbalagem, fatorEmbalagem, fatoresEmbalagem, normTxt, normCod, MODOS_DISTRIBUICAO, compradorPode, compradorPorCategoria, acaoPara, descreverDispositivo, pareceAutomatico, DIVERGENCIAS, saldosPedido, situacaoLogistica, GENERICAS, palavrasNome, PAPEIS, PAPEIS_SUPRIMENTOS, PRIORIDADES, PRIORIDADES_ESCOLHA, TIPOS, ETAPAS, papeisDe, tem, etapaDe, montarMapa, extrasProposta, agruparEscolhas, podeAprovarPedido, sugerirNotas, numeroFmt, arred };

@@ -172,6 +172,43 @@ function AcimaDoMenor({ ec }) {
   );
 }
 
+/** Pedidos do fluxo que ficaram abaixo do mínimo de propostas da regra (clique abre a lista); dispensados pelo valor à parte. */
+function ForaDaRegra({ rg }) {
+  const [aberto, setAberto] = useState(false);
+  const linha = { fontSize: 12, color: COR.suave, marginTop: 12 };
+  return (
+    <>
+      {rg.fora.length > 0 ? (
+        <button type="button" onClick={() => setAberto(true)} title="Clique para ver os pedidos"
+          style={{ ...linha, border: 'none', background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', display: 'block' }}>
+          <span style={{ display: 'inline-block', width: 14, fontSize: 11 }}>▸</span>
+          <strong style={{ color: COR.texto }}>{rg.fora.length}</strong> pedido(s) com menos de {rg.minimo} propostas · <strong style={{ color: COR.texto }}>{R(rg.fora.reduce((t0, p) => t0 + p.valor, 0))}</strong>
+        </button>
+      ) : rg.sujeitos > 0 && <div style={linha}>✓ Todos os pedidos dentro da regra.</div>}
+      {rg.dispensados > 0 && <div style={{ ...linha, marginTop: 4 }}>{rg.dispensados} pedido(s) abaixo de {R(rg.a_partir_de)} dispensados da regra ({R(rg.valor_dispensado)}).</div>}
+      {aberto && (
+        <Janela titulo={`Pedidos com menos de ${rg.minimo} propostas`} largura={820} aoFechar={() => setAberto(false)}
+          subtitulo={`Regra: ${rg.minimo} ou mais propostas${rg.a_partir_de > 0 ? ` nos pedidos de ${R(rg.a_partir_de)} para cima` : ''}.`}>
+          <table style={s.tabela}>
+            <thead><tr><th style={s.th}>Pedido</th><th style={s.th}>Fornecedor</th><th style={s.th}>Comprador</th><th style={{ ...s.th, ...s.num }}>Propostas</th><th style={{ ...s.th, ...s.num }}>Valor</th></tr></thead>
+            <tbody>
+              {rg.fora.map((p) => (
+                <tr key={p.id}>
+                  <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{pc(p.numero)}<div style={{ fontSize: 11, color: COR.suave, fontWeight: 400 }}>{fmtData(p.aprovado_em)}</div></td>
+                  <td style={s.td}>{p.fornecedor}</td>
+                  <td style={s.td}>{p.comprador || '–'}</td>
+                  <td style={{ ...s.td, ...s.num }}>{p.propostas}</td>
+                  <td style={{ ...s.td, ...s.num, fontWeight: 700, whiteSpace: 'nowrap' }}>{fmtMoeda(p.valor)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Janela>
+      )}
+    </>
+  );
+}
+
 /** Dentro de uma categoria: os fornecedores; clique num fornecedor para ver os itens comprados dele. */
 function FornecedoresDaCategoria({ categoria }) {
   const [aberto, setAberto] = useState(null);
@@ -315,6 +352,7 @@ export default function Indicadores() {
   if (!d) return <div>{filtros}<div style={s.aviso}>Carregando…</div></div>;
 
   const { resumo: r, fora, concorrencia: cc, economia: ec } = d;
+  const rg = cc.regra;
   const acima = fora.pct_valor != null && fora.pct_valor > fora.referencia;
   return (
     <div>
@@ -366,8 +404,10 @@ export default function Indicadores() {
         <Numero titulo="Valor comprado" valor={R(r.valor)} apoio={`${r.pedidos} pedido(s) · média ${R(r.ticket)} · ${r.fornecedores} fornecedor(es)`} />
         <Numero titulo="Economia negociada" valor={R(ec.valor)} apoio={`${pctTxt(ec.pct)} abaixo da média das propostas · ${ec.itens} item(ns)`}
           ajuda="Em cada item escolhido no mapa: média das propostas recebidas menos o preço escolhido, vezes a quantidade (só itens com 2+ propostas)." />
-        <Numero titulo="Compra com concorrência" valor={pctTxt(cc.tres.pct_valor != null && cc.duas.pct_valor != null ? cc.tres.pct_valor + cc.duas.pct_valor : null)}
-          apoio={`do valor com 2+ propostas · média ${fmtNum(cc.media_propostas, 1)} por cotação`} />
+        <Numero titulo="Compra com concorrência" valor={pctTxt(rg.pct_valor)}
+          apoio={`do valor com ${rg.minimo}+ propostas${rg.a_partir_de > 0 ? ` (pedidos de ${R(rg.a_partir_de)} para cima)` : ''} · média ${fmtNum(cc.media_propostas, 1)} por cotação`}
+          alerta={rg.sujeitos ? (rg.fora.length ? { icone: '▲', texto: `${rg.fora.length} pedido(s) com menos de ${rg.minimo} propostas`, cor: '#b45309' } : { icone: '✓', texto: 'todos dentro da regra', cor: VERDE }) : null}
+          ajuda="Regra de concorrência (Usuários › Regra de concorrência): mínimo de propostas e o valor do pedido a partir do qual vale." />
         <Numero titulo="Solicitação → pedido aprovado" valor={diasTxt(d.ciclo.pedido.mediana)} apoio={`mediana · ${d.ciclo.pedido.n} pedido(s) do fluxo`} />
         <Numero titulo="Entrega no prazo" valor={pctTxt(d.entrega.pct)} apoio={`${d.entrega.no_prazo} de ${d.entrega.com_prazo} com prazo informado`}
           alerta={d.entrega.atrasados.length ? { icone: '⚠', texto: `${d.entrega.atrasados.length} pedido(s) atrasado(s) sem chegar`, cor: COR.vermelho } : null} />
@@ -384,7 +424,7 @@ export default function Indicadores() {
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
         <Painel titulo="Concorrência nas compras" semRolagem
-          subtitulo={`${pctTxt((cc.tres.pct_valor || 0) + (cc.duas.pct_valor || 0))} do valor comprado teve 2 ou mais propostas. Cada linha: quantas propostas o comprador recebeu na cotação daquele pedido.`}>
+          subtitulo={`Regra: ${rg.minimo} ou mais propostas${rg.a_partir_de > 0 ? ` nos pedidos de ${R(rg.a_partir_de)} para cima` : ''}. Cada linha: quantas propostas o comprador recebeu na cotação daquele pedido.`}>
           {(() => {
             const linhas = [
               ['3 ou mais propostas', cc.tres, VERDE], ['2 propostas', cc.duas, '#8fc97a'], ['1 proposta', cc.uma, '#c9d3cb'],
@@ -413,6 +453,7 @@ export default function Indicadores() {
                     </div>
                   ))}
                 </div>
+                <ForaDaRegra rg={rg} />
               </div>
             );
           })()}

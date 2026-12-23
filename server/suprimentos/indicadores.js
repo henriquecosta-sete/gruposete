@@ -18,6 +18,16 @@ const DIA = 86400000;
 const APROVADOS = ['aprovado', 'faturado'];
 /** Referência de mercado para compra fora do canal (pedidos fora do fluxo) — guias de indicadores citam até 5%. */
 const REFERENCIA_FORA = 5;
+/**
+ * Regra de concorrência (Usuários › Regra de concorrência; sup_config): mínimo de propostas na cotação e o valor do pedido
+ * a partir do qual ela vale. Abaixo do valor o pedido fica dispensado (ex.: não cotar 3 vezes uma compra de R$ 100).
+ */
+const REGRA_CONCORRENCIA = { minimo: 3, a_partir_de: 0 };
+function regraConcorrencia(x = {}) {
+  const m = Math.round(Number(x.minimo));
+  const v = Number(x.a_partir_de);
+  return { minimo: m >= 1 && m <= 10 ? m : REGRA_CONCORRENCIA.minimo, a_partir_de: v >= 0 && Number.isFinite(v) ? v : REGRA_CONCORRENCIA.a_partir_de };
+}
 
 const num = (v) => (v == null || v === '' ? 0 : Number(v) || 0);
 const arred = (v, c = 2) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** c) / 10 ** c);
@@ -173,7 +183,8 @@ function categoriasDosItens(aprovados, itens) {
 /**
  * Monta o painel. opcoes: { periodo: { de, ate }, fazendaId, hoje: Date }.
  */
-function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje = new Date() } = {}) {
+function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje = new Date(), regra: regraDada } = {}) {
+  const regra = regraConcorrencia(regraDada);
   const daFazenda = (x) => !fazendaId || String(x.fazenda_id) === String(fazendaId);
   const todos = (d.pedidos || []).filter(daFazenda).map((p) => ({ ...p, direto: Number(p.direto) === 1, valor: valorDe(p) }));
   const solicitacoes = (d.solicitacoes || []).filter(daFazenda);
@@ -213,6 +224,11 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
     const f = n >= 3 ? faixas.tres : n === 2 ? faixas.duas : faixas.uma;
     f.n += 1; f.valor += p.valor;
   }
+  // pela regra: pedido do fluxo a partir do valor precisa do mínimo de propostas; abaixo dele, dispensado
+  const sujeitos = fluxo.filter((p) => p.valor >= regra.a_partir_de - 1e-9);
+  const conformes = sujeitos.filter((p) => (ctx.respostas.get(p.cotacao_id) || 0) >= regra.minimo);
+  const foraDaRegra = sujeitos.filter((p) => (ctx.respostas.get(p.cotacao_id) || 0) < regra.minimo);
+  const soma = (l) => l.reduce((s0, p) => s0 + p.valor, 0);
 
   // --- economia negociada
   let economia = 0; let baseEconomia = 0; let itensEconomia = 0; let acimaMenor = 0;
@@ -313,6 +329,14 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
       uma: { ...faixas.uma, valor: arred(faixas.uma.valor), pct_valor: pct(faixas.uma.valor, valorTotal) },
       duas: { ...faixas.duas, valor: arred(faixas.duas.valor), pct_valor: pct(faixas.duas.valor, valorTotal) },
       tres: { ...faixas.tres, valor: arred(faixas.tres.valor), pct_valor: pct(faixas.tres.valor, valorTotal) },
+      regra: {
+        minimo: regra.minimo, a_partir_de: regra.a_partir_de,
+        sujeitos: sujeitos.length, valor_sujeito: arred(soma(sujeitos)),
+        conformes: conformes.length, valor_conforme: arred(soma(conformes)), pct_valor: pct(soma(conformes), soma(sujeitos)), pct_n: pct(conformes.length, sujeitos.length),
+        dispensados: fluxo.length - sujeitos.length, valor_dispensado: arred(soma(fluxo) - soma(sujeitos)),
+        fora: foraDaRegra.sort((a, b) => b.valor - a.valor).map((p) => ({ id: p.id, numero: p.numero, fornecedor: p.fornecedor, valor: arred(p.valor),
+          propostas: ctx.respostas.get(p.cotacao_id) || 0, comprador: p.lancado_por || null, aprovado_em: p.aprovado_em })),
+      },
     },
     economia: { valor: arred(economia), base: arred(baseEconomia), pct: pct(economia, baseEconomia), itens: itensEconomia, acima_menor: acimaMenor,
       itens_acima: itensAcima.sort((a, b) => b.diferenca - a.diferenca) },
@@ -339,4 +363,4 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
   };
 }
 
-module.exports = { carregarDados, montarIndicadores, periodo, REFERENCIA_FORA };
+module.exports = { carregarDados, montarIndicadores, periodo, regraConcorrencia, REFERENCIA_FORA, REGRA_CONCORRENCIA };

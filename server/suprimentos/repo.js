@@ -193,6 +193,15 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
         AND (LOWER(t.nome) LIKE ? OR CAST(t.id AS ${dialeto === 'postgres' ? 'VARCHAR(20)' : 'CHAR(20)'}) = ? OR LOWER(COALESCE(t.fabricante, '')) LIKE ?)
       ORDER BY t.nome LIMIT ${Number(limite) || 40}`, [t, String(texto).trim(), t]);
   };
+  /** Produtos da SSCrop pelo id (itens, não categorias; inclusive os de Serviços): Map(id → { id, nome, categoria, unidade }). */
+  const produtos = async (ids) => {
+    const lista = [...new Set(ids.filter(Boolean).map(Number).filter(Number.isFinite))];
+    if (!lista.length) return new Map();
+    const r = await q(`SELECT t.id, t.nome, c.nome AS categoria, un.sigla AS unidade FROM sscrop_tipos_despesa t
+      LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id LEFT JOIN sscrop_unidades un ON un.id = t.unidade_id
+      WHERE t.excluido_em IS NULL AND t.e_categoria = 0 AND t.id IN (${lista.map(() => '?').join(', ')})`, lista);
+    return new Map(r.map((x) => [Number(x.id), { id: Number(x.id), nome: x.nome, categoria: x.categoria || null, unidade: x.unidade || null }]));
+  };
   /** Máquinas/imobilizado (tipos de despesa do grupo Máquinas): código, descrição, marca, chassi e ano. */
   const COLS_MAQ = 't.id, t.nome AS descricao, t.imobilizado AS codigo, t.marca, t.chassi, t.ano_fabricacao, t.tipo_maquina, t.controla_horimetro, t.ultimo_horimetro, t.ativo';
   const maquinas = (texto = '', limite = 500) => {
@@ -378,6 +387,8 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
       return id;
     },
     atualizar: (id, p) => atualizar('sup_pedidos', id, p),
+    /** Liga o item do pedido ao produto da SSCrop. */
+    ligarProduto: (pedidoId, ordem, itemId) => q('UPDATE sup_pedido_itens SET item_id = ? WHERE pedido_id = ? AND ordem = ?', [itemId, pedidoId, ordem]),
     /** Pedidos diretos (compra feita fora do fluxo), com o responsável pela compra, quem lançou e a nota. */
     diretos: ({ todos = false } = {}) => q(`SELECT p.id, p.numero, p.solicitacao_id, p.fornecedor, p.documento, p.moeda, p.valor_total, p.valor_brl, p.status, p.aprovado_em, p.nota_chave, p.nota_em,
         p.direto, p.responsavel_id, p.fazenda_id, p.observacao, p.motivo, p.aprovado_por, r.nome AS responsavel, a.nome AS aprovador,
@@ -530,7 +541,7 @@ function criarRepoSuprimentos({ query, dialeto = 'postgres' }) {
     return r[0] || null;
   }
 
-  return { q, perfis, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, servicosSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota, historicoFretes, cidadeFornecedor };
+  return { q, produtos, perfis, usuarios, sessoes, senhaReset, aprovacaoEmail, config, depara, distribuicao, proximoNumero, itensSscrop, servicosSscrop, maquinas, maquina, cadastros, dolarPtax, faturamento, fornecedoresConhecidos, solicitacoes, cotacoes, pedidos, responsaveis, buscarNotas, recebimentos, envios, anexos, historico, notasCandidatas, nota, historicoFretes, cidadeFornecedor };
 }
 
 module.exports = { criarRepoSuprimentos };

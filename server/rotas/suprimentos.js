@@ -391,8 +391,22 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     const data = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
     const per = Indicadores.periodo({ atalho: String(req.query.atalho || '90'), de: data(req.query.de), ate: data(req.query.ate) });
     const fazendaId = /^\d+$/.test(String(req.query.fazenda || '')) ? String(req.query.fazenda) : null;
-    res.json(Indicadores.montarIndicadores(await Indicadores.carregarDados(repo.q), { periodo: per, fazendaId }));
+    const [dados, regra] = await Promise.all([Indicadores.carregarDados(repo.q), regraConcorrencia()]);
+    res.json(Indicadores.montarIndicadores(dados, { periodo: per, fazendaId, regra }));
   }));
+  /** Regra de concorrência: mínimo de propostas na cotação e o valor do pedido a partir do qual ela vale (0: sempre). */
+  const regraConcorrencia = async () => Indicadores.regraConcorrencia({
+    minimo: (await repo.config.obter('concorrencia_minimo')) ?? undefined, a_partir_de: (await repo.config.obter('concorrencia_a_partir_de')) ?? undefined });
+  router.get('/sup/regra-concorrencia', logado(async (req, res) => res.json({ ...(await regraConcorrencia()), padrao: Indicadores.REGRA_CONCORRENCIA }), 'admin'));
+  router.post('/sup/regra-concorrencia', logado(async (req, res) => {
+    const minimo = Number(req.body?.minimo);
+    const aPartir = Number(req.body?.a_partir_de);
+    if (!Number.isInteger(minimo) || minimo < 1 || minimo > 10) return res.status(400).json({ error: 'Mínimo de propostas: de 1 a 10.' });
+    if (!Number.isFinite(aPartir) || aPartir < 0) return res.status(400).json({ error: 'Valor a partir do qual a regra vale: R$ 0 ou mais.' });
+    await repo.config.gravar('concorrencia_minimo', minimo);
+    await repo.config.gravar('concorrencia_a_partir_de', Math.round(aPartir * 100) / 100);
+    return res.json({ ok: true, ...(await regraConcorrencia()) });
+  }, 'admin'));
   router.get('/sup/lista/pedidos/:id/itens', logado(async (req, res) => {
     const p = (await listaGeral(req.sup)).pedidos.find((x) => String(x.id) === String(req.params.id));
     if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
@@ -1857,7 +1871,11 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   /** A nota com os itens (para conferir antes de lançar o pedido direto). */
   router.get('/sup/notas/:chave', logado(async (req, res) => {
     const n = await repo.nota(String(req.params.chave));
-    return n ? res.json(n) : res.status(404).json({ error: 'Nota não encontrada.' });
+    if (!n) return res.status(404).json({ error: 'Nota não encontrada.' });
+    // produto da SSCrop de cada linha, pelo de-para já feito com este fornecedor (para conferir e trocar se preciso)
+    const ids = F.produtosPeloDepara(n.itens || [], await repo.depara.doFornecedor(F.chaveFornecedor({ documento: n.fornecedor_doc, nome: n.fornecedor })));
+    const prods = await repo.produtos(ids);
+    return res.json({ ...n, itens: (n.itens || []).map((i, k) => ({ ...i, produto: prods.get(ids[k]) || null })) });
   }, ['pedidos_aprovados.editar', 'pedido_direto.incluir']));
   /**
    * Cria o pedido direto: da nota escolhida (fornecedor, valor e itens vêm dela; fica faturado) ou digitado antes da
@@ -1898,14 +1916,29 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
       itens = (n.itens || []).map((i) => ({ codigo: txt(i.codigo, 40), descricao: txt(i.descricao) || 'Item da nota', unidade: txt(i.unidade, 20),
         quantidade: Number(i.quantidade) || 1, preco_unitario: Number(i.valor_unitario) || (Number(i.valor_total) || 0) / (Number(i.quantidade) || 1) }));
       if (!itens.length) itens = [{ descricao: `Nota ${n.numero || ''} de ${n.fornecedor || ''}`.trim(), quantidade: 1, preco_unitario: valor }];
+      // produto da SSCrop de cada linha da nota (obrigatório): a categoria do item vem dele
+      const escolhidos = Array.isArray(b.produtos) ? b.produtos : [];
+      const prods = await repo.produtos(escolhidos);
+      const faltam = itens.filter((_, k) => !prods.get(Number(escolhidos[k]))).length;
+      if (faltam) return res.status(400).json({ error: `Escolha o produto da SSCrop em cada item da nota (${faltam} sem produto).` });
+      itens = itens.map((i, k) => ({ ...i, item_id: Number(escolhidos[k]) }));
+      // lembra o de-para deste fornecedor (código/descrição dele → nosso produto) para a próxima nota
+      if (n.itens?.length) {
+        await repo.depara.gravar(F.chaveFornecedor({ documento: n.fornecedor_doc, nome: n.fornecedor }), itens.map((i) => ({ codigo_fornecedor: i.codigo || null,
+          descricao_fornecedor: i.descricao, item_id: i.item_id, descricao_item: prods.get(i.item_id).nome })));
+      }
       pedido = { ...base, fornecedor: n.fornecedor, documento: n.fornecedor_doc, valor_total: F.arred(valor), valor_brl: F.arred(valor), status: 'faturado',
         nota_chave: n.chave, nota_em: agoraIso };
     } else {
       const fornecedor = txt(b.fornecedor);
       if (!fornecedor) return res.status(400).json({ error: 'Escolha a nota fiscal ou informe o fornecedor.' });
-      itens = (Array.isArray(b.itens) ? b.itens : []).map((i) => ({ descricao: txt(i.descricao), unidade: txt(i.unidade, 20), quantidade: numBr(i.quantidade), preco_unitario: numBr(i.preco_unitario) }))
-        .filter((i) => i.descricao && i.quantidade > 0 && i.preco_unitario >= 0);
-      if (!itens.length) return res.status(400).json({ error: 'Informe pelo menos um item (descrição, quantidade e valor).' });
+      const brutos = Array.isArray(b.itens) ? b.itens : [];
+      const prods = await repo.produtos(brutos.map((i) => i && i.item_id));
+      itens = brutos.map((i) => { const pr = prods.get(Number(i.item_id)); return { item_id: pr ? pr.id : null, descricao: pr ? pr.nome : txt(i.descricao), unidade: txt(i.unidade, 20) || (pr && pr.unidade) || null, quantidade: numBr(i.quantidade), preco_unitario: numBr(i.preco_unitario) }; })
+        .filter((i) => (i.item_id || i.descricao) && i.quantidade > 0 && i.preco_unitario >= 0);
+      if (!itens.length) return res.status(400).json({ error: 'Informe pelo menos um item (produto, quantidade e valor).' });
+      const semProduto = itens.filter((i) => !i.item_id).length;
+      if (semProduto) return res.status(400).json({ error: `Escolha o produto da SSCrop em cada item (${semProduto} sem produto).` });
       const valor = itens.reduce((t, i) => t + i.quantidade * i.preco_unitario, 0);
       pedido = { ...base, fornecedor, documento: txt(b.documento, 20), valor_total: F.arred(valor), valor_brl: F.arred(valor), status: 'aprovado' };
     }
@@ -1942,7 +1975,9 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
   router.get('/sup/pedidos/:id/detalhe', logado(async (req, res) => {
     const p = (await diretosComRecebimento(true)).find((x) => x.id === req.params.id);
     if (!p) return res.status(404).json({ error: 'Pedido direto não encontrado.' });
-    const { itens, ...pedido } = p;
+    const { itens: its, ...pedido } = p;
+    const prods = await repo.produtos(its.map((i) => i.item_id));
+    const itens = its.map((i) => ({ ...i, produto: prods.get(Number(i.item_id)) || null }));
     const ativo = pedido.situacao !== 'cancelado';
     return res.json({ pedido, itens, divergencias: F.DIVERGENCIAS,
       pode_editar: ativo && (F.pode(req.sup, 'pedido_direto', 'editar') || F.pode(req.sup, 'pedido_direto', 'incluir')),
@@ -1958,6 +1993,21 @@ ${bloco('Aprovação', ap ? ap.nome : '', `<span class="ok">✓ Aprovado no sist
     const dest = await destinoDireto(b);
     if (dest.erro) return res.status(400).json({ error: dest.erro });
     await repo.pedidos.atualizar(p.id, { ...dest.dados, fazenda_id: b.fazenda_id ? Number(b.fazenda_id) || null : null });
+    return res.json({ ok: true });
+  }, ['pedido_direto.editar', 'pedido_direto.incluir']));
+  /** Liga os itens do pedido direto aos produtos da SSCrop (os lançados antes de o produto ser obrigatório). itens: [{ ordem, item_id }]. */
+  router.post('/sup/pedidos/:id/produtos', logado(async (req, res) => {
+    const p = await repo.pedidos.obter(req.params.id);
+    if (!p || !Number(p.direto)) return res.status(404).json({ error: 'Pedido direto não encontrado.' });
+    const lista = (Array.isArray(req.body?.itens) ? req.body.itens : []).map((x) => ({ ordem: Number(x.ordem), item_id: Number(x.item_id) })).filter((x) => x.ordem > 0 && x.item_id);
+    const itens = await repo.pedidos.itens(p.id);
+    const prods = await repo.produtos(lista.map((x) => x.item_id));
+    if (!lista.length || lista.some((x) => !prods.get(x.item_id) || !itens.some((i) => Number(i.ordem) === x.ordem))) return res.status(400).json({ error: 'Escolha um produto da SSCrop para o item.' });
+    for (const x of lista) await repo.pedidos.ligarProduto(p.id, x.ordem, x.item_id); // eslint-disable-line no-await-in-loop
+    await repo.depara.gravar(F.chaveFornecedor({ documento: p.documento, nome: p.fornecedor }), lista.map((x) => {
+      const i = itens.find((y) => Number(y.ordem) === x.ordem);
+      return { codigo_fornecedor: i.codigo || null, descricao_fornecedor: i.descricao, item_id: x.item_id, descricao_item: prods.get(x.item_id).nome };
+    }));
     return res.json({ ok: true });
   }, ['pedido_direto.editar', 'pedido_direto.incluir']));
   router.get('/sup/pedidos/:id/notas', logado(async (req, res) => {
