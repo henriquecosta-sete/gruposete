@@ -191,6 +191,34 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     const t = String(req.query.q || '').trim().slice(0, 60);
     res.json({ produtos: t.length < 2 ? [] : (await repo.auditoriaEstoqueProdutos(t)).map((x) => ({ ...x, id: Number(x.id) })) });
   }));
+  // pontos de estoque × fazenda: o vínculo que separa o estoque por fazenda (ver: quem vê a auditoria; mudar: quem classifica)
+  router.get('/auditoria/estoque/pontos', exigir(async (req, res) => {
+    const [pontos, fazendas, mapa] = await Promise.all([repo.auditoriaPontosEstoque(), repo.auditoriaFazendas(), repo.auditoriaPontoFazenda()]);
+    res.json({
+      pode_editar: Boolean(await podeClassificarAuditoria(req.sscropUsuario)),
+      fazendas: fazendas.map((f) => ({ id: String(f.id), nome: f.nome })),
+      pontos: pontos.filter((p) => ['I', 'F'].includes(String(p.usado_em || '').toUpperCase()))
+        .map((p) => ({ id: String(p.id), nome: p.nome, usado_em: String(p.usado_em).toUpperCase(), ativo: Number(p.ativo) !== 0, fazenda_id: mapa[String(p.id)] ? String(mapa[String(p.id)]) : null })),
+    });
+  }));
+  router.post('/auditoria/estoque/pontos', exigir(async (req, res) => {
+    if (!(await podeClassificarAuditoria(req.sscropUsuario))) return res.status(403).json({ error: 'Sem permissão para mudar o vínculo dos pontos de estoque.' });
+    const lista = Array.isArray(req.body?.pontos) ? req.body.pontos : null;
+    if (!lista) return res.status(400).json({ error: 'Mande a lista dos pontos.' });
+    const [pontos, fazendas] = await Promise.all([repo.auditoriaPontosEstoque(), repo.auditoriaFazendas()]);
+    const idsPontos = new Set(pontos.map((p) => String(p.id)));
+    const idsFaz = new Set(fazendas.map((f) => String(f.id)));
+    const mapa = {};
+    for (const x of lista) {
+      const pt = String(x?.id ?? '');
+      const f = x?.fazenda_id == null || x.fazenda_id === '' ? null : String(x.fazenda_id);
+      if (!idsPontos.has(pt)) return res.status(400).json({ error: `Ponto de estoque ${pt} não encontrado.` });
+      if (f && !idsFaz.has(f)) return res.status(400).json({ error: `Fazenda ${f} não encontrada.` });
+      if (f) mapa[pt] = f;
+    }
+    await repo.salvarAuditoriaPontoFazenda(mapa);
+    res.json({ ok: true, vinculados: Object.keys(mapa).length });
+  }));
   // o que vem da SSCrop fica 10 min em memória por insumo (a consulta leva de 15 s a alguns minutos); ?atualizar=1 busca de novo
   const cacheSscrop = new Map();
   router.get('/auditoria/estoque', exigir(async (req, res) => {
@@ -212,9 +240,11 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
       doSscrop = { em: Date.now(), dados: await Estoque.buscarNaSscrop(api, produto, { desde }) };
       cacheSscrop.set(chave, doSscrop);
     }
-    const [compras, recebimentos, pontos] = await Promise.all([repo.auditoriaEstoqueCompras(id), repo.auditoriaEstoqueRecebimentos(id), repo.auditoriaPontosEstoque()]);
-    const r = Estoque.montarCruzamento({ produto: { ...produto, id: Number(produto.id) }, ...doSscrop.dados, compras, recebimentos, pontos },
-      { safra: s0 ? { id: String(s0.id), nome: s0.nome, de: s0.data_inicial, ate: s0.data_final } : null, hoje: new Date().toLocaleDateString('sv-SE') });
+    const [compras, recebimentos, pontos, fazendas, pontoFazenda] = await Promise.all([repo.auditoriaEstoqueCompras(id), repo.auditoriaEstoqueRecebimentos(id),
+      repo.auditoriaPontosEstoque(), repo.auditoriaFazendas(), repo.auditoriaPontoFazenda()]);
+    const r = Estoque.montarCruzamento({ produto: { ...produto, id: Number(produto.id) }, ...doSscrop.dados, compras, recebimentos, pontos, fazendas, pontoFazenda },
+      { safra: s0 ? { id: String(s0.id), nome: s0.nome, de: s0.data_inicial, ate: s0.data_final } : null,
+        fazenda: /^\d+$/.test(String(req.query.fazenda || '')) ? String(req.query.fazenda) : null, hoje: new Date().toLocaleDateString('sv-SE') });
     return res.json({ ...r, consultado_em: new Date(doSscrop.em).toISOString() });
   }));
 }

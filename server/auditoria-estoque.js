@@ -77,8 +77,14 @@ async function buscarNaSscrop(api, produto, { desde = null } = {}) {
  * Monta o cruzamento. d: { produto, estoque, aplicacoes, abastecimentos, outras, transferencias, compras, recebimentos, pontos,
  * desde }; desde (só combustível): os movimentos da SSCrop começam nessa data.
  * safra: { id, nome, de, ate } ou null (todo o histórico); hoje: 'AAAA-MM-DD'.
+ * fazenda (id): o estoque da SSCrop é um só (não separa por ponto de estoque); o portal vincula cada ponto a uma fazenda
+ * (d.pontoFazenda: { ponto_id: fazenda_id }, Auditoria › Pontos de estoque × fazenda) e monta o estoque da fazenda pelos
+ * movimentos nos pontos dela: recebimento, aplicação, abastecimento e outra movimentação pelo ponto; a compra de combustível
+ * (sem ponto) pela fazenda do lançamento; transferência entre fazendas vira saída de uma e entrada da outra. O estoque inicial
+ * do cadastro não tem ponto e fica fora da fazenda; com a busca a partir de uma data (combustível) o estoque do início da
+ * fazenda não é conhecido e o balanço mostra só o movimento do período. A conferência com a SSCrop continua do produto inteiro.
  */
-function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().slice(0, 10) } = {}) {
+function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().toISOString().slice(0, 10) } = {}) {
   const comb = eCombustivel(d.produto);
   const e0 = d.estoque || {};
   // o estoque de combustíveis não traz o saldo nem o recebido: a compra entra direto e o saldo é a conta
@@ -94,33 +100,33 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
   if (comb) {
     for (const c of d.compras || []) {
       movs.push({ tipo: 'recebimento', data: dataLimpa(c.data), quantidade: num(c.quantidade), sinal: 1, documento: [txt(c.doc_tipo), txt(c.doc_numero)].filter(Boolean).join(' '),
-        quem: txt(c.fornecedor), ponto: txt(c.fazenda), detalhe: c.safra ? `compra da ${c.safra}` : '', id: `c${c.id}` });
+        quem: txt(c.fornecedor), ponto: txt(c.fazenda), detalhe: c.safra ? `compra da ${c.safra}` : '', fazenda_lanc: c.fazenda_id == null ? null : String(c.fazenda_id), id: `c${c.id}` });
     }
   }
   for (const r of comb ? [] : d.recebimentos || []) {
     movs.push({ tipo: 'recebimento', data: dataLimpa(r.data), quantidade: num(r.quantidade), sinal: 1, documento: [txt(r.doc_tipo), txt(r.doc_numero)].filter(Boolean).join(' '),
-      quem: txt(r.fornecedor), ponto: txt(r.ponto_estoque), detalhe: r.safra ? `compra da ${r.safra}` : '', id: `r${r.id}` });
+      quem: txt(r.fornecedor), ponto: txt(r.ponto_estoque), detalhe: r.safra ? `compra da ${r.safra}` : '', ponto_id: r.ponto_estoque_id, id: `r${r.id}` });
   }
   const programadas = [];
   for (const a of d.aplicacoes || []) {
     const m = { tipo: 'aplicacao', data: dataLimpa(a.initial_date), quantidade: num(a.quantity), sinal: -1, documento: a.doc_number ? `OS ${txt(a.doc_number)}` : '',
       quem: [txt(a.farm_name), txt(a.agro_plot_name)].filter(Boolean).join(' · '), ponto: txt(a.stock_point_name), detalhe: [txt(a.crop_name), txt(a.service_type_name)].filter(Boolean).join(' · '),
-      safra_id: a.crop_id == null ? null : String(a.crop_id), safra_nome: txt(a.crop_name), area: num(a.area_applied), id: `a${a.id}-${a.agro_plot_id}` };
+      safra_id: a.crop_id == null ? null : String(a.crop_id), safra_nome: txt(a.crop_name), area: num(a.area_applied), ponto_id: a.stock_point_id, id: `a${a.id}-${a.agro_plot_id}` };
     if (a.done === false) programadas.push(m); else movs.push(m);
   }
   for (const f of d.abastecimentos || []) {
     movs.push({ tipo: 'aplicacao', data: dataLimpa(f.fuelling_date), quantidade: num(f.quantity), sinal: -1,
       documento: num(f.horimetre) ? `Horímetro ${num(f.horimetre).toLocaleString('pt-BR')}` : '', quem: txt(f.machine_name).replace(/\s*-\s*$/, ''),
-      ponto: txt(f.stock_point_name), detalhe: [txt(f.service_type_name), txt(f.farm_name), txt(f.person_name), txt(f.notes)].filter(Boolean).join(' · '), id: `f${f.id}` });
+      ponto: txt(f.stock_point_name), detalhe: [txt(f.service_type_name), txt(f.farm_name), txt(f.person_name), txt(f.notes)].filter(Boolean).join(' · '), ponto_id: f.stock_point_id, id: `f${f.id}` });
   }
   for (const o of d.outras || []) {
     const entra = o.move_type === 'input';
     movs.push({ tipo: entra ? 'outra_entrada' : 'outra_saida', data: dataLimpa(o.other_move_date), quantidade: num(o.quantity), sinal: entra ? 1 : -1,
-      documento: o.doc_number ? `Doc ${txt(o.doc_number)}` : '', quem: txt(o.person_name), ponto: txt(o.stock_point_name), detalhe: txt(o.notes), id: `o${o.id}` });
+      documento: o.doc_number ? `Doc ${txt(o.doc_number)}` : '', quem: txt(o.person_name), ponto: txt(o.stock_point_name), detalhe: txt(o.notes), ponto_id: o.stock_point_id, id: `o${o.id}` });
   }
   for (const t of d.transferencias || []) {
     movs.push({ tipo: 'transferencia', data: dataLimpa(t.transfer_date), quantidade: num(t.quantidade), sinal: 0, documento: t.doc_number ? `Doc ${txt(t.doc_number)}` : '',
-      quem: `${pontos.get(String(t.origin_id)) || t.origin_id} → ${pontos.get(String(t.destiny_id)) || t.destiny_id}`, ponto: '', detalhe: txt(t.notes), id: `t${t.id}-${t.item_id}` });
+      quem: `${pontos.get(String(t.origin_id)) || t.origin_id} → ${pontos.get(String(t.destiny_id)) || t.destiny_id}`, ponto: '', detalhe: txt(t.notes), origem_id: t.origin_id, destino_id: t.destiny_id, id: `t${t.id}-${t.item_id}` });
   }
   // busca a partir de uma data: os movimentos do portal (compras) também começam nela
   if (desde) movs = movs.filter((m) => m.data && m.data >= desde);
@@ -143,44 +149,84 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
   ];
   const tolerancia = (v) => Math.abs(v) > Math.max(0.01, Math.abs(num(est.stock)) * 1e-6);
 
+  // --- a fazenda de cada movimento, pelo ponto de estoque (vínculo do portal)
+  const pf = new Map(Object.entries(d.pontoFazenda || {}).map(([pt, f]) => [String(pt), String(f)]));
+  const nomeFaz = new Map((d.fazendas || []).map((f) => [String(f.id), txt(f.nome)]));
+  const fazDoPonto = (pt) => (pt == null ? null : pf.get(String(pt)) || null);
+  for (const m of [...movs, ...programadas]) {
+    if (m.tipo === 'transferencia') { m.faz_origem = fazDoPonto(m.origem_id); m.faz_destino = fazDoPonto(m.destino_id); }
+    else m.fazenda_id = m.ponto_id != null ? fazDoPonto(m.ponto_id) : m.fazenda_lanc || null;
+  }
+  const fz = fazenda ? String(fazenda) : null;
+  // os movimentos da fazenda; transferência entre fazendas: saída da origem, entrada no destino; dentro da fazenda: 0
+  const base = !fz ? movs : movs.flatMap((m) => {
+    if (m.tipo !== 'transferencia') return m.fazenda_id === fz ? [m] : [];
+    const sai = m.faz_origem === fz;
+    const entra = m.faz_destino === fz;
+    return sai || entra ? [{ ...m, sinal: sai && entra ? 0 : entra ? 1 : -1 }] : [];
+  });
+
   // --- a safra: estoque no início, o que entrou e saiu no período, o estoque no fim (e hoje)
   const de = safra?.de || null;
   const ate = safra?.ate || null;
-  const antes = movs.filter((m) => de && m.data && m.data < de);
-  const noPeriodo = movs.filter((m) => (!de || (m.data && m.data >= de)) && (!ate || (m.data && m.data <= ate)));
-  const depois = movs.filter((m) => ate && m.data && m.data > ate);
-  const semData = movs.filter((m) => !m.data);
+  const antes = base.filter((m) => de && m.data && m.data < de);
+  const noPeriodo = base.filter((m) => (!de || (m.data && m.data >= de)) && (!ate || (m.data && m.data <= ate)));
+  const depois = base.filter((m) => ate && m.data && m.data > ate);
+  const semData = base.filter((m) => !m.data);
   const saldoDe = (l) => l.reduce((s, m) => s + m.sinal * m.quantidade, 0);
-  // a partir de uma data, o início sai de trás para frente: o estoque de hoje menos o que entrou e saiu desde então
-  const inicio = desde ? num(est.stock) - saldoDe(movs) : inicial + saldoDe(antes);
-  const per = { recebido: soma(noPeriodo, 'recebimento'), outras_entradas: soma(noPeriodo, 'outra_entrada'), aplicado: soma(noPeriodo, 'aplicacao'), outras_saidas: soma(noPeriodo, 'outra_saida') };
+  const transf = (l, sinal) => l.filter((m) => m.tipo === 'transferencia' && m.sinal === sinal).reduce((s, m) => s + m.quantidade, 0);
+  // a partir de uma data, o início sai de trás para frente: o estoque de hoje menos o que entrou e saiu desde então;
+  // na fazenda: o estoque inicial do cadastro não tem ponto, e com a busca a partir de uma data o início não é conhecido
+  const inicioDesconhecido = Boolean(fz && desde);
+  const inicio = fz ? (desde ? 0 : saldoDe(antes)) : desde ? num(est.stock) - saldoDe(movs) : inicial + saldoDe(antes);
+  const per = { recebido: soma(noPeriodo, 'recebimento'), outras_entradas: soma(noPeriodo, 'outra_entrada'), aplicado: soma(noPeriodo, 'aplicacao'), outras_saidas: soma(noPeriodo, 'outra_saida'),
+    transf_entrada: transf(noPeriodo, 1), transf_saida: transf(noPeriodo, -1) };
   // o aplicado do período por safra do cultivo (ex.: na 25/26 entram também as aplicações da segunda safra 26/26)
   const porSafra = new Map();
   for (const m of noPeriodo.filter((x) => x.tipo === 'aplicacao' && !comb)) porSafra.set(m.safra_nome || '–', (porSafra.get(m.safra_nome || '–') || 0) + m.quantidade);
-  const fim = inicio + per.recebido + per.outras_entradas - per.aplicado - per.outras_saidas;
+  const fim = inicio + saldoDe(noPeriodo);
   const hojeCalc = fim + saldoDe(depois) + saldoDe(semData);
 
-  // --- compras da safra (lançamento da compra na safra) × o aplicado na safra (cultivos da safra)
-  const comprasSafra = (d.compras || []).filter((c) => !safra || String(c.safra_id) === String(safra.id));
+  // --- pontos de estoque com movimento no período e sem fazenda vinculada (ficam fora de qualquer fazenda)
+  const semVinculo = new Map();
+  const de0 = (m) => (!de || (m.data && m.data >= de)) && (!ate || (m.data && m.data <= ate));
+  for (const m of movs.filter(de0)) {
+    const lista = m.tipo === 'transferencia' ? [[m.origem_id, m.faz_origem], [m.destino_id, m.faz_destino]] : m.ponto_id != null ? [[m.ponto_id, m.fazenda_id]] : [];
+    for (const [pt, f] of lista) {
+      if (pt == null || f) continue;
+      const x = semVinculo.get(String(pt)) || { id: String(pt), nome: pontos.get(String(pt)) || m.ponto || String(pt), movimentos: 0 };
+      x.movimentos += 1;
+      semVinculo.set(String(pt), x);
+    }
+  }
+
+  // --- compras da safra (lançamento da compra na safra; na fazenda, a fazenda do lançamento) × o aplicado
+  const comprasSafra = (d.compras || []).filter((c) => (!safra || String(c.safra_id) === String(safra.id)) && (!fz || String(c.fazenda_id) === fz));
   const compradoSafra = comprasSafra.reduce((s, c) => s + num(c.quantidade), 0);
   const recebidoSafra = comb ? compradoSafra : comprasSafra.reduce((s, c) => s + num(c.recebido), 0);
   // combustível: o abastecimento não tem safra; vale o abastecido no período da safra
-  const aplicadoSafra = comb ? per.aplicado : movs.filter((m) => m.tipo === 'aplicacao' && (!safra || m.safra_id === String(safra.id))).reduce((s, m) => s + m.quantidade, 0);
+  const aplicadoSafra = (comb ? noPeriodo : base.filter((m) => !safra || m.safra_id === String(safra.id))).filter((m) => m.tipo === 'aplicacao').reduce((s, m) => s + m.quantidade, 0);
+  const progs = programadas.filter((m) => !fz || m.fazenda_id === fz);
 
   // --- histórico do período com o saldo acumulado (começa no estoque do início)
   let saldo = inicio;
   const historico = noPeriodo.map((m) => { saldo += m.sinal * m.quantidade; return { ...m, quantidade: arred(m.quantidade), saldo: arred(saldo) }; });
 
+  const fazendasVinculadas = [...new Set(pf.values())].map((id) => ({ id, nome: nomeFaz.get(id) || id })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   return {
     produto: d.produto, unidade: txt(est.short_name) || d.produto?.unidade || '', combustivel: comb, desde,
+    fazenda: fz ? { id: fz, nome: nomeFaz.get(fz) || fz, inicio_desconhecido: inicioDesconhecido, inicial_fora: !desde && inicial !== 0 } : null,
+    fazendas: fazendasVinculadas,
+    pontos_sem_fazenda: [...semVinculo.values()].sort((a, b) => b.movimentos - a.movimentos),
     safra: safra ? { id: safra.id, nome: safra.nome, de, ate, em_andamento: !ate || ate >= hoje } : null,
     tem_estoque: Boolean(d.estoque),
     conferencia, conferencia_ok: conferencia.every((x) => !tolerancia(x.diferenca)),
     estoque_sscrop: arred(num(est.stock)), estoque_inicial_cadastro: arred(inicial),
     periodo: {
       inicio: arred(inicio), recebido: arred(per.recebido), outras_entradas: arred(per.outras_entradas), aplicado: arred(per.aplicado), outras_saidas: arred(per.outras_saidas),
+      transf_entrada: arred(per.transf_entrada), transf_saida: arred(per.transf_saida),
       aplicado_por_safra: [...porSafra.entries()].map(([safra, q]) => ({ safra, quantidade: arred(q) })).sort((a, b) => b.quantidade - a.quantidade),
-      fim: arred(fim), hoje_calculado: arred(hojeCalc), diferenca_hoje: arred(hojeCalc - num(est.stock)), sem_data: semData.length,
+      fim: arred(fim), hoje_calculado: arred(hojeCalc), diferenca_hoje: fz ? null : arred(hojeCalc - num(est.stock)), sem_data: semData.length,
     },
     compras_safra: {
       comprado: arred(compradoSafra), recebido: arred(recebidoSafra), a_receber: arred(Math.max(0, compradoSafra - recebidoSafra)), aplicado: arred(aplicadoSafra),
@@ -188,7 +234,7 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
       lista: comprasSafra.map((c) => ({ id: c.id, data: c.data, fornecedor: c.fornecedor, documento: [txt(c.doc_tipo), txt(c.doc_numero)].filter(Boolean).join(' '),
         safra: c.safra, fazenda: c.fazenda, quantidade: arred(c.quantidade), recebido: arred(comb ? c.quantidade : c.recebido), valor: arred(c.valor, 2) })),
     },
-    programadas: { n: programadas.length, quantidade: arred(programadas.reduce((s, m) => s + m.quantidade, 0)) },
+    programadas: { n: progs.length, quantidade: arred(progs.reduce((s, m) => s + m.quantidade, 0)) },
     historico,
   };
 }

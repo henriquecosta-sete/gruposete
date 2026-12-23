@@ -90,4 +90,49 @@ test('estoque por produto: combustível (compra entra direto, baixa é o abastec
   assert.deepEqual(r.historico.map((m) => [m.data, m.tipo, m.saldo]), [['2025-08-01', 'recebimento', 800], ['2025-09-01', 'aplicacao', 500], ['2025-10-01', 'outra_saida', 450]]);
   assert.equal(r.historico[1].quem, 'Trator 7');
   assert.equal(E.eCombustivel({ tipo_sistema: 'I' }), false);
+
+  // fazenda pelo vínculo do ponto: a compra de combustível vai pela fazenda do lançamento; o início não é conhecido (busca desde)
+  d.compras[1].fazenda_id = 7;
+  d.compras.push({ id: 3, quantidade: 100, safra_id: '1', safra: 'Safra 25/26', data: '2025-09-10', fornecedor: 'Posto', fazenda_id: 8 });
+  d.estoque.purchases = '1100.0';
+  d.abastecimentos[0].stock_point_id = 50; // tanque da fazenda 7
+  d.abastecimentos[1].stock_point_id = 51; // sem vínculo
+  d.outras[0].stock_point_id = 50;
+  d.pontoFazenda = { 50: 7 };
+  d.fazendas = [{ id: 7, nome: 'Fazenda Prata' }, { id: 8, nome: 'Fazenda São Miguel' }];
+  const f = E.montarCruzamento(d, { safra: { id: '1', nome: 'Safra 25/26', de: '2025-07-01', ate: '2026-06-30' }, fazenda: '7', hoje: '2026-12-23' });
+  assert.deepEqual(f.fazendas, [{ id: '7', nome: 'Fazenda Prata' }]);
+  assert.deepEqual([f.fazenda.nome, f.fazenda.inicio_desconhecido], ['Fazenda Prata', true]);
+  assert.deepEqual([f.periodo.inicio, f.periodo.recebido, f.periodo.aplicado, f.periodo.outras_saidas, f.periodo.fim, f.periodo.diferenca_hoje], [0, 600, 300, 50, 250, null]);
+  assert.deepEqual([f.compras_safra.comprado, f.compras_safra.aplicado, f.compras_safra.lista.length], [600, 300, 1]);
+  assert.deepEqual(f.historico.map((m) => [m.tipo, m.saldo]), [['recebimento', 600], ['aplicacao', 300], ['outra_saida', 250]]);
+  assert.equal(f.conferencia_ok, true); // a conferência continua do produto inteiro
+});
+
+test('estoque por produto: insumo por fazenda (pontos vinculados; transferência entre fazendas é saída e entrada)', () => {
+  const d = dados();
+  // pontos: 1 = Fazenda (fazenda 7), 2 = CD (fazenda 8); a transferência 1 → 2 sai da 7 e entra na 8
+  d.recebimentos.forEach((r) => { r.ponto_estoque_id = 1; });
+  d.recebimentos[2].ponto_estoque_id = 2;
+  d.aplicacoes.forEach((a) => { a.stock_point_id = 1; });
+  d.outras[0].stock_point_id = 2;
+  d.outras[1].stock_point_id = 1;
+  d.compras[0].fazenda_id = 7;
+  d.pontoFazenda = { 1: '7', 2: '8' };
+  d.fazendas = [{ id: '7', nome: 'Prata' }, { id: '8', nome: 'CD Luís' }];
+  const safra = { id: '1', nome: 'Safra 25/26', de: '2025-07-01', ate: '2026-06-30' };
+  const f7 = E.montarCruzamento(d, { safra, fazenda: '7', hoje: '2026-12-23' });
+  // antes da safra: +200 (o inicial 100 do cadastro fica fora); no período: −100 +400 −30 (transf.) −500
+  assert.deepEqual([f7.periodo.inicio, f7.periodo.transf_saida, f7.periodo.transf_entrada, f7.periodo.fim], [200, 30, 0, -30]);
+  assert.equal(f7.fazenda.inicial_fora, true);
+  assert.deepEqual(f7.historico.map((m) => [m.tipo, m.saldo]), [['aplicacao', 100], ['recebimento', 500], ['transferencia', 470], ['aplicacao', -30]]);
+  const f8 = E.montarCruzamento(d, { safra, fazenda: '8', hoje: '2026-12-23' });
+  assert.deepEqual([f8.periodo.inicio, f8.periodo.outras_entradas, f8.periodo.transf_entrada, f8.periodo.fim], [0, 50, 30, 80]);
+  assert.deepEqual(f8.pontos_sem_fazenda, []);
+  // as fazendas somadas + o inicial do cadastro = o estoque do produto
+  const t7 = f7.periodo.hoje_calculado; const t8 = f8.periodo.hoje_calculado;
+  assert.equal(t7 + t8 + 100, E.montarCruzamento(d, { safra, hoje: '2026-12-23' }).periodo.hoje_calculado);
+  // sem vínculo: os pontos com movimento aparecem
+  d.pontoFazenda = { 1: '7' };
+  assert.deepEqual(E.montarCruzamento(d, { safra, fazenda: '7', hoje: '2026-12-23' }).pontos_sem_fazenda.map((x) => [x.nome, x.movimentos]), [['CD', 2]]);
 });

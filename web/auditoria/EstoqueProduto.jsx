@@ -68,6 +68,66 @@ function EscolherProduto({ valor, aoEscolher }) {
   );
 }
 
+/** Pontos de estoque × fazenda: o vínculo que separa o estoque por fazenda (a SSCrop não separa). */
+function PontosFazenda({ aoSalvar, aoFechar }) {
+  const [d, setD] = useState(null);
+  const [mapa, setMapa] = useState({});
+  const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [ok, setOk] = useState('');
+  useEffect(() => {
+    pedir('/auditoria/estoque/pontos').then((x) => { setD(x); setMapa(Object.fromEntries(x.pontos.map((p) => [p.id, p.fazenda_id || '']))); }).catch((e) => setErro(e.message));
+  }, []);
+  const salvar = () => {
+    setSalvando(true); setErro(''); setOk('');
+    pedir('/auditoria/estoque/pontos', { method: 'POST', body: JSON.stringify({ pontos: d.pontos.map((p) => ({ id: p.id, fazenda_id: mapa[p.id] || null })) }) })
+      .then((x) => { setOk(`Salvo: ${x.vinculados} ponto(s) vinculado(s).`); aoSalvar(); }).catch((e) => setErro(e.message)).finally(() => setSalvando(false));
+  };
+  const grupos = [['I', 'Insumos'], ['F', 'Combustíveis']];
+  return (
+    <section style={s.painel}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <h2 style={{ ...s.secao, margin: 0 }}>Pontos de estoque × fazenda</h2>
+        <button type="button" style={s.botaoSec} onClick={aoFechar}>Fechar</button>
+      </div>
+      <div style={{ ...s.aviso, margin: '6px 0 12px' }}>O estoque da SSCrop é um só para o produto. Vincule cada ponto de estoque à fazenda dele: no filtro de fazenda, entram os recebimentos, as baixas e as outras movimentações dos pontos da fazenda; transferência para outra fazenda vira saída (e entrada na outra). A compra de combustível, que não tem ponto, vai pela fazenda do lançamento.</div>
+      {erro && <div style={s.erro}>{erro}</div>}
+      {!d ? <div style={s.aviso}>Carregando…</div> : (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 18 }}>
+            {grupos.map(([k, nome]) => (
+              <div key={k}>
+                <div style={{ ...rotulo, marginBottom: 6 }}>{nome}</div>
+                <table style={s.tabela}>
+                  <tbody>
+                    {d.pontos.filter((p) => p.usado_em === k).map((p) => (
+                      <tr key={p.id}>
+                        <td style={{ ...s.td, color: p.ativo ? COR.texto : COR.suave }}>{p.nome}{!p.ativo && ' (inativo)'}</td>
+                        <td style={{ ...s.td, width: 250 }}>
+                          <select style={{ ...s.lista, width: 240, borderColor: mapa[p.id] ? undefined : AMBAR }} value={mapa[p.id] || ''} disabled={!d.pode_editar}
+                            onChange={(e) => setMapa((m) => ({ ...m, [p.id]: e.target.value }))}>
+                            <option value="">— sem fazenda —</option>
+                            {d.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
+            {d.pode_editar ? <button type="button" style={s.botao} disabled={salvando} onClick={salvar}>{salvando ? 'Salvando…' : 'Salvar vínculos'}</button>
+              : <span style={s.aviso}>Só quem edita a auditoria muda o vínculo.</span>}
+            {ok && <span style={{ color: COR.verdeForte, fontWeight: 600 }}>{ok}</span>}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Uma linha do balanço: sinal, nome, quantidade. */
 function LinhaBalanco({ sinal, nome, valor, un, forte, ajuda, cor }) {
   return (
@@ -94,6 +154,9 @@ function baixarCsv(r) {
 export default function EstoqueProduto({ safras, safraInicial }) {
   const [safra, setSafra] = useState(safraInicial || 'todas');
   const [produto, setProduto] = useState(null);
+  const [fazenda, setFazenda] = useState('');
+  const [fazendas, setFazendas] = useState([]);
+  const [vinculo, setVinculo] = useState(false);
   const [r, setR] = useState(null);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
@@ -106,10 +169,10 @@ export default function EstoqueProduto({ safras, safraInicial }) {
     if (!produto) return;
     if (combustivel && (!safra || safra === 'todas')) { setR(null); setErro('Para combustível, escolha uma safra: o histórico inteiro tem milhares de abastecimentos e a consulta à SSCrop passaria do tempo.'); return; }
     setCarregando(true); setErro('');
-    pedir(`/auditoria/estoque?${new URLSearchParams({ produto: produto.id, safra: safra || 'todas', ...(atualizar ? { atualizar: '1' } : {}) })}`)
-      .then(setR).catch((e) => { setErro(e.message); setR(null); }).finally(() => setCarregando(false));
+    pedir(`/auditoria/estoque?${new URLSearchParams({ produto: produto.id, safra: safra || 'todas', ...(fazenda ? { fazenda } : {}), ...(atualizar ? { atualizar: '1' } : {}) })}`)
+      .then((x) => { setR(x); setFazendas(x.fazendas || []); }).catch((e) => { setErro(e.message); setR(null); }).finally(() => setCarregando(false));
   };
-  useEffect(() => { consultar(); }, [produto?.id, safra]);
+  useEffect(() => { consultar(); }, [produto?.id, safra, fazenda]);
 
   const hist = useMemo(() => (r ? r.historico.filter((m) => tipos.has(m.tipo)) : []), [r, tipos]);
   const vistos = todos ? hist : hist.slice(-300);
@@ -127,7 +190,14 @@ export default function EstoqueProduto({ safras, safraInicial }) {
             {(safras || []).map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
           </select>
         </label>
-        <div style={s.campo}>Produto<EscolherProduto valor={produto} aoEscolher={setProduto} /></div>
+        <div style={s.campo}>Produto<EscolherProduto valor={produto} aoEscolher={(x) => { setProduto(x); setFazenda(''); setFazendas([]); }} /></div>
+        <label style={s.campo}>Fazenda
+          <select style={{ ...s.lista, width: 230 }} value={fazenda} disabled={!produto} onChange={(e) => setFazenda(e.target.value)}>
+            <option value="">Todas as fazendas</option>
+            {fazendas.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+          </select>
+        </label>
+        <button type="button" style={{ ...s.botaoSec, height: 44 }} onClick={() => setVinculo((v) => !v)} title="Vincular cada ponto de estoque a uma fazenda">Pontos × fazendas</button>
         {r && !carregando && (
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
             <span style={{ fontSize: 12, color: COR.suave }}>SSCrop consultada às {fmtHora(r.consultado_em)}</span>
@@ -137,6 +207,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
         )}
       </section>
 
+      {vinculo && <PontosFazenda aoFechar={() => setVinculo(false)} aoSalvar={() => consultar()} />}
       {erro && <div style={s.erro}>{erro}</div>}
       {!produto && <section style={s.painel}><div style={s.aviso}>Escolha a safra e o produto. O portal busca as compras, as baixas (aplicações, abastecimentos no caso de combustível, e outras saídas) e o estoque, confere se batem e monta o histórico das movimentações.</div></section>}
       {produto && carregando && (
@@ -152,7 +223,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
               {!bate ? '⚠ Não bate: há diferença entre os movimentos e o estoque' : r.desde ? '✓ As compras batem com a SSCrop' : '✓ Compras, baixas e estoque batem'}
             </div>
             <div style={{ fontSize: 13.5, color: COR.suave, marginTop: 4 }}>
-              {r.produto.nome} · {r.safra ? `${r.safra.nome} (${fmtData(r.safra.de)} a ${fmtData(r.safra.ate)})` : 'todo o histórico'} · estoque na SSCrop hoje: <b style={{ color: COR.texto }}>{fmtQ(r.estoque_sscrop, un)}</b>
+              {r.produto.nome} · {r.safra ? `${r.safra.nome} (${fmtData(r.safra.de)} a ${fmtData(r.safra.ate)})` : 'todo o histórico'}{r.fazenda ? ` · ${r.fazenda.nome}` : ''} · estoque na SSCrop hoje: <b style={{ color: COR.texto }}>{fmtQ(r.estoque_sscrop, un)}</b>
               {r.programadas.n > 0 && ` · ${r.programadas.n} aplicação(ões) programada(s), ainda não feita(s) (${fmtQ(r.programadas.quantidade, un)}), fora da conta`}
             </div>
           </section>
@@ -160,10 +231,14 @@ export default function EstoqueProduto({ safras, safraInicial }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 14, marginBottom: 18 }}>
             {/* balanço do período */}
             <section style={{ ...s.painel, marginBottom: 0 }}>
-              <h2 style={s.secao}>Balanço {r.safra ? `da ${r.safra.nome}` : 'de todo o histórico'}</h2>
-              <div style={{ ...s.aviso, marginBottom: 8 }}>Pelas datas dos movimentos. Transferência só troca o ponto de estoque e não entra na conta.</div>
-              <LinhaBalanco sinal="" nome={r.safra ? `Estoque no início (${fmtData(r.safra.de)})` : 'Estoque inicial do cadastro'} valor={p.inicio} un={un}
-                ajuda={r.desde ? 'Calculado de trás para frente: o estoque de hoje na SSCrop menos o que entrou e mais o que saiu desde o início da safra' : undefined} />
+              <h2 style={s.secao}>Balanço {r.safra ? `da ${r.safra.nome}` : 'de todo o histórico'}{r.fazenda ? ` · ${r.fazenda.nome}` : ''}</h2>
+              <div style={{ ...s.aviso, marginBottom: 8 }}>{r.fazenda
+                ? 'Pelos movimentos nos pontos de estoque vinculados à fazenda. Transferência para outra fazenda é saída; de outra fazenda, entrada.'
+                : 'Pelas datas dos movimentos. Transferência só troca o ponto de estoque e não entra na conta.'}</div>
+              {r.fazenda?.inicio_desconhecido && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>Combustível: a busca começa no início da safra e a SSCrop não dá o estoque por ponto, então o estoque da fazenda no início não é conhecido. O balanço abaixo é o movimento da fazenda no período (começa em 0).</div>}
+              {r.fazenda?.inicial_fora && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>O estoque inicial do cadastro ({fmtQ(r.estoque_inicial_cadastro, un)}) não tem ponto de estoque e fica fora da fazenda.</div>}
+              <LinhaBalanco sinal="" nome={r.fazenda?.inicio_desconhecido ? 'Início (não conhecido)' : r.safra ? `Estoque no início (${fmtData(r.safra.de)})` : r.fazenda ? 'Início' : 'Estoque inicial do cadastro'} valor={p.inicio} un={un}
+                ajuda={r.desde && !r.fazenda ? 'Calculado de trás para frente: o estoque de hoje na SSCrop menos o que entrou e mais o que saiu desde o início da safra' : undefined} />
               <LinhaBalanco sinal="+" nome={comb ? 'Comprado (entra direto no estoque)' : 'Recebido (entrada das compras)'} valor={p.recebido} un={un} />
               <LinhaBalanco sinal="+" nome="Outras entradas" valor={p.outras_entradas} un={un} ajuda="Bonificação, remessa, ajuste de entrada" />
               <LinhaBalanco sinal="−" nome={comb ? 'Abastecido (máquinas e veículos)' : 'Aplicado (baixas nas lavouras)'} valor={p.aplicado} un={un} />
@@ -173,17 +248,21 @@ export default function EstoqueProduto({ safras, safraInicial }) {
                 </div>
               ))}
               <LinhaBalanco sinal="−" nome="Outras saídas" valor={p.outras_saidas} un={un} ajuda="Sinistro, perda, venda, ajuste de saída" />
+              {r.fazenda && <LinhaBalanco sinal="+" nome="Transferido de outras fazendas" valor={p.transf_entrada} un={un} />}
+              {r.fazenda && <LinhaBalanco sinal="−" nome="Transferido para outras fazendas" valor={p.transf_saida} un={un} />}
               <LinhaBalanco sinal="=" forte nome={r.safra && !r.safra.em_andamento ? `Estoque no fim (${fmtData(r.safra.ate)})` : 'Estoque calculado hoje'} valor={r.safra && !r.safra.em_andamento ? p.fim : p.hoje_calculado} un={un} />
               {r.safra && !r.safra.em_andamento && <LinhaBalanco sinal="" nome="Estoque calculado hoje (com os movimentos depois da safra)" valor={p.hoje_calculado} un={un} />}
-              <LinhaBalanco sinal="" nome="Estoque na SSCrop hoje" valor={r.estoque_sscrop} un={un} />
-              <LinhaBalanco sinal="" nome="Diferença" valor={p.diferenca_hoje} un={un} cor={difOk(p.diferenca_hoje, r.estoque_sscrop) ? COR.verdeForte : COR.vermelho} />
+              {!r.fazenda && <LinhaBalanco sinal="" nome="Estoque na SSCrop hoje" valor={r.estoque_sscrop} un={un} />}
+              {!r.fazenda && <LinhaBalanco sinal="" nome="Diferença" valor={p.diferenca_hoje} un={un} cor={difOk(p.diferenca_hoje, r.estoque_sscrop) ? COR.verdeForte : COR.vermelho} />}
+              {r.fazenda && <div style={{ fontSize: 12, color: COR.suave, marginTop: 6 }}>A SSCrop não dá o estoque por fazenda: a conferência com ela é do produto inteiro (abaixo).</div>}
+              {r.fazenda && r.pontos_sem_fazenda.length > 0 && <div style={{ fontSize: 12, color: AMBAR, marginTop: 6 }}>⚠ Pontos com movimento no período e sem fazenda (ficam fora): {r.pontos_sem_fazenda.map((x) => `${x.nome} (${x.movimentos})`).join(', ')}. Vincule em Pontos × fazendas.</div>}
               {p.sem_data > 0 && <div style={{ fontSize: 12, color: AMBAR, marginTop: 6 }}>⚠ {p.sem_data} movimento(s) sem data: entram só no estoque de hoje.</div>}
             </section>
 
             {/* compras da safra × aplicado */}
             <section style={{ ...s.painel, marginBottom: 0 }}>
-              <h2 style={s.secao}>Comprado × {comb ? 'abastecido' : 'aplicado'} {r.safra ? `na ${r.safra.nome}` : ''}</h2>
-              <div style={{ ...s.aviso, marginBottom: 8 }}>{comb ? 'Compras lançadas na safra e abastecimentos no período da safra.' : 'Compras lançadas na safra e aplicações nos cultivos da safra.'}</div>
+              <h2 style={s.secao}>Comprado × {comb ? 'abastecido' : 'aplicado'} {r.safra ? `na ${r.safra.nome}` : ''}{r.fazenda ? ` · ${r.fazenda.nome}` : ''}</h2>
+              <div style={{ ...s.aviso, marginBottom: 8 }}>{comb ? 'Compras lançadas na safra e abastecimentos no período da safra' : 'Compras lançadas na safra e aplicações nos cultivos da safra'}{r.fazenda ? `; na ${r.fazenda.nome}: as compras lançadas para a fazenda e as baixas dos pontos de estoque dela` : ''}.</div>
               <LinhaBalanco sinal="" nome="Comprado" valor={r.compras_safra.comprado} un={un} />
               {!comb && <LinhaBalanco sinal="" nome="Recebido dessas compras" valor={r.compras_safra.recebido} un={un} />}
               {!comb && <LinhaBalanco sinal="" nome="A receber" valor={r.compras_safra.a_receber} un={un} cor={r.compras_safra.a_receber > 0 ? AMBAR : undefined} />}
@@ -239,7 +318,9 @@ export default function EstoqueProduto({ safras, safraInicial }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
               <div>
                 <h2 style={s.secao}>Histórico das movimentações</h2>
-                <div style={s.aviso}>{r.safra ? `Na ${r.safra.nome}` : 'Todo o histórico'}, em ordem de data. O saldo começa no estoque do início ({fmtQ(p.inicio, un)}).</div>
+                <div style={s.aviso}>{r.safra ? `Na ${r.safra.nome}` : 'Todo o histórico'}, em ordem de data. {r.fazenda
+                  ? `Só os movimentos dos pontos de estoque da ${r.fazenda.nome}; o saldo começa em ${fmtQ(p.inicio, un)}.`
+                  : `O saldo começa no estoque do início (${fmtQ(p.inicio, un)}).`}</div>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {Object.entries(TIPOS).map(([k, x]) => {

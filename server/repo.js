@@ -1073,7 +1073,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
       WHERE t.id = ? AND t.tipo_sistema IN ('I', 'F')`, [id]))[0] || null;
   }
   /** Compras do insumo (itens de despesa), com a data, a safra, o fornecedor e o documento. */
-  const auditoriaEstoqueCompras = (id) => q(`SELECT i.id, i.lancamento_id, i.quantidade, i.valor, i.recebido, l.data, l.doc_numero, l.safra_id, sa.nome AS safra,
+  const auditoriaEstoqueCompras = (id) => q(`SELECT i.id, i.lancamento_id, i.quantidade, i.valor, i.recebido, l.data, l.doc_numero, l.safra_id, sa.nome AS safra, l.fazenda_id,
       p.nome AS fornecedor, f.nome AS fazenda, td.nome AS doc_tipo
     FROM sscrop_itens_compra i JOIN sscrop_lancamentos l ON l.id = i.lancamento_id AND l.excluido_em IS NULL AND l.tipo_dc = 'D'
       LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id LEFT JOIN sscrop_pessoas p ON p.id = l.pessoa_id
@@ -1081,16 +1081,29 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     WHERE i.excluido_em IS NULL AND i.tipo_id = ? ORDER BY l.data, i.id`, [id]);
   /** Recebimentos (entrada no estoque) do insumo, com o ponto de estoque, o documento e a compra de origem. */
   const auditoriaEstoqueRecebimentos = (id) => q(`SELECT r.id, r.data, r.quantidade, r.doc_numero, td.nome AS doc_tipo, pe.nome AS ponto_estoque,
-      i.lancamento_id, l.safra_id, sa.nome AS safra, p.nome AS fornecedor
+      r.ponto_estoque_id, i.lancamento_id, l.safra_id, sa.nome AS safra, p.nome AS fornecedor
     FROM sscrop_recebimentos_insumos r JOIN sscrop_itens_compra i ON i.id = r.item_id AND i.excluido_em IS NULL
       LEFT JOIN sscrop_lancamentos l ON l.id = i.lancamento_id LEFT JOIN sscrop_safras sa ON sa.id = l.safra_id
       LEFT JOIN sscrop_pessoas p ON p.id = l.pessoa_id LEFT JOIN sscrop_pontos_estoque pe ON pe.id = r.ponto_estoque_id
       LEFT JOIN sscrop_tipos_documento td ON td.id = r.doc_tipo_id
     WHERE r.excluido_em IS NULL AND i.tipo_id = ? ORDER BY r.data, r.id`, [id]);
-  const auditoriaPontosEstoque = () => q('SELECT id, nome FROM sscrop_pontos_estoque');
+  const auditoriaPontosEstoque = () => q('SELECT id, nome, usado_em, ativo FROM sscrop_pontos_estoque WHERE excluido_em IS NULL ORDER BY nome');
+  const auditoriaFazendas = () => q('SELECT id, nome FROM sscrop_fazendas ORDER BY nome');
+  // vínculo ponto de estoque → fazenda (Auditoria › Estoque por produto): o estoque da SSCrop não separa por fazenda.
+  // Fica em sup_config (chave/valor que já existe no banco), como JSON { ponto_id: fazenda_id }.
+  const CHAVE_PONTOS_FAZENDA = 'auditoria_pontos_fazenda';
+  async function auditoriaPontoFazenda() {
+    const [x] = await q('SELECT valor FROM sup_config WHERE chave = ?', [CHAVE_PONTOS_FAZENDA]);
+    try { const v = JSON.parse(x?.valor || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+  }
+  async function salvarAuditoriaPontoFazenda(mapa) {
+    await q('DELETE FROM sup_config WHERE chave = ?', [CHAVE_PONTOS_FAZENDA]);
+    await q('INSERT INTO sup_config (chave, valor) VALUES (?, ?)', [CHAVE_PONTOS_FAZENDA, JSON.stringify(mapa)]);
+  }
 
   return {
     auditoriaEstoqueProdutos, auditoriaEstoqueProduto, auditoriaEstoqueCompras, auditoriaEstoqueRecebimentos, auditoriaPontosEstoque,
+    auditoriaFazendas, auditoriaPontoFazenda, salvarAuditoriaPontoFazenda,
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
     auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento, notaParaPdf,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,
