@@ -203,8 +203,18 @@ function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().t
     }
   }
 
-  // --- compras da safra (lançamento da compra na safra; na fazenda, a fazenda do lançamento) × o aplicado
-  const comprasSafra = (d.compras || []).filter((c) => (!safra || String(c.safra_id) === String(safra.id)) && (!fz || String(c.fazenda_id) === fz));
+  // --- compras da safra × o aplicado (na fazenda, a fazenda do lançamento). Insumo: a compra lançada na safra (compra
+  // antecipada para a safra conta nela). Combustível: o abastecimento não tem safra, então a compra também vai pela data,
+  // no período da safra; as lançadas na safra fora do período e as do período lançadas em outra safra ficam avisadas.
+  const daFazenda = (d.compras || []).filter((c) => !fz || String(c.fazenda_id) === fz);
+  const naData = (c) => { const dt = dataLimpa(c.data); return Boolean(dt) && (!de || dt >= de) && (!ate || dt <= ate); };
+  const naSafra = (c) => !safra || String(c.safra_id) === String(safra.id);
+  const porData = comb && safra && de;
+  const comprasSafra = daFazenda.filter((c) => (porData ? naData(c) : naSafra(c)));
+  const resumo = (l) => ({ n: l.length, quantidade: arred(l.reduce((s, c) => s + num(c.quantidade), 0)),
+    safras: [...new Set(l.map((c) => c.safra || 'sem safra'))] });
+  const foraDoPeriodo = porData ? resumo(daFazenda.filter((c) => naSafra(c) && !naData(c))) : null;
+  const outraSafra = porData ? resumo(comprasSafra.filter((c) => !naSafra(c))) : null;
   const compradoSafra = comprasSafra.reduce((s, c) => s + num(c.quantidade), 0);
   const recebidoSafra = comb ? compradoSafra : comprasSafra.reduce((s, c) => s + num(c.recebido), 0);
   // combustível: o abastecimento não tem safra; vale o abastecido no período da safra
@@ -233,7 +243,7 @@ function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().t
     },
     compras_safra: {
       comprado: arred(compradoSafra), recebido: arred(recebidoSafra), a_receber: arred(Math.max(0, compradoSafra - recebidoSafra)), aplicado: arred(aplicadoSafra),
-      sobra: arred(compradoSafra - aplicadoSafra),
+      sobra: arred(compradoSafra - aplicadoSafra), criterio: porData ? 'periodo' : 'safra', fora_do_periodo: foraDoPeriodo, outra_safra: outraSafra,
       lista: comprasSafra.map((c) => ({ id: c.id, data: c.data, fornecedor: c.fornecedor, documento: [txt(c.doc_tipo), txt(c.doc_numero)].filter(Boolean).join(' '),
         safra: c.safra, fazenda: c.fazenda, quantidade: arred(c.quantidade), recebido: arred(comb ? c.quantidade : c.recebido), valor: arred(c.valor, 2) })),
     },

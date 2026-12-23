@@ -326,12 +326,24 @@ export default function EstoqueProduto({ safras, safraInicial }) {
             {/* compras da safra × aplicado */}
             <section style={{ ...s.painel, marginBottom: 0 }}>
               <h2 style={s.secao}>Comprado × {comb ? 'abastecido' : 'aplicado'} {r.safra ? `na ${r.safra.nome}` : ''}{r.fazenda ? ` · ${r.fazenda.nome}` : ''}</h2>
-              <div style={{ ...s.aviso, marginBottom: 8 }}>{comb ? 'Compras lançadas na safra e abastecimentos no período da safra' : 'Compras lançadas na safra e aplicações nos cultivos da safra'}{r.fazenda ? `; na ${r.fazenda.nome}: as compras lançadas para a fazenda e as baixas dos pontos de estoque dela` : ''}.</div>
+              <div style={{ ...s.aviso, marginBottom: 8 }}>{comb ? (r.compras_safra.criterio === 'periodo' ? `Compras e abastecimentos no período da safra (${fmtData(r.safra.de)} a ${r.safra.ate ? fmtData(r.safra.ate) : 'hoje'}), pela data do lançamento` : 'Compras lançadas na safra e abastecimentos no período da safra') : 'Compras lançadas na safra e aplicações nos cultivos da safra'}{r.fazenda ? `; na ${r.fazenda.nome}: as compras lançadas para a fazenda e as baixas dos pontos de estoque dela` : ''}.</div>
               <LinhaBalanco sinal="" nome="Comprado" valor={r.compras_safra.comprado} un={un} />
               {!comb && <LinhaBalanco sinal="" nome="Recebido dessas compras" valor={r.compras_safra.recebido} un={un} />}
               {!comb && <LinhaBalanco sinal="" nome="A receber" valor={r.compras_safra.a_receber} un={un} cor={r.compras_safra.a_receber > 0 ? AMBAR : undefined} />}
               <LinhaBalanco sinal="−" nome={comb ? 'Abastecido no período' : 'Aplicado na safra'} valor={r.compras_safra.aplicado} un={un} />
               <LinhaBalanco sinal="=" forte nome={r.compras_safra.sobra >= 0 ? `Sobra (comprado e não ${comb ? 'abastecido' : 'aplicado'})` : `${comb ? 'Abastecido' : 'Aplicado'} além do comprado (veio do estoque)`} valor={Math.abs(r.compras_safra.sobra)} un={un} />
+              {r.compras_safra.fora_do_periodo?.n > 0 && (
+                <div style={{ fontSize: 12.5, color: AMBAR, marginTop: 8 }}>
+                  Fora da conta: {r.compras_safra.fora_do_periodo.n} {r.compras_safra.fora_do_periodo.n === 1 ? 'compra lançada' : 'compras lançadas'} na {r.safra.nome} com data fora do período
+                  ({fmtQ(r.compras_safra.fora_do_periodo.quantidade, un)}; compra antecipada ou data errada no lançamento).
+                </div>
+              )}
+              {r.compras_safra.outra_safra?.n > 0 && (
+                <div style={{ fontSize: 12.5, color: AMBAR, marginTop: 4 }}>
+                  Na conta, mas lançadas em outra safra: {r.compras_safra.outra_safra.n} {r.compras_safra.outra_safra.n === 1 ? 'compra' : 'compras'} do período
+                  ({fmtQ(r.compras_safra.outra_safra.quantidade, un)}, na {r.compras_safra.outra_safra.safras.join(', ')}): confira a safra do lançamento na SSCrop.
+                </div>
+              )}
               {r.compras_safra.lista.length > 0 && (
                 <div style={{ marginTop: 12, maxHeight: 220, overflowY: 'auto' }}>
                   <table style={{ ...s.tabela, fontSize: 12.5 }}>

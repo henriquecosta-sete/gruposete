@@ -107,6 +107,16 @@ test('estoque por produto: combustível (compra entra direto, baixa é o abastec
   assert.deepEqual([f.compras_safra.comprado, f.compras_safra.aplicado, f.compras_safra.lista.length], [600, 300, 1]);
   assert.deepEqual(f.historico.map((m) => [m.tipo, m.saldo]), [['recebimento', 600], ['aplicacao', 300], ['outra_saida', 250]]);
   assert.equal(f.conferencia_ok, true); // a conferência continua do produto inteiro
+
+  // combustível na safra: a compra vai pela data (como o abastecimento); antecipada lançada na safra e a do período
+  // lançada em outra safra ficam avisadas
+  d.compras.push({ id: 4, quantidade: 5000, safra_id: '1', safra: 'Safra 25/26', data: '2025-06-20', fornecedor: 'Fabiandra', fazenda_id: 7 }); // antes do início
+  d.compras.push({ id: 5, quantidade: 70, safra_id: '0', safra: 'Safra 24/25', data: '2025-10-05', fornecedor: 'Neoagro', fazenda_id: 7 }); // no período, outra safra
+  const g = E.montarCruzamento(d, { safra: { id: '1', nome: 'Safra 25/26', de: '2025-07-01', ate: '2026-06-30' }, fazenda: '7', hoje: '2026-12-23' });
+  assert.equal(g.compras_safra.criterio, 'periodo');
+  assert.equal(g.compras_safra.comprado, 670); // 600 + 70; a de 20/06/2025 não entra
+  assert.deepEqual(g.compras_safra.fora_do_periodo, { n: 1, quantidade: 5000, safras: ['Safra 25/26'] });
+  assert.deepEqual(g.compras_safra.outra_safra, { n: 1, quantidade: 70, safras: ['Safra 24/25'] });
 });
 
 test('estoque por produto: insumo por fazenda (pontos vinculados; transferência entre fazendas é saída e entrada)', () => {
