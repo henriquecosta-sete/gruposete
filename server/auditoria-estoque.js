@@ -10,6 +10,12 @@
  *
  * O id do estoque no relatório de estoque é o mesmo agro_input_id das aplicações: é por ele que se filtram as baixas.
  * Transferência só muda o ponto de estoque: entra no histórico, não no saldo total.
+ *
+ * Combustível (tipo de sistema F, categoria Combustíveis): a compra entra direto no estoque (não há recebimento) e a baixa é
+ * o abastecimento (relatório de abastecimentos, pelo id do combustível do relatório de estoque de combustíveis). O diesel
+ * tem milhares de abastecimentos (minutos para buscar tudo), então a busca começa no início da safra: o estoque do início
+ * sai de trás para frente, do estoque de hoje da SSCrop menos o que entrou e saiu desde então, e a conferência fica com as
+ * compras (o total do portal × o da SSCrop).
  */
 
 const num = (v) => (v == null || v === '' ? 0 : Number(v) || 0);
@@ -23,45 +29,75 @@ const dataLimpa = (v) => {
 };
 const txt = (v) => (v == null ? '' : String(v).trim());
 
-/** Busca na SSCrop o estoque, as aplicações, as outras movimentações e as transferências do insumo (só leitura). */
-async function buscarNaSscrop(api, tipoId) {
-  const est = await api.get('/reports/stock_agro_inputs', { filters: { n_debt_credit_type_id: tipoId }, page: 1 });
-  const estoque = (Array.isArray(est) ? est : []).find((x) => Number(x.debt_credit_type_id) === Number(tipoId)) || null;
-  if (!estoque) return { estoque: null, aplicacoes: [], outras: [], transferencias: [] };
+/** Combustível? (tipo de sistema F) */
+const eCombustivel = (produto) => String(produto?.tipo_sistema || '').toUpperCase() === 'F';
+
+/**
+ * Busca na SSCrop o estoque, as baixas (aplicações ou abastecimentos), as outras movimentações e as transferências do
+ * produto (só leitura). desde: 'AAAA-MM-DD' para começar numa data (combustível); sem ele, todo o histórico.
+ */
+async function buscarNaSscrop(api, produto, { desde = null } = {}) {
+  const tipoId = Number(produto.id);
+  const comb = eCombustivel(produto);
+  const est = await api.get(comb ? '/reports/stock_fuels' : '/reports/stock_agro_inputs', { filters: { n_debt_credit_type_id: tipoId }, page: 1 });
+  const estoque = (Array.isArray(est) ? est : []).find((x) => Number(x.debt_credit_type_id) === tipoId) || null;
+  if (!estoque) return { estoque: null, aplicacoes: [], abastecimentos: [], outras: [], transferencias: [], desde };
   const aplicacoes = [];
+  const abastecimentos = [];
   const vistos = new Set();
-  for await (const pagina of api.paginar('/reports/agro_input_applications', { params: { filters: { n_agro_input_id: estoque.id } }, chave: (r) => `${r.id}-${r.agro_plot_id}` })) {
-    for (const r of pagina) {
-      const k = `${r.id}-${r.agro_plot_id}`;
-      if (Number(r.agro_input_id) === Number(estoque.id) && !vistos.has(k)) { vistos.add(k); aplicacoes.push(r); }
+  if (comb) {
+    const filters = { n_fuel_id: estoque.id, ...(desde ? { g_fuelling_date: desde } : {}) };
+    for await (const pagina of api.paginar('/reports/fuellings', { params: { filters } })) {
+      for (const r of pagina) if (Number(r.fuel_id) === Number(estoque.id) && !vistos.has(r.id)) { vistos.add(r.id); abastecimentos.push(r); }
+    }
+  } else {
+    for await (const pagina of api.paginar('/reports/agro_input_applications', { params: { filters: { n_agro_input_id: estoque.id } }, chave: (r) => `${r.id}-${r.agro_plot_id}` })) {
+      for (const r of pagina) {
+        const k = `${r.id}-${r.agro_plot_id}`;
+        if (Number(r.agro_input_id) === Number(estoque.id) && !vistos.has(k)) { vistos.add(k); aplicacoes.push(r); }
+      }
     }
   }
   const outras = [];
-  for await (const pagina of api.paginar('/reports/other_moves', { params: { filters: { n_debt_credit_type_id: tipoId } } })) {
-    outras.push(...pagina.filter((r) => Number(r.debt_credit_type_id) === Number(tipoId)));
+  const filtrosOutras = { n_debt_credit_type_id: tipoId, ...(desde ? { g_other_move_date: desde } : {}) };
+  for await (const pagina of api.paginar('/reports/other_moves', { params: { filters: filtrosOutras } })) {
+    outras.push(...pagina.filter((r) => Number(r.debt_credit_type_id) === tipoId));
   }
   // transferências: a lista não filtra por item; os itens de cada uma trazem o tipo de despesa
   const transferencias = [];
   for await (const pagina of api.paginar('/transfers')) {
     for (const t of pagina) {
-      for (const i of t.transfer_items || []) if (Number(i.debt_credit_type_id) === Number(tipoId)) transferencias.push({ ...t, quantidade: i.quantity, item_id: i.id });
+      for (const i of t.transfer_items || []) if (Number(i.debt_credit_type_id) === tipoId) transferencias.push({ ...t, quantidade: i.quantity, item_id: i.id });
     }
   }
-  return { estoque, aplicacoes, outras, transferencias };
+  return { estoque, aplicacoes, abastecimentos, outras, transferencias, desde };
 }
 
 /**
- * Monta o cruzamento. d: { produto, estoque, aplicacoes, outras, transferencias, compras, recebimentos, pontos };
+ * Monta o cruzamento. d: { produto, estoque, aplicacoes, abastecimentos, outras, transferencias, compras, recebimentos, pontos,
+ * desde }; desde (só combustível): os movimentos da SSCrop começam nessa data.
  * safra: { id, nome, de, ate } ou null (todo o histórico); hoje: 'AAAA-MM-DD'.
  */
 function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().slice(0, 10) } = {}) {
-  const est = d.estoque || {};
+  const comb = eCombustivel(d.produto);
+  const e0 = d.estoque || {};
+  // o estoque de combustíveis não traz o saldo nem o recebido: a compra entra direto e o saldo é a conta
+  const est = comb ? { ...e0, receipts: e0.purchases, applieds: e0.fuellings, short_name: e0.unit_name,
+    stock: num(e0.initial_stock) + num(e0.purchases) + num(e0.other_inputs) - num(e0.fuellings) - num(e0.other_outputs) } : e0;
+  const desde = comb && d.desde ? d.desde : null;
   const pontos = new Map((d.pontos || []).map((p) => [String(p.id), txt(p.nome)]));
   const inicial = num(est.initial_stock);
 
   // --- movimentos (sinal: + entra no estoque, − sai; transferência 0)
-  const movs = [];
-  for (const r of d.recebimentos || []) {
+  let movs = [];
+  // combustível: a compra é a entrada no estoque, na data do lançamento
+  if (comb) {
+    for (const c of d.compras || []) {
+      movs.push({ tipo: 'recebimento', data: dataLimpa(c.data), quantidade: num(c.quantidade), sinal: 1, documento: [txt(c.doc_tipo), txt(c.doc_numero)].filter(Boolean).join(' '),
+        quem: txt(c.fornecedor), ponto: txt(c.fazenda), detalhe: c.safra ? `compra da ${c.safra}` : '', id: `c${c.id}` });
+    }
+  }
+  for (const r of comb ? [] : d.recebimentos || []) {
     movs.push({ tipo: 'recebimento', data: dataLimpa(r.data), quantidade: num(r.quantidade), sinal: 1, documento: [txt(r.doc_tipo), txt(r.doc_numero)].filter(Boolean).join(' '),
       quem: txt(r.fornecedor), ponto: txt(r.ponto_estoque), detalhe: r.safra ? `compra da ${r.safra}` : '', id: `r${r.id}` });
   }
@@ -72,6 +108,11 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
       safra_id: a.crop_id == null ? null : String(a.crop_id), safra_nome: txt(a.crop_name), area: num(a.area_applied), id: `a${a.id}-${a.agro_plot_id}` };
     if (a.done === false) programadas.push(m); else movs.push(m);
   }
+  for (const f of d.abastecimentos || []) {
+    movs.push({ tipo: 'aplicacao', data: dataLimpa(f.fuelling_date), quantidade: num(f.quantity), sinal: -1,
+      documento: num(f.horimetre) ? `Horímetro ${num(f.horimetre).toLocaleString('pt-BR')}` : '', quem: txt(f.machine_name).replace(/\s*-\s*$/, ''),
+      ponto: txt(f.stock_point_name), detalhe: [txt(f.service_type_name), txt(f.farm_name), txt(f.person_name), txt(f.notes)].filter(Boolean).join(' · '), id: `f${f.id}` });
+  }
   for (const o of d.outras || []) {
     const entra = o.move_type === 'input';
     movs.push({ tipo: entra ? 'outra_entrada' : 'outra_saida', data: dataLimpa(o.other_move_date), quantidade: num(o.quantity), sinal: entra ? 1 : -1,
@@ -81,6 +122,8 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
     movs.push({ tipo: 'transferencia', data: dataLimpa(t.transfer_date), quantidade: num(t.quantidade), sinal: 0, documento: t.doc_number ? `Doc ${txt(t.doc_number)}` : '',
       quem: `${pontos.get(String(t.origin_id)) || t.origin_id} → ${pontos.get(String(t.destiny_id)) || t.destiny_id}`, ponto: '', detalhe: txt(t.notes), id: `t${t.id}-${t.item_id}` });
   }
+  // busca a partir de uma data: os movimentos do portal (compras) também começam nela
+  if (desde) movs = movs.filter((m) => m.data && m.data >= desde);
   const ordem = { outra_entrada: 0, recebimento: 1, transferencia: 2, aplicacao: 3, outra_saida: 4 };
   movs.sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')) || ordem[a.tipo] - ordem[b.tipo]);
   const soma = (l, tipo) => l.filter((m) => m.tipo === tipo).reduce((s, m) => s + m.quantidade, 0);
@@ -90,14 +133,14 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
   const tot = { recebido: soma(movs, 'recebimento'), aplicado: soma(movs, 'aplicacao'), outras_entradas: soma(movs, 'outra_entrada'), outras_saidas: soma(movs, 'outra_saida') };
   const calculado = inicial + tot.recebido + tot.outras_entradas - tot.aplicado - tot.outras_saidas;
   const linha = (chave, nome, sscrop, portal) => ({ chave, nome, sscrop: arred(sscrop), portal: arred(portal), diferenca: arred(portal - sscrop) });
-  const conferencia = d.estoque ? [
+  const conferencia = !d.estoque ? [] : desde ? [linha('comprado', 'Comprado', num(est.purchases), compradoTotal)] : [
     linha('comprado', 'Comprado', num(est.purchases), compradoTotal),
     linha('recebido', 'Recebido (entrada no estoque)', num(est.receipts), tot.recebido),
     linha('aplicado', 'Aplicado (baixas)', num(est.applieds), tot.aplicado),
     linha('outras_entradas', 'Outras entradas', num(est.other_inputs), tot.outras_entradas),
     linha('outras_saidas', 'Outras saídas', num(est.other_outputs), tot.outras_saidas),
     linha('estoque', 'Estoque (inicial + entradas − saídas)', num(est.stock), calculado),
-  ] : [];
+  ];
   const tolerancia = (v) => Math.abs(v) > Math.max(0.01, Math.abs(num(est.stock)) * 1e-6);
 
   // --- a safra: estoque no início, o que entrou e saiu no período, o estoque no fim (e hoje)
@@ -108,26 +151,28 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
   const depois = movs.filter((m) => ate && m.data && m.data > ate);
   const semData = movs.filter((m) => !m.data);
   const saldoDe = (l) => l.reduce((s, m) => s + m.sinal * m.quantidade, 0);
-  const inicio = inicial + saldoDe(antes);
+  // a partir de uma data, o início sai de trás para frente: o estoque de hoje menos o que entrou e saiu desde então
+  const inicio = desde ? num(est.stock) - saldoDe(movs) : inicial + saldoDe(antes);
   const per = { recebido: soma(noPeriodo, 'recebimento'), outras_entradas: soma(noPeriodo, 'outra_entrada'), aplicado: soma(noPeriodo, 'aplicacao'), outras_saidas: soma(noPeriodo, 'outra_saida') };
   // o aplicado do período por safra do cultivo (ex.: na 25/26 entram também as aplicações da segunda safra 26/26)
   const porSafra = new Map();
-  for (const m of noPeriodo.filter((x) => x.tipo === 'aplicacao')) porSafra.set(m.safra_nome || '–', (porSafra.get(m.safra_nome || '–') || 0) + m.quantidade);
+  for (const m of noPeriodo.filter((x) => x.tipo === 'aplicacao' && !comb)) porSafra.set(m.safra_nome || '–', (porSafra.get(m.safra_nome || '–') || 0) + m.quantidade);
   const fim = inicio + per.recebido + per.outras_entradas - per.aplicado - per.outras_saidas;
   const hojeCalc = fim + saldoDe(depois) + saldoDe(semData);
 
   // --- compras da safra (lançamento da compra na safra) × o aplicado na safra (cultivos da safra)
   const comprasSafra = (d.compras || []).filter((c) => !safra || String(c.safra_id) === String(safra.id));
   const compradoSafra = comprasSafra.reduce((s, c) => s + num(c.quantidade), 0);
-  const recebidoSafra = comprasSafra.reduce((s, c) => s + num(c.recebido), 0);
-  const aplicadoSafra = movs.filter((m) => m.tipo === 'aplicacao' && (!safra || m.safra_id === String(safra.id))).reduce((s, m) => s + m.quantidade, 0);
+  const recebidoSafra = comb ? compradoSafra : comprasSafra.reduce((s, c) => s + num(c.recebido), 0);
+  // combustível: o abastecimento não tem safra; vale o abastecido no período da safra
+  const aplicadoSafra = comb ? per.aplicado : movs.filter((m) => m.tipo === 'aplicacao' && (!safra || m.safra_id === String(safra.id))).reduce((s, m) => s + m.quantidade, 0);
 
   // --- histórico do período com o saldo acumulado (começa no estoque do início)
   let saldo = inicio;
   const historico = noPeriodo.map((m) => { saldo += m.sinal * m.quantidade; return { ...m, quantidade: arred(m.quantidade), saldo: arred(saldo) }; });
 
   return {
-    produto: d.produto, unidade: txt(est.short_name) || d.produto?.unidade || '',
+    produto: d.produto, unidade: txt(est.short_name) || d.produto?.unidade || '', combustivel: comb, desde,
     safra: safra ? { id: safra.id, nome: safra.nome, de, ate, em_andamento: !ate || ate >= hoje } : null,
     tem_estoque: Boolean(d.estoque),
     conferencia, conferencia_ok: conferencia.every((x) => !tolerancia(x.diferenca)),
@@ -141,11 +186,11 @@ function montarCruzamento(d, { safra = null, hoje = new Date().toISOString().sli
       comprado: arred(compradoSafra), recebido: arred(recebidoSafra), a_receber: arred(Math.max(0, compradoSafra - recebidoSafra)), aplicado: arred(aplicadoSafra),
       sobra: arred(compradoSafra - aplicadoSafra),
       lista: comprasSafra.map((c) => ({ id: c.id, data: c.data, fornecedor: c.fornecedor, documento: [txt(c.doc_tipo), txt(c.doc_numero)].filter(Boolean).join(' '),
-        safra: c.safra, fazenda: c.fazenda, quantidade: arred(c.quantidade), recebido: arred(c.recebido), valor: arred(c.valor, 2) })),
+        safra: c.safra, fazenda: c.fazenda, quantidade: arred(c.quantidade), recebido: arred(comb ? c.quantidade : c.recebido), valor: arred(c.valor, 2) })),
     },
     programadas: { n: programadas.length, quantidade: arred(programadas.reduce((s, m) => s + m.quantidade, 0)) },
     historico,
   };
 }
 
-module.exports = { buscarNaSscrop, montarCruzamento, dataLimpa };
+module.exports = { buscarNaSscrop, montarCruzamento, dataLimpa, eCombustivel };

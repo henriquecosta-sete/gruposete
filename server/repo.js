@@ -1046,19 +1046,31 @@ function criarRepo({ query, dialeto = 'postgres' }) {
   }
 
   // --- Auditoria › Estoque por produto: compras e recebimentos do insumo (do banco); o resto vem da SSCrop na hora
-  /** Insumos (tipo de despesa de sistema I, não categoria) pelo nome ou código: para escolher o produto. */
-  function auditoriaEstoqueProdutos(texto) {
-    const t = `%${String(texto || '').trim().toLowerCase()}%`;
-    return q(`SELECT t.id, t.nome, c.nome AS categoria, u.sigla AS unidade FROM sscrop_tipos_despesa t
+  /**
+   * Insumos e combustíveis (tipo de despesa de sistema I ou F, não categoria) para escolher o produto: cada palavra digitada
+   * tem que aparecer no nome ou na categoria, sem acento, maiúscula, traço ou pontuação ("diese s10" acha "DIESEL S-10";
+   * "combustivel" lista a categoria Combustíveis). O código exato também acha.
+   */
+  async function auditoriaEstoqueProdutos(texto) {
+    const limpo = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const bruto = String(texto || '').trim();
+    // singular e plural: "combustivel" acha "Combustíveis", "fertilizante" acha "Fertilizantes"
+    const raiz = (w) => (w.length > 4 ? w.replace(/(is|es|s)$/, '').replace(/([aeiou])l$/, '$1') : w);
+    const palavras = bruto.split(/\s+/).map(limpo).filter(Boolean).map(raiz);
+    if (!palavras.length) return [];
+    const todos = await q(`SELECT t.id, t.nome, t.tipo_sistema, t.ativo, c.nome AS categoria, u.sigla AS unidade FROM sscrop_tipos_despesa t
         LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id LEFT JOIN sscrop_unidades u ON u.id = t.unidade_id
-      WHERE t.excluido_em IS NULL AND t.e_categoria = 0 AND t.tipo_sistema = 'I'
-        AND (LOWER(t.nome) LIKE ? OR CAST(t.id AS ${dialeto === 'postgres' ? 'VARCHAR(20)' : 'CHAR(20)'}) = ?)
-      ORDER BY t.ativo DESC, t.nome LIMIT 40`, [t, String(texto || '').trim()]);
+      WHERE t.excluido_em IS NULL AND t.e_categoria = 0 AND t.tipo_sistema IN ('I', 'F')`);
+    return todos
+      .filter((t) => String(t.id) === bruto || palavras.every((w) => limpo(`${t.nome} ${t.categoria || ''}`).includes(w)))
+      .sort((a, b) => (Number(b.ativo) || 0) - (Number(a.ativo) || 0) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'))
+      .slice(0, 40)
+      .map(({ ativo, ...t }) => t);
   }
   async function auditoriaEstoqueProduto(id) {
-    return (await q(`SELECT t.id, t.nome, c.nome AS categoria, u.sigla AS unidade FROM sscrop_tipos_despesa t
+    return (await q(`SELECT t.id, t.nome, t.tipo_sistema, c.nome AS categoria, u.sigla AS unidade FROM sscrop_tipos_despesa t
         LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id LEFT JOIN sscrop_unidades u ON u.id = t.unidade_id
-      WHERE t.id = ? AND t.tipo_sistema = 'I'`, [id]))[0] || null;
+      WHERE t.id = ? AND t.tipo_sistema IN ('I', 'F')`, [id]))[0] || null;
   }
   /** Compras do insumo (itens de despesa), com a data, a safra, o fornecedor e o documento. */
   const auditoriaEstoqueCompras = (id) => q(`SELECT i.id, i.lancamento_id, i.quantidade, i.valor, i.recebido, l.data, l.doc_numero, l.safra_id, sa.nome AS safra,

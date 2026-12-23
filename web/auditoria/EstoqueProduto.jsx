@@ -21,12 +21,16 @@ const TIPOS = {
   outra_saida: { nome: 'Outra saída', cor: AMBAR, fundo: '#fff3d6' },
   transferencia: { nome: 'Transferência', cor: CINZA, fundo: '#eef0f3' },
 };
-const Selo = ({ tipo }) => {
+// combustível: a entrada é a compra (não há recebimento) e a baixa é o abastecimento
+const NOMES_COMBUSTIVEL = { recebimento: 'Compra', aplicacao: 'Abastecimento' };
+const nomeTipo = (tipo, comb) => (comb && NOMES_COMBUSTIVEL[tipo]) || TIPOS[tipo]?.nome || tipo;
+const Selo = ({ tipo, comb }) => {
   const x = TIPOS[tipo] || { nome: tipo, cor: CINZA, fundo: '#eee' };
-  return <span style={{ padding: '2px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: x.cor, background: x.fundo, whiteSpace: 'nowrap' }}>{x.nome}</span>;
+  return <span style={{ padding: '2px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: x.cor, background: x.fundo, whiteSpace: 'nowrap' }}>{nomeTipo(tipo, comb)}</span>;
 };
+const SEM_CAIXA_ALTA = { textTransform: 'none', letterSpacing: 'normal', fontWeight: 400 };
 
-/** Campo do produto: procura o insumo pelo nome ou código. */
+/** Campo do produto: procura o insumo ou o combustível pelo nome, pela categoria ou pelo código. */
 function EscolherProduto({ valor, aoEscolher }) {
   const [busca, setBusca] = useState(null);
   const [achados, setAchados] = useState([]);
@@ -38,7 +42,7 @@ function EscolherProduto({ valor, aoEscolher }) {
   }, [busca]);
   if (valor && busca === null) {
     return (
-      <div style={{ ...s.select, width: 420, display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => setBusca('')} title="Trocar o produto">
+      <div style={{ ...s.select, ...SEM_CAIXA_ALTA, width: 420, display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => setBusca('')} title="Trocar o produto">
         <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{valor.nome}
           <span style={{ fontWeight: 400, color: COR.suave }}> · {[valor.id, valor.categoria].filter(Boolean).join(' · ')}</span></div>
         <span style={{ color: AZUL, fontSize: 13, fontWeight: 600 }}>trocar</span>
@@ -47,11 +51,11 @@ function EscolherProduto({ valor, aoEscolher }) {
   }
   return (
     <div style={{ position: 'relative' }}>
-      <input style={{ ...s.select, width: 420 }} autoFocus={busca !== null} placeholder="Produto (insumo): nome ou código" value={busca || ''}
+      <input style={{ ...s.select, ...SEM_CAIXA_ALTA, width: 420 }} autoFocus={busca !== null} placeholder="Insumo ou combustível: nome, categoria ou código" value={busca || ''}
         onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setBusca(valor ? null : ''); if (e.key === 'Enter' && achados[0]) { aoEscolher(achados[0]); setBusca(null); } }} />
       {(busca || '').trim().length >= 2 && (
-        <div style={{ position: 'absolute', zIndex: 30, left: 0, right: 0, top: 'calc(100% + 4px)', background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 10, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 320, overflowY: 'auto' }}>
-          {!achados.length && <div style={{ padding: 12, ...s.aviso }}>Nenhum insumo com esse nome.</div>}
+        <div style={{ ...SEM_CAIXA_ALTA, position: 'absolute', zIndex: 30, left: 0, right: 0, top: 'calc(100% + 4px)', background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 10, boxShadow: '0 12px 30px rgba(0,0,0,0.12)', maxHeight: 320, overflowY: 'auto' }}>
+          {!achados.length && <div style={{ padding: 12, ...s.aviso }}>Nenhum insumo ou combustível com esse nome.</div>}
           {achados.map((p) => (
             <button key={p.id} type="button" onClick={() => { aoEscolher(p); setBusca(null); }}
               style={{ display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', border: 'none', borderBottom: `1px solid ${COR.linha}`, background: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, color: COR.texto }}>
@@ -78,7 +82,7 @@ function LinhaBalanco({ sinal, nome, valor, un, forte, ajuda, cor }) {
 function baixarCsv(r) {
   const cab = ['Data', 'Movimento', 'Documento', 'Quem / onde', 'Ponto de estoque', 'Detalhe', 'Entrada', 'Saída', 'Saldo'];
   const n = (v) => (v == null ? '' : String(v).replace('.', ','));
-  const linhas = r.historico.map((m) => [m.data || '', TIPOS[m.tipo]?.nome || m.tipo, m.documento, m.quem, m.ponto, m.detalhe,
+  const linhas = r.historico.map((m) => [m.data || '', nomeTipo(m.tipo, r.combustivel), m.documento, m.quem, m.ponto, m.detalhe,
     m.sinal > 0 ? n(m.quantidade) : m.sinal === 0 ? `(${n(m.quantidade)})` : '', m.sinal < 0 ? n(m.quantidade) : '', n(m.saldo)]);
   const csv = [cab, ...linhas].map((l) => l.map((x) => `"${String(x ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
   const a = document.createElement('a');
@@ -97,8 +101,10 @@ export default function EstoqueProduto({ safras, safraInicial }) {
   const [todos, setTodos] = useState(false);
   useEffect(() => { if (safraInicial && safra === 'todas') setSafra(safraInicial); }, [safraInicial]);
 
+  const combustivel = produto?.tipo_sistema === 'F';
   const consultar = (atualizar = false) => {
     if (!produto) return;
+    if (combustivel && (!safra || safra === 'todas')) { setR(null); setErro('Para combustível, escolha uma safra: o histórico inteiro tem milhares de abastecimentos e a consulta à SSCrop passaria do tempo.'); return; }
     setCarregando(true); setErro('');
     pedir(`/auditoria/estoque?${new URLSearchParams({ produto: produto.id, safra: safra || 'todas', ...(atualizar ? { atualizar: '1' } : {}) })}`)
       .then(setR).catch((e) => { setErro(e.message); setR(null); }).finally(() => setCarregando(false));
@@ -110,6 +116,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
   const un = r?.unidade || '';
   const p = r?.periodo;
   const bate = r && r.conferencia_ok && difOk(p.diferenca_hoje, r.estoque_sscrop);
+  const comb = Boolean(r?.combustivel);
 
   return (
     <>
@@ -131,9 +138,9 @@ export default function EstoqueProduto({ safras, safraInicial }) {
       </section>
 
       {erro && <div style={s.erro}>{erro}</div>}
-      {!produto && <section style={s.painel}><div style={s.aviso}>Escolha a safra e o produto. O portal busca as compras, as baixas (aplicações e outras saídas) e o estoque, confere se batem e monta o histórico das movimentações.</div></section>}
+      {!produto && <section style={s.painel}><div style={s.aviso}>Escolha a safra e o produto. O portal busca as compras, as baixas (aplicações, abastecimentos no caso de combustível, e outras saídas) e o estoque, confere se batem e monta o histórico das movimentações.</div></section>}
       {produto && carregando && (
-        <section style={s.painel}><div style={s.aviso}>Consultando a SSCrop: aplicações, outras movimentações, transferências e estoque de {produto.nome}. Na primeira consulta do produto pode levar alguns minutos; depois fica guardada por 10 minutos.</div></section>
+        <section style={s.painel}><div style={s.aviso}>Consultando a SSCrop: {combustivel ? 'abastecimentos' : 'aplicações'}, outras movimentações, transferências e estoque de {produto.nome}. Na primeira consulta do produto pode levar alguns minutos; depois fica guardada por 10 minutos.</div></section>
       )}
 
       {r && !carregando && !r.tem_estoque && <section style={s.painel}><div style={s.aviso}>Este produto não aparece no estoque de insumos da SSCrop.</div></section>}
@@ -142,7 +149,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
           {/* conclusão */}
           <section style={{ ...s.painel, borderLeft: `5px solid ${bate ? COR.verdeForte : COR.vermelho}`, padding: '16px 20px' }}>
             <div style={{ fontSize: 18, fontWeight: 800, color: bate ? COR.verdeForte : COR.vermelho }}>
-              {bate ? '✓ Compras, baixas e estoque batem' : '⚠ Não bate: há diferença entre os movimentos e o estoque'}
+              {!bate ? '⚠ Não bate: há diferença entre os movimentos e o estoque' : r.desde ? '✓ As compras batem com a SSCrop' : '✓ Compras, baixas e estoque batem'}
             </div>
             <div style={{ fontSize: 13.5, color: COR.suave, marginTop: 4 }}>
               {r.produto.nome} · {r.safra ? `${r.safra.nome} (${fmtData(r.safra.de)} a ${fmtData(r.safra.ate)})` : 'todo o histórico'} · estoque na SSCrop hoje: <b style={{ color: COR.texto }}>{fmtQ(r.estoque_sscrop, un)}</b>
@@ -155,10 +162,11 @@ export default function EstoqueProduto({ safras, safraInicial }) {
             <section style={{ ...s.painel, marginBottom: 0 }}>
               <h2 style={s.secao}>Balanço {r.safra ? `da ${r.safra.nome}` : 'de todo o histórico'}</h2>
               <div style={{ ...s.aviso, marginBottom: 8 }}>Pelas datas dos movimentos. Transferência só troca o ponto de estoque e não entra na conta.</div>
-              <LinhaBalanco sinal="" nome={r.safra ? `Estoque no início (${fmtData(r.safra.de)})` : 'Estoque inicial do cadastro'} valor={p.inicio} un={un} />
-              <LinhaBalanco sinal="+" nome="Recebido (entrada das compras)" valor={p.recebido} un={un} />
+              <LinhaBalanco sinal="" nome={r.safra ? `Estoque no início (${fmtData(r.safra.de)})` : 'Estoque inicial do cadastro'} valor={p.inicio} un={un}
+                ajuda={r.desde ? 'Calculado de trás para frente: o estoque de hoje na SSCrop menos o que entrou e mais o que saiu desde o início da safra' : undefined} />
+              <LinhaBalanco sinal="+" nome={comb ? 'Comprado (entra direto no estoque)' : 'Recebido (entrada das compras)'} valor={p.recebido} un={un} />
               <LinhaBalanco sinal="+" nome="Outras entradas" valor={p.outras_entradas} un={un} ajuda="Bonificação, remessa, ajuste de entrada" />
-              <LinhaBalanco sinal="−" nome="Aplicado (baixas nas lavouras)" valor={p.aplicado} un={un} />
+              <LinhaBalanco sinal="−" nome={comb ? 'Abastecido (máquinas e veículos)' : 'Aplicado (baixas nas lavouras)'} valor={p.aplicado} un={un} />
               {p.aplicado_por_safra.length > 1 && p.aplicado_por_safra.map((x) => (
                 <div key={x.safra} style={{ display: 'grid', gridTemplateColumns: '22px 1fr auto', gap: 8, padding: '2px 0', fontSize: 12.5, color: COR.suave }}>
                   <span /><span>nos cultivos da {x.safra}</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtQ(x.quantidade, un)}</span>
@@ -174,13 +182,13 @@ export default function EstoqueProduto({ safras, safraInicial }) {
 
             {/* compras da safra × aplicado */}
             <section style={{ ...s.painel, marginBottom: 0 }}>
-              <h2 style={s.secao}>Comprado × aplicado {r.safra ? `na ${r.safra.nome}` : ''}</h2>
-              <div style={{ ...s.aviso, marginBottom: 8 }}>Compras lançadas na safra e aplicações nos cultivos da safra.</div>
+              <h2 style={s.secao}>Comprado × {comb ? 'abastecido' : 'aplicado'} {r.safra ? `na ${r.safra.nome}` : ''}</h2>
+              <div style={{ ...s.aviso, marginBottom: 8 }}>{comb ? 'Compras lançadas na safra e abastecimentos no período da safra.' : 'Compras lançadas na safra e aplicações nos cultivos da safra.'}</div>
               <LinhaBalanco sinal="" nome="Comprado" valor={r.compras_safra.comprado} un={un} />
-              <LinhaBalanco sinal="" nome="Recebido dessas compras" valor={r.compras_safra.recebido} un={un} />
-              <LinhaBalanco sinal="" nome="A receber" valor={r.compras_safra.a_receber} un={un} cor={r.compras_safra.a_receber > 0 ? AMBAR : undefined} />
-              <LinhaBalanco sinal="−" nome="Aplicado na safra" valor={r.compras_safra.aplicado} un={un} />
-              <LinhaBalanco sinal="=" forte nome={r.compras_safra.sobra >= 0 ? 'Sobra (comprado e não aplicado)' : 'Aplicado além do comprado (veio do estoque)'} valor={Math.abs(r.compras_safra.sobra)} un={un} />
+              {!comb && <LinhaBalanco sinal="" nome="Recebido dessas compras" valor={r.compras_safra.recebido} un={un} />}
+              {!comb && <LinhaBalanco sinal="" nome="A receber" valor={r.compras_safra.a_receber} un={un} cor={r.compras_safra.a_receber > 0 ? AMBAR : undefined} />}
+              <LinhaBalanco sinal="−" nome={comb ? 'Abastecido no período' : 'Aplicado na safra'} valor={r.compras_safra.aplicado} un={un} />
+              <LinhaBalanco sinal="=" forte nome={r.compras_safra.sobra >= 0 ? `Sobra (comprado e não ${comb ? 'abastecido' : 'aplicado'})` : `${comb ? 'Abastecido' : 'Aplicado'} além do comprado (veio do estoque)`} valor={Math.abs(r.compras_safra.sobra)} un={un} />
               {r.compras_safra.lista.length > 0 && (
                 <div style={{ marginTop: 12, maxHeight: 220, overflowY: 'auto' }}>
                   <table style={{ ...s.tabela, fontSize: 12.5 }}>
@@ -204,6 +212,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
           {/* conferência com os totais da SSCrop */}
           <section style={s.painel}>
             <h2 style={s.secao}>Conferência com a SSCrop (todo o histórico do produto)</h2>
+            {r.desde && <div style={{ ...s.aviso, marginBottom: 10, color: AMBAR }}>Combustível: os abastecimentos e as outras movimentações foram buscados a partir de {fmtData(r.desde)} (o histórico inteiro tem milhares de abastecimentos). Aqui fica a conferência das compras; o estoque do início da safra é o de hoje na SSCrop menos o que entrou e mais o que saiu desde então.</div>}
             <div style={{ ...s.aviso, marginBottom: 10 }}>O total de cada coluna do estoque da SSCrop × a soma dos movimentos que o portal encontrou. Diferença aqui indica movimento que não está nos relatórios (ou lançado com outro produto).</div>
             <table style={s.tabela}>
               <thead><tr><th style={s.th}>Item</th><th style={{ ...s.th, ...s.num }}>Estoque da SSCrop</th><th style={{ ...s.th, ...s.num }}>Soma dos movimentos</th><th style={{ ...s.th, ...s.num }}>Diferença</th><th style={s.th} /></tr></thead>
@@ -239,7 +248,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
                   return (
                     <button key={k} type="button" onClick={() => setTipos((t) => { const c = new Set(t); if (c.has(k)) c.delete(k); else c.add(k); return c; })}
                       style={{ padding: '4px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 12.5, fontWeight: 600, fontFamily: 'inherit', border: `1px solid ${ativo ? x.cor : COR.borda}`, background: ativo ? x.fundo : '#fff', color: ativo ? x.cor : COR.suave }}>
-                      {x.nome} ({n})
+                      {nomeTipo(k, comb)} ({n})
                     </button>
                   );
                 })}
@@ -257,7 +266,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
                     {vistos.map((m) => (
                       <tr key={m.id}>
                         <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{m.data ? fmtData(m.data) : '–'}</td>
-                        <td style={s.td}><Selo tipo={m.tipo} /></td>
+                        <td style={s.td}><Selo tipo={m.tipo} comb={comb} /></td>
                         <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{m.documento || '–'}</td>
                         <td style={s.td}>{m.quem || '–'}{m.detalhe && <div style={{ fontSize: 11.5, color: COR.suave, maxWidth: 380 }}>{m.detalhe}</div>}</td>
                         <td style={{ ...s.td, fontSize: 12 }}>{m.ponto || '–'}</td>

@@ -61,3 +61,33 @@ test('estoque por produto: conferência com a SSCrop, balanço da safra, compras
   assert.deepEqual([r3.periodo.inicio, r3.periodo.fim, r3.compras_safra.comprado, r3.historico.length], [100, 330, 1000, 9]);
   assert.equal(E.dataLimpa('62026-06-26'), '2026-06-26');
 });
+
+test('estoque por produto: combustível (compra entra direto, baixa é o abastecimento, busca desde o início da safra)', () => {
+  const d = {
+    produto: { id: 62897, nome: 'DIESEL', tipo_sistema: 'F', unidade: 'L' },
+    estoque: { id: 1064, debt_credit_type_id: 62897, unit_name: 'Litro', initial_stock: '0.0', purchases: '1000.0', fuellings: '600.0', other_inputs: '0.0', other_outputs: '50.0' },
+    compras: [
+      { id: 1, quantidade: 400, recebido: null, safra_id: '0', safra: 'Safra 24/25', data: '2024-08-01', fornecedor: 'Posto' }, // antes da busca
+      { id: 2, quantidade: 600, recebido: null, safra_id: '1', safra: 'Safra 25/26', data: '2025-08-01', fornecedor: 'Posto', doc_tipo: 'NF', doc_numero: '9' },
+    ],
+    abastecimentos: [
+      { id: 1, fuelling_date: '2025-09-01', quantity: '300', machine_name: 'Trator 7 - ', stock_point_name: 'Tanque', horimetre: '1200.5', service_type_name: 'Plantio' },
+      { id: 2, fuelling_date: '2026-08-01', quantity: '100', machine_name: 'Amarok', stock_point_name: 'Tanque' }, // depois da safra
+    ],
+    outras: [{ id: 1, move_type: 'output', other_move_date: '2025-10-01', quantity: '50' }],
+    transferencias: [], pontos: [], desde: '2025-07-01',
+  };
+  const r = E.montarCruzamento(d, { safra: { id: '1', nome: 'Safra 25/26', de: '2025-07-01', ate: '2026-06-30' }, hoje: '2026-12-23' });
+  assert.equal(r.combustivel, true);
+  assert.equal(r.unidade, 'Litro');
+  assert.equal(r.estoque_sscrop, 350); // 0 + 1000 + 0 − 600 − 50
+  assert.deepEqual(r.conferencia.map((x) => [x.chave, x.sscrop, x.portal]), [['comprado', 1000, 1000]]);
+  assert.equal(r.conferencia_ok, true);
+  const p = r.periodo;
+  assert.deepEqual([p.inicio, p.recebido, p.aplicado, p.outras_saidas, p.fim, p.hoje_calculado, p.diferenca_hoje], [200, 600, 300, 50, 450, 350, 0]);
+  assert.deepEqual(p.aplicado_por_safra, []);
+  assert.deepEqual([r.compras_safra.comprado, r.compras_safra.recebido, r.compras_safra.a_receber, r.compras_safra.aplicado, r.compras_safra.sobra], [600, 600, 0, 300, 300]);
+  assert.deepEqual(r.historico.map((m) => [m.data, m.tipo, m.saldo]), [['2025-08-01', 'recebimento', 800], ['2025-09-01', 'aplicacao', 500], ['2025-10-01', 'outra_saida', 450]]);
+  assert.equal(r.historico[1].quem, 'Trator 7');
+  assert.equal(E.eCombustivel({ tipo_sistema: 'I' }), false);
+});

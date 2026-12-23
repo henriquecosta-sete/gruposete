@@ -197,15 +197,20 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     const id = Number(req.query.produto);
     if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'Escolha o produto.' });
     const produto = await repo.auditoriaEstoqueProduto(id);
-    if (!produto) return res.status(404).json({ error: 'Produto não encontrado entre os insumos da SSCrop.' });
+    if (!produto) return res.status(404).json({ error: 'Produto não encontrado entre os insumos e combustíveis da SSCrop.' });
     if (!api) return res.status(503).json({ error: 'A consulta à SSCrop não está disponível aqui.' });
     const safras = (await repo.safras()).filter((x) => x.data_inicial && x.data_final);
     const s0 = req.query.safra && req.query.safra !== 'todas' ? safras.find((x) => String(x.id) === String(req.query.safra)) : null;
     if (req.query.safra && req.query.safra !== 'todas' && !s0) return res.status(400).json({ error: 'Safra não encontrada.' });
-    let doSscrop = cacheSscrop.get(id);
+    // combustível: milhares de abastecimentos; a busca começa no início da safra (todo o histórico passaria do tempo)
+    const comb = Estoque.eCombustivel(produto);
+    if (comb && !s0) return res.status(400).json({ error: 'Para combustível, escolha uma safra: o histórico inteiro tem milhares de abastecimentos e a consulta à SSCrop passaria do tempo.' });
+    const desde = comb ? s0.data_inicial : null;
+    const chave = `${id}|${desde || ''}`;
+    let doSscrop = cacheSscrop.get(chave);
     if (!doSscrop || req.query.atualizar || Date.now() - doSscrop.em > 10 * 60 * 1000) {
-      doSscrop = { em: Date.now(), dados: await Estoque.buscarNaSscrop(api, id) };
-      cacheSscrop.set(id, doSscrop);
+      doSscrop = { em: Date.now(), dados: await Estoque.buscarNaSscrop(api, produto, { desde }) };
+      cacheSscrop.set(chave, doSscrop);
     }
     const [compras, recebimentos, pontos] = await Promise.all([repo.auditoriaEstoqueCompras(id), repo.auditoriaEstoqueRecebimentos(id), repo.auditoriaPontosEstoque()]);
     const r = Estoque.montarCruzamento({ produto: { ...produto, id: Number(produto.id) }, ...doSscrop.dados, compras, recebimentos, pontos },
