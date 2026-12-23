@@ -129,13 +129,39 @@ function PontosFazenda({ aoSalvar, aoFechar }) {
 }
 
 /** Uma linha do balanço: sinal, nome, quantidade. */
-function LinhaBalanco({ sinal, nome, valor, un, forte, ajuda, cor }) {
+function LinhaBalanco({ sinal, nome, valor, un, forte, ajuda, cor, movs, aoVerNoHistorico }) {
+  const [aberto, setAberto] = useState(false);
+  const clicavel = Boolean(movs && movs.length);
+  const maiores = clicavel && aberto ? [...movs].sort((a, b) => b.quantidade - a.quantidade).slice(0, 30) : [];
   return (
-    <div title={ajuda} style={{ display: 'grid', gridTemplateColumns: '22px 1fr auto', gap: 8, alignItems: 'baseline', padding: '7px 0', borderTop: forte ? `2px solid ${COR.texto}` : `1px solid ${COR.linha}`, fontWeight: forte ? 800 : 400 }}>
-      <span style={{ color: COR.suave, fontWeight: 700, textAlign: 'center' }}>{sinal}</span>
-      <span>{nome}</span>
-      <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: forte ? 800 : 600, color: cor || COR.texto }}>{fmtQ(valor, un)}</span>
-    </div>
+    <>
+      <div title={clicavel ? `${ajuda ? `${ajuda}. ` : ''}Clique para ver os movimentos` : ajuda} onClick={clicavel ? () => setAberto((x) => !x) : undefined}
+        style={{ display: 'grid', gridTemplateColumns: '22px 1fr auto', gap: 8, alignItems: 'baseline', padding: '7px 0', borderTop: forte ? `2px solid ${COR.texto}` : `1px solid ${COR.linha}`, fontWeight: forte ? 800 : 400, cursor: clicavel ? 'pointer' : 'default' }}>
+        <span style={{ color: COR.suave, fontWeight: 700, textAlign: 'center' }}>{sinal}</span>
+        <span>{nome}{clicavel && <span style={{ color: AZUL, fontSize: 12.5, fontWeight: 600, marginLeft: 8 }}>{aberto ? '▾' : '▸'} {movs.length} movimento{movs.length > 1 ? 's' : ''}</span>}</span>
+        <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: forte ? 800 : 600, color: cor || COR.texto }}>{fmtQ(valor, un)}</span>
+      </div>
+      {aberto && clicavel && (
+        <div style={{ margin: '2px 0 10px 30px', padding: '6px 10px', background: '#f7f8fa', borderRadius: 8, fontSize: 12.5 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <tbody>
+              {maiores.map((m) => (
+                <tr key={m.id} style={{ borderBottom: `1px solid ${COR.linha}` }}>
+                  <td style={{ padding: '5px 6px', whiteSpace: 'nowrap', verticalAlign: 'top' }}>{m.data ? fmtData(m.data) : '–'}</td>
+                  <td style={{ padding: '5px 6px', whiteSpace: 'nowrap', verticalAlign: 'top' }}>{m.documento || '–'}</td>
+                  <td style={{ padding: '5px 6px', verticalAlign: 'top' }}>{m.quem || m.ponto || '–'}{m.detalhe && <div style={{ color: COR.suave }}>{m.detalhe}</div>}{m.quem && m.ponto && <div style={{ color: COR.suave }}>{m.ponto}</div>}</td>
+                  <td style={{ padding: '5px 6px', textAlign: 'right', whiteSpace: 'nowrap', verticalAlign: 'top', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtQ(m.quantidade, un)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, color: COR.suave }}>
+            <span>{movs.length > 30 ? `Os 30 maiores de ${movs.length}.` : 'Do maior para o menor.'}</span>
+            {aoVerNoHistorico && <button type="button" onClick={aoVerNoHistorico} style={{ border: 'none', background: 'none', color: AZUL, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5 }}>Ver no histórico (em ordem de data) ↓</button>}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -180,6 +206,9 @@ export default function EstoqueProduto({ safras, safraInicial }) {
   const p = r?.periodo;
   const bate = r && r.conferencia_ok && difOk(p.diferenca_hoje, r.estoque_sscrop);
   const comb = Boolean(r?.combustivel);
+  // os movimentos de cada linha do balanço (o histórico é o período) e o atalho para filtrar o histórico por eles
+  const doTipo = (tipo, sinal) => (r ? r.historico.filter((m) => m.tipo === tipo && (sinal == null || m.sinal === sinal)) : []);
+  const verNoHistorico = (tipo) => () => { setTipos(new Set([tipo])); setTodos(true); setTimeout(() => document.getElementById('historico-estoque')?.scrollIntoView({ behavior: 'smooth' }), 50); };
 
   return (
     <>
@@ -239,17 +268,17 @@ export default function EstoqueProduto({ safras, safraInicial }) {
               {r.fazenda?.inicial_fora && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>O estoque inicial do cadastro ({fmtQ(r.estoque_inicial_cadastro, un)}) não tem ponto de estoque e fica fora da fazenda.</div>}
               <LinhaBalanco sinal="" nome={r.fazenda?.inicio_desconhecido ? 'Início (não conhecido)' : r.safra ? `Estoque no início (${fmtData(r.safra.de)})` : r.fazenda ? 'Início' : 'Estoque inicial do cadastro'} valor={p.inicio} un={un}
                 ajuda={r.desde && !r.fazenda ? 'Calculado de trás para frente: o estoque de hoje na SSCrop menos o que entrou e mais o que saiu desde o início da safra' : undefined} />
-              <LinhaBalanco sinal="+" nome={comb ? 'Comprado (entra direto no estoque)' : 'Recebido (entrada das compras)'} valor={p.recebido} un={un} />
-              <LinhaBalanco sinal="+" nome="Outras entradas" valor={p.outras_entradas} un={un} ajuda="Bonificação, remessa, ajuste de entrada" />
-              <LinhaBalanco sinal="−" nome={comb ? 'Abastecido (máquinas e veículos)' : 'Aplicado (baixas nas lavouras)'} valor={p.aplicado} un={un} />
+              <LinhaBalanco sinal="+" nome={comb ? 'Comprado (entra direto no estoque)' : 'Recebido (entrada das compras)'} valor={p.recebido} un={un} movs={doTipo('recebimento')} aoVerNoHistorico={verNoHistorico('recebimento')} />
+              <LinhaBalanco sinal="+" nome="Outras entradas" valor={p.outras_entradas} un={un} ajuda="Bonificação, remessa, ajuste de entrada" movs={doTipo('outra_entrada')} aoVerNoHistorico={verNoHistorico('outra_entrada')} />
+              <LinhaBalanco sinal="−" nome={comb ? 'Abastecido (máquinas e veículos)' : 'Aplicado (baixas nas lavouras)'} valor={p.aplicado} un={un} movs={doTipo('aplicacao')} aoVerNoHistorico={verNoHistorico('aplicacao')} />
               {p.aplicado_por_safra.length > 1 && p.aplicado_por_safra.map((x) => (
                 <div key={x.safra} style={{ display: 'grid', gridTemplateColumns: '22px 1fr auto', gap: 8, padding: '2px 0', fontSize: 12.5, color: COR.suave }}>
                   <span /><span>nos cultivos da {x.safra}</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtQ(x.quantidade, un)}</span>
                 </div>
               ))}
-              <LinhaBalanco sinal="−" nome="Outras saídas" valor={p.outras_saidas} un={un} ajuda="Sinistro, perda, venda, ajuste de saída" />
-              {r.fazenda && <LinhaBalanco sinal="+" nome="Transferido de outras fazendas" valor={p.transf_entrada} un={un} />}
-              {r.fazenda && <LinhaBalanco sinal="−" nome="Transferido para outras fazendas" valor={p.transf_saida} un={un} />}
+              <LinhaBalanco sinal="−" nome="Outras saídas" valor={p.outras_saidas} un={un} ajuda="Sinistro, perda, venda, ajuste de saída" movs={doTipo('outra_saida')} aoVerNoHistorico={verNoHistorico('outra_saida')} />
+              {r.fazenda && <LinhaBalanco sinal="+" nome="Transferido de outras fazendas" valor={p.transf_entrada} un={un} movs={doTipo('transferencia', 1)} aoVerNoHistorico={verNoHistorico('transferencia')} />}
+              {r.fazenda && <LinhaBalanco sinal="−" nome="Transferido para outras fazendas" valor={p.transf_saida} un={un} movs={doTipo('transferencia', -1)} aoVerNoHistorico={verNoHistorico('transferencia')} />}
               <LinhaBalanco sinal="=" forte nome={r.safra && !r.safra.em_andamento ? `Estoque no fim (${fmtData(r.safra.ate)})` : 'Estoque calculado hoje'} valor={r.safra && !r.safra.em_andamento ? p.fim : p.hoje_calculado} un={un} />
               {r.safra && !r.safra.em_andamento && <LinhaBalanco sinal="" nome="Estoque calculado hoje (com os movimentos depois da safra)" valor={p.hoje_calculado} un={un} />}
               {!r.fazenda && <LinhaBalanco sinal="" nome="Estoque na SSCrop hoje" valor={r.estoque_sscrop} un={un} />}
@@ -317,7 +346,7 @@ export default function EstoqueProduto({ safras, safraInicial }) {
           <section style={s.painel}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
               <div>
-                <h2 style={s.secao}>Histórico das movimentações</h2>
+                <h2 id="historico-estoque" style={s.secao}>Histórico das movimentações</h2>
                 <div style={s.aviso}>{r.safra ? `Na ${r.safra.nome}` : 'Todo o histórico'}, em ordem de data. {r.fazenda
                   ? `Só os movimentos dos pontos de estoque da ${r.fazenda.nome}; o saldo começa em ${fmtQ(p.inicio, un)}.`
                   : `O saldo começa no estoque do início (${fmtQ(p.inicio, un)}).`}</div>
