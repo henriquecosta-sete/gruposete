@@ -6,6 +6,7 @@ import Formulario from './Formulario';
 import Detalhe from './Detalhe';
 import Logistica from './Logistica';
 import ListaGeral from './ListaGeral';
+import Indicadores from './Indicadores';
 import JanelaPedidoDireto from './PedidoDireto';
 import { EsqueciSenha } from '../Senha';
 
@@ -151,11 +152,13 @@ export default function Suprimentos() {
         {pode('solicitacoes.incluir') && <button type="button" style={estiloAba(aba === 'nova')} onClick={() => { setAba('nova'); setAberta(null); setEditando(null); }}>+ Nova solicitação</button>}
         {pode('pedido_direto.incluir') && <button type="button" style={estiloAba(false)} title="Compra feita fora da solicitação de compras: só a nota chegou para o lançamento" onClick={() => setDireto(true)}>+ Pedido direto</button>}
         <button type="button" style={estiloAba(aba === 'lista')} title="Todas as solicitações e todos os pedidos, em lista" onClick={() => { setAba('lista'); setAberta(null); setEditando(null); }}>Lista geral</button>
+        {eu.ve_indicadores && <button type="button" style={estiloAba(aba === 'indicadores')} title="Gestão à vista e avaliação das compras" onClick={() => { setAba('indicadores'); setAberta(null); setEditando(null); }}>Painel de compras</button>}
         {pode('recebimento.ver') && <button type="button" style={estiloAba(aba === 'logistica')} onClick={() => { setAba('logistica'); setAberta(null); setEditando(null); }}>Recebimento e envio</button>}
       </div>
 
       {aba === 'lista' && <ListaGeral key={novoDireto?.n || 0} eu={eu} cadastros={cad} aoAbrir={(id) => abrir(id)} visaoInicial={novoDireto ? 'pedidos' : 'solicitacoes'}
         avisoInicial={novoDireto ? `Pedido direto ${novoDireto.codigo} lançado.` : ''} />}
+      {aba === 'indicadores' && eu.ve_indicadores && <Indicadores />}
       {aba === 'logistica' && pode('recebimento.ver') && <Logistica eu={eu} cadastros={cad} aoAbrir={(id) => abrir(id)} aoMudar={() => setRecarga((r) => r + 1)} />}
       {direto && <JanelaPedidoDireto cadastros={cad} aoFechar={() => setDireto(false)}
         aoCriar={(r) => { setDireto(false); setNovoDireto({ codigo: r.codigo, n: Date.now() }); setAba('lista'); setAberta(null); setEditando(null); setRecarga((x) => x + 1); }} />}

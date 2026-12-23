@@ -1,0 +1,62 @@
+'use strict';
+/** Painel de compras (server/suprimentos/indicadores.js): cálculo puro com dados montados à mão. */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const I = require('../server/suprimentos/indicadores');
+
+const dados = () => ({
+  fazendas: [{ id: 1, nome: 'Fazenda A' }],
+  solicitacoes: [
+    { id: 's1', prioridade: 'urgente', status: 'concluida', fazenda_id: 1, enviado_em: '2026-12-01T12:00:00Z', aprovado_em: '2026-12-02T12:00:00Z' },
+    { id: 's2', prioridade: 'normal', status: 'aprovada', fazenda_id: 1, enviado_em: '2026-12-03T12:00:00Z', aprovado_em: '2026-12-03T18:00:00Z' },
+  ],
+  solItens: [{ solicitacao_id: 's1', ordem: 1, quantidade: 10 }],
+  pedidos: [
+    // fluxo: cotação c1 com 3 propostas no item 1 (10, 12, 14) → escolhido 10; média 12 → economia (12−10)×10 = 20
+    { id: 'p1', numero: 1, solicitacao_id: 's1', cotacao_id: 'c1', fornecedor_id: 'f1', fornecedor: 'Forn 1', documento: '111', valor_total: 100, status: 'faturado',
+      criado_em: '2026-12-04T12:00:00Z', aprovado_em: '2026-12-05T12:00:00Z', direto: 0, fazenda_id: 1, tipo: 'estoque', prazo_entrega_dias: 2, lancado_por: 'Comprador X', nota_chave: 'k' },
+    // direto: fora dos compradores, sem nota
+    { id: 'p2', numero: 2, solicitacao_id: null, fornecedor: 'Forn 2', documento: '222', valor_total: 300, status: 'aprovado', criado_em: '2026-12-06T12:00:00Z',
+      aprovado_em: '2026-12-06T12:00:00Z', direto: 1, fazenda_id: 1, tipo: 'aplicacao', responsavel: 'Fulano', lancado_por: 'Lançador' },
+    // reprovado: fora dos totais
+    { id: 'p3', numero: 3, solicitacao_id: 's2', valor_total: 50, status: 'reprovado', criado_em: '2026-12-07T12:00:00Z', direto: 0, fazenda_id: 1 },
+  ],
+  cotFornecedores: [{ id: 'f1', cotacao_id: 'c1', respondeu: 1 }, { id: 'f2', cotacao_id: 'c1', respondeu: 1 }, { id: 'f3', cotacao_id: 'c1', respondeu: 1 }],
+  precos: [
+    { cotacao_id: 'c1', fornecedor_id: 'f1', ordem: 1, preco_unitario: 10, quantidade: 10, escolhido: 1 },
+    { cotacao_id: 'c1', fornecedor_id: 'f2', ordem: 1, preco_unitario: 12, quantidade: 10, escolhido: 0 },
+    { cotacao_id: 'c1', fornecedor_id: 'f3', ordem: 1, preco_unitario: 14, quantidade: 10, escolhido: 0 },
+  ],
+  recebimentos: [{ pedido_id: 'p1', recebido_em: '2026-12-06T12:00:00Z' }], // 1 dia depois: no prazo (2 dias)
+  conferencias: [{ pedido_id: 'p1', divergencia: 'ok' }, { pedido_id: 'p1', divergencia: 'falta' }],
+});
+
+test('painel de compras: fora dos compradores, economia, concorrência, ciclo, prazo e abertos', () => {
+  const r = I.montarIndicadores(dados(), { periodo: { de: '2026-12-01', ate: '2026-12-31' }, hoje: new Date('2026-12-20T12:00:00Z') });
+  assert.equal(r.resumo.valor, 400);
+  assert.equal(r.resumo.pedidos, 2);
+  assert.equal(r.resumo.reprovados, 1);
+  assert.deepEqual([r.fora.n, r.fora.valor, r.fora.pct_valor, r.fora.pct_n], [1, 300, 75, 50]);
+  assert.equal(r.fora.por_responsavel[0].nome, 'Fulano');
+  assert.equal(r.fora.lista[0].lancado_por, 'Lançador');
+  assert.deepEqual([r.economia.valor, r.economia.base, r.economia.pct, r.economia.acima_menor], [20, 120, 16.7, 0]);
+  assert.equal(r.concorrencia.tres.n, 1);
+  assert.equal(r.ciclo.pedido.mediana, 4); // enviada 01/12 → pedido aprovado 05/12
+  assert.equal(r.ciclo.etapas.find((e) => e.chave === 'entrega').mediana, 1);
+  assert.deepEqual([r.entrega.com_prazo, r.entrega.no_prazo, r.entrega.pct], [1, 1, 100]);
+  assert.deepEqual([r.conferencia.itens, r.conferencia.divergentes], [2, 1]);
+  assert.deepEqual([r.sem_nf.n, r.sem_nf.valor], [1, 300]);
+  assert.equal(r.resumo.pct_urgentes, 50);
+  assert.equal(r.abertos.sol_aguardando_compra, 1);
+  assert.equal(r.abertos.a_receber, 1); // o direto (aplicação) ainda não chegou: conta
+});
+
+test('painel de compras: fora do período não entra; período pelos atalhos', () => {
+  const r = I.montarIndicadores(dados(), { periodo: { de: '2027-01-01', ate: '2027-01-31' } });
+  assert.equal(r.resumo.pedidos, 0);
+  assert.equal(r.fora.pct_valor, null);
+  const hoje = new Date('2026-12-22T15:00:00Z');
+  assert.deepEqual(I.periodo({ atalho: 'mes' }, hoje), { de: '2026-12-01', ate: '2026-12-22', atalho: 'mes' });
+  assert.equal(I.periodo({ atalho: '30' }, hoje).de, '2026-11-23');
+});

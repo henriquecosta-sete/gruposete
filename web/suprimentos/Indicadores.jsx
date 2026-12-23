@@ -1,0 +1,307 @@
+import React, { useEffect, useState } from 'react';
+import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
+import { Painel } from '../ui';
+import { sup, categoriaDe } from './base';
+
+/**
+ * Suprimentos › Painel de compras: gestão à vista e avaliação das compras. O cálculo está em
+ * server/suprimentos/indicadores.js; aqui só a apresentação.
+ * Cores das séries (validadas para daltonismo): azul = pelo fluxo (com cotação), laranja = pedido direto (fora dos compradores).
+ */
+
+const AZUL = '#257de0';
+const LARANJA = '#f47230';
+const VERDE = COR.verdeForte;
+const PERIODOS = [['mes', 'Este mês'], ['30', 'Últimos 30 dias'], ['90', 'Últimos 90 dias'], ['ano', 'Este ano'], ['tudo', 'Desde o início']];
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const nomeMes = (m) => `${MESES[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`;
+const pc = (n) => `PC-${String(n).padStart(5, '0')}`;
+const R = (v) => fmtMoeda(v, 'R$', { compacto: true });
+const pctTxt = (v) => (v == null ? '–' : `${fmtNum(v, v >= 10 || v === 0 ? 0 : 1)}%`);
+const diasTxt = (v) => (v == null ? '–' : v * 24 < 1 ? 'menos de 1 h' : v < 1 ? `${fmtNum(v * 24, 0)} h` : `${fmtNum(v, 1)} dias`);
+
+const grade = (min) => ({ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))`, gap: 14 });
+const rotulo = { fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: COR.suave };
+
+/** Número-destaque: rótulo, valor grande e a linha de apoio. `alerta`: ícone + texto (nunca só a cor). */
+function Numero({ titulo, valor, apoio, alerta, ajuda }) {
+  return (
+    <div style={{ ...s.painel, padding: '16px 18px', marginBottom: 0 }} title={ajuda}>
+      <div style={rotulo}>{titulo}</div>
+      <div style={{ fontSize: 26, fontWeight: 800, margin: '6px 0 2px', fontVariantNumeric: 'tabular-nums', color: COR.texto }}>{valor}</div>
+      {apoio && <div style={{ fontSize: 12, color: COR.suave }}>{apoio}</div>}
+      {alerta && <div style={{ fontSize: 12, fontWeight: 700, color: alerta.cor, marginTop: 6 }}>{alerta.icone} {alerta.texto}</div>}
+    </div>
+  );
+}
+
+/** Barra horizontal de um ranking: nome, barra proporcional ao maior e o valor escrito ao lado (sem depender da cor). */
+function Ranking({ itens, cor = VERDE, valor = (x) => R(x.valor), extra, vazio = 'Nada no período.' }) {
+  if (!itens.length) return <div style={s.aviso}>{vazio}</div>;
+  const max = Math.max(...itens.map((x) => x.valor || 0), 1);
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      {itens.map((x) => (
+        <div key={x.chave} title={`${x.nome}: ${R(x.valor)} · ${x.n} pedido(s)${x.pct != null ? ` · ${pctTxt(x.pct)} do total` : ''}`}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13, marginBottom: 3 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.nome}</span>
+            <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{valor(x)}{extra ? <span style={{ fontWeight: 400, color: COR.suave }}> · {extra(x)}</span> : null}</span>
+          </div>
+          <div style={{ height: 8, background: COR.trilha, borderRadius: 4 }}>
+            <div style={{ width: `${Math.max(2, ((x.valor || 0) / max) * 100)}%`, height: 8, background: cor, borderRadius: 4 }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Barra dividida em partes (concorrência): cada parte com o rótulo escrito embaixo. */
+function Partes({ partes }) {
+  const total = partes.reduce((t, p) => t + (p.valor || 0), 0);
+  if (!total) return <div style={s.aviso}>Nenhum pedido do fluxo no período.</div>;
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 2, height: 16, marginBottom: 10 }}>
+        {partes.filter((p) => p.valor > 0).map((p) => (
+          <div key={p.nome} title={`${p.nome}: ${R(p.valor)} (${pctTxt((p.valor / total) * 100)}) · ${p.n} pedido(s)`}
+            style={{ flex: p.valor, background: p.cor, borderRadius: 4, minWidth: 4 }} />
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 12 }}>
+        {partes.map((p) => (
+          <span key={p.nome} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 3, background: p.cor }} />
+            {p.nome}: <strong>{pctTxt(total ? (p.valor / total) * 100 : null)}</strong> <span style={{ color: COR.suave }}>({p.n})</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Valor por mês, empilhado: fluxo (azul) e direto (laranja), com legenda, total escrito e dica ao passar o mouse. */
+function GraficoMeses({ meses }) {
+  const [dica, setDica] = useState(null);
+  if (!meses.length) return <div style={s.aviso}>Nenhum pedido aprovado no período.</div>;
+  const max = Math.max(...meses.map((m) => m.fluxo + m.direto), 1);
+  const ALT = 150;
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 16, fontSize: 12, marginBottom: 10 }}>
+        {[[AZUL, 'Pelo fluxo (com cotação)'], [LARANJA, 'Pedido direto (fora dos compradores)']].map(([c, t]) => (
+          <span key={t} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c }} />{t}</span>
+        ))}
+      </div>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 10, height: ALT + 44, borderBottom: `1px solid ${COR.borda}`, paddingTop: 4 }}
+        onMouseLeave={() => setDica(null)}>
+        {meses.map((m) => {
+          const tot = m.fluxo + m.direto;
+          const hF = (m.fluxo / max) * ALT;
+          const hD = (m.direto / max) * ALT;
+          return (
+            <div key={m.mes} style={{ flex: '1 1 0', maxWidth: 90, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%', cursor: 'default' }}
+              onMouseEnter={() => setDica(m)}>
+              <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 4, fontVariantNumeric: 'tabular-nums' }}>{R(tot)}</div>
+              <div style={{ width: '70%', display: 'flex', flexDirection: 'column', gap: m.direto > 0 && m.fluxo > 0 ? 2 : 0 }}>
+                {m.direto > 0 && <div style={{ height: Math.max(hD, 3), background: LARANJA, borderRadius: '4px 4px 0 0' }} />}
+                {m.fluxo > 0 && <div style={{ height: Math.max(hF, 3), background: AZUL, borderRadius: m.direto > 0 ? 0 : '4px 4px 0 0' }} />}
+              </div>
+            </div>
+          );
+        })}
+        {dica && (
+          <div style={{ position: 'absolute', top: 0, right: 0, background: '#fff', border: `1px solid ${COR.borda}`, borderRadius: 10, padding: '8px 12px', fontSize: 12, boxShadow: '0 6px 20px rgba(0,0,0,0.08)', pointerEvents: 'none' }}>
+            <strong>{nomeMes(dica.mes)}</strong> · {R(dica.fluxo + dica.direto)}
+            <div>Fluxo: {R(dica.fluxo)} ({dica.n_fluxo})</div>
+            <div>Direto: {R(dica.direto)} ({dica.n_direto}) · {pctTxt(dica.fluxo + dica.direto ? (dica.direto / (dica.fluxo + dica.direto)) * 100 : null)}</div>
+          </div>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+        {meses.map((m) => <div key={m.mes} style={{ flex: '1 1 0', maxWidth: 90, textAlign: 'center', fontSize: 12, color: COR.suave }}>{nomeMes(m.mes)}</div>)}
+      </div>
+    </div>
+  );
+}
+
+/** Ciclo por etapa: mediana de cada etapa numa barra, para ver onde a compra demora. */
+function Ciclo({ ciclo }) {
+  const max = Math.max(...ciclo.etapas.map((e) => e.mediana || 0), 0.5);
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      {ciclo.etapas.map((e, i) => (
+        <div key={e.chave} title={`${e.ajuda} · mediana ${diasTxt(e.mediana)} · média ${diasTxt(e.media)} · ${e.n} caso(s)`}
+          style={{ display: 'grid', gridTemplateColumns: '24px 190px 1fr 90px', alignItems: 'center', gap: 10, fontSize: 13 }}>
+          <span style={{ width: 22, height: 22, borderRadius: 999, background: COR.verdeClaro, color: VERDE, fontWeight: 800, fontSize: 12, display: 'grid', placeItems: 'center' }}>{i + 1}</span>
+          <span>{e.nome}<span style={{ display: 'block', fontSize: 11, color: COR.suave }}>{e.ajuda}</span></span>
+          <div style={{ height: 10, background: COR.trilha, borderRadius: 4 }}>
+            <div style={{ width: `${e.mediana ? Math.max(2, (e.mediana / max) * 100) : 0}%`, height: 10, background: VERDE, borderRadius: 4 }} />
+          </div>
+          <strong style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{diasTxt(e.mediana)}</strong>
+        </div>
+      ))}
+      <div style={{ fontSize: 12, color: COR.suave }}>Mediana de cada etapa (metade das compras leva menos que isso). Passe o mouse para ver a média e quantos casos.</div>
+    </div>
+  );
+}
+
+export default function Indicadores() {
+  const [atalho, setAtalho] = useState('90');
+  const [fazenda, setFazenda] = useState('');
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState('');
+  useEffect(() => {
+    setErro('');
+    sup(`/indicadores?atalho=${atalho}${fazenda ? `&fazenda=${fazenda}` : ''}`).then(setD).catch((e) => setErro(e.message));
+  }, [atalho, fazenda]);
+
+  const filtros = (
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
+      <label style={rotulo}>Período
+        <select style={{ ...s.select, display: 'block', marginTop: 4 }} value={atalho} onChange={(e) => setAtalho(e.target.value)}>
+          {PERIODOS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+        </select>
+      </label>
+      {d && d.fazendas.length > 1 && (
+        <label style={rotulo}>Fazenda
+          <select style={{ ...s.select, display: 'block', marginTop: 4 }} value={fazenda} onChange={(e) => setFazenda(e.target.value)}>
+            <option value="">Todas</option>
+            {d.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+          </select>
+        </label>
+      )}
+      {d && <span style={{ fontSize: 12, color: COR.suave, paddingBottom: 12 }}>{d.periodo.de ? `${fmtData(d.periodo.de)} a ${fmtData(d.periodo.ate)}` : `até ${fmtData(d.periodo.ate)}`} · pedidos pela data de aprovação</span>}
+    </div>
+  );
+  if (erro) return <div>{filtros}<div style={s.erro}>{erro}</div></div>;
+  if (!d) return <div>{filtros}<div style={s.aviso}>Carregando…</div></div>;
+
+  const { resumo: r, fora, concorrencia: cc, economia: ec } = d;
+  const acima = fora.pct_valor != null && fora.pct_valor > fora.referencia;
+  return (
+    <div>
+      {filtros}
+
+      {/* 1. compras fora dos compradores */}
+      <section style={{ ...s.painel, borderLeft: `5px solid ${LARANJA}` }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', marginBottom: 14 }}>
+          <div>
+            <h2 style={s.secao}>Compras fora dos compradores</h2>
+            <div style={{ ...s.aviso, marginTop: 4 }}>Pedidos diretos: compra feita por outra pessoa, sem solicitação nem cotação. No mercado, o acompanhado é manter abaixo de {fora.referencia}% do valor.</div>
+          </div>
+        </div>
+        <div style={{ ...grade(170), marginBottom: 16 }}>
+          <Numero titulo="Do valor comprado" valor={pctTxt(fora.pct_valor)} apoio={`${R(fora.valor)} de ${R(r.valor)}`}
+            alerta={fora.pct_valor == null ? null : acima ? { icone: '▲', texto: `acima da referência de ${fora.referencia}%`, cor: '#b45309' } : { icone: '✓', texto: `dentro da referência de ${fora.referencia}%`, cor: VERDE }} />
+          <Numero titulo="Dos pedidos" valor={pctTxt(fora.pct_n)} apoio={`${fora.n} de ${r.pedidos} pedido(s)`} />
+          <div style={{ ...s.painel, padding: '16px 18px', marginBottom: 0 }}>
+            <div style={{ ...rotulo, marginBottom: 10 }}>Quem comprou</div>
+            <Ranking itens={fora.por_responsavel} cor={LARANJA} extra={(x) => `${x.n} pedido(s)`} vazio="Nenhum pedido direto no período." />
+          </div>
+        </div>
+        {fora.lista.length > 0 && (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={s.tabela}>
+              <thead>
+                <tr><th style={s.th}>Pedido</th><th style={s.th}>Aprovado</th><th style={s.th}>Quem comprou</th><th style={s.th}>Lançado por</th><th style={s.th}>Fornecedor</th><th style={s.th}>Para</th><th style={{ ...s.th, ...s.num }}>Valor</th></tr>
+              </thead>
+              <tbody>
+                {fora.lista.map((p) => (
+                  <tr key={p.id}>
+                    <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{pc(p.numero)}<div style={{ fontSize: 11, fontWeight: 400, color: COR.suave }}>{categoriaDe(p.tipo).nome}</div></td>
+                    <td style={s.td}>{fmtData(p.aprovado_em)}</td>
+                    <td style={s.td}>{p.responsavel || '–'}</td>
+                    <td style={s.td}>{p.lancado_por || '–'}</td>
+                    <td style={s.td}>{p.fornecedor}</td>
+                    <td style={{ ...s.td, fontSize: 12 }}>{[p.fazenda, p.maquina].filter(Boolean).join(' · ') || '–'}</td>
+                    <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{fmtMoeda(p.valor)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* 2. números principais */}
+      <div style={{ ...grade(260), marginBottom: 18 }}>
+        <Numero titulo="Valor comprado" valor={R(r.valor)} apoio={`${r.pedidos} pedido(s) · média ${R(r.ticket)} · ${r.fornecedores} fornecedor(es)`} />
+        <Numero titulo="Economia negociada" valor={R(ec.valor)} apoio={`${pctTxt(ec.pct)} abaixo da média das propostas · ${ec.itens} item(ns)`}
+          ajuda="Em cada item escolhido no mapa: média das propostas recebidas menos o preço escolhido, vezes a quantidade (só itens com 2+ propostas)." />
+        <Numero titulo="Compra com concorrência" valor={pctTxt(cc.tres.pct_valor != null && cc.duas.pct_valor != null ? cc.tres.pct_valor + cc.duas.pct_valor : null)}
+          apoio={`do valor com 2+ propostas · média ${fmtNum(cc.media_propostas, 1)} por cotação`} />
+        <Numero titulo="Solicitação → pedido aprovado" valor={diasTxt(d.ciclo.pedido.mediana)} apoio={`mediana · ${d.ciclo.pedido.n} pedido(s) do fluxo`} />
+        <Numero titulo="Entrega no prazo" valor={pctTxt(d.entrega.pct)} apoio={`${d.entrega.no_prazo} de ${d.entrega.com_prazo} com prazo informado`}
+          alerta={d.entrega.atrasados.length ? { icone: '⚠', texto: `${d.entrega.atrasados.length} pedido(s) atrasado(s) sem chegar`, cor: COR.vermelho } : null} />
+        <Numero titulo="Solicitações urgentes" valor={pctTxt(r.pct_urgentes)} apoio={`${r.urgentes} de ${r.solicitacoes} (urgente ou alta)`}
+          ajuda="Compras com prioridade urgente ou alta: muitas urgências indicam falta de planejamento." />
+        <Numero titulo="Aprovados sem nota fiscal" valor={String(d.sem_nf.n)} apoio={R(d.sem_nf.valor)} />
+        <Numero titulo="Divergência no recebimento" valor={pctTxt(d.conferencia.pct)} apoio={`${d.conferencia.divergentes} de ${d.conferencia.itens} item(ns) conferidos`} />
+      </div>
+
+      <div style={{ ...grade(420), marginBottom: 18 }}>
+        <Painel titulo="Onde a compra demora" subtitulo="Tempo de cada etapa, da solicitação à chegada." semRolagem><Ciclo ciclo={d.ciclo} /></Painel>
+        <Painel titulo="Valor comprado por mês" subtitulo="Pelo fluxo e por pedido direto." semRolagem><GraficoMeses meses={d.meses} /></Painel>
+      </div>
+
+      <div style={{ ...grade(420), marginBottom: 18 }}>
+        <Painel titulo="Propostas por cotação" subtitulo={`Valor dos pedidos do fluxo pela quantidade de propostas recebidas · ${ec.acima_menor} item(ns) comprados acima do menor preço (prazo, marca, frete)`} semRolagem>
+          <Partes partes={[
+            { nome: '3 ou mais propostas', valor: cc.tres.valor, n: cc.tres.n, cor: VERDE },
+            { nome: '2 propostas', valor: cc.duas.valor, n: cc.duas.n, cor: '#8fc97a' },
+            { nome: '1 proposta', valor: cc.uma.valor, n: cc.uma.n, cor: '#c9d3cb' },
+          ]} />
+        </Painel>
+        <Painel titulo="Em aberto agora" subtitulo="Independe do período." semRolagem>
+          <div style={grade(150)}>
+            {[[d.abertos.sol_aguardando_compra, 'solicitações aguardando compra'], [d.abertos.pedidos_em_aprovacao, `pedidos em aprovação${d.abertos.valor_em_aprovacao ? ` · ${R(d.abertos.valor_em_aprovacao)}` : ''}`],
+              [d.abertos.a_receber, 'pedidos a receber'], [d.abertos.sol_em_aprovacao, 'solicitações em aprovação']].map(([n, t]) => (
+              <div key={t}><div style={{ fontSize: 24, fontWeight: 800 }}>{n}</div><div style={{ fontSize: 12, color: COR.suave }}>{t}</div></div>
+            ))}
+          </div>
+        </Painel>
+      </div>
+
+      <div style={{ ...grade(420), marginBottom: 18 }}>
+        <Painel titulo="Maiores fornecedores" subtitulo={`Os 5 maiores somam ${pctTxt(d.concentracao_top5)} do valor`} semRolagem>
+          <Ranking itens={d.fornecedores} extra={(x) => pctTxt(x.pct)} />
+        </Painel>
+        <Painel titulo="Por comprador" subtitulo="Pedidos do fluxo gerados por cada comprador.">
+          {d.compradores.length ? (
+            <table style={s.tabela}>
+              <thead><tr><th style={s.th}>Comprador</th><th style={{ ...s.th, ...s.num }}>Pedidos</th><th style={{ ...s.th, ...s.num }}>Valor</th><th style={{ ...s.th, ...s.num }}>Economia</th><th style={{ ...s.th, ...s.num }}>Ciclo</th></tr></thead>
+              <tbody>
+                {d.compradores.map((c) => (
+                  <tr key={c.chave}>
+                    <td style={{ ...s.td, fontWeight: 700 }}>{c.nome}</td>
+                    <td style={{ ...s.td, ...s.num }}>{c.n}</td>
+                    <td style={{ ...s.td, ...s.num }}>{R(c.valor)}</td>
+                    <td style={{ ...s.td, ...s.num }}>{R(c.economia)}</td>
+                    <td style={{ ...s.td, ...s.num }} title="Mediana da solicitação enviada ao pedido aprovado">{diasTxt(c.ciclo_mediano)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <div style={s.aviso}>Nenhum pedido do fluxo no período.</div>}
+        </Painel>
+      </div>
+
+      <div style={{ ...grade(420), marginBottom: 18 }}>
+        <Painel titulo="Máquinas e equipamentos com mais compra" semRolagem>
+          <Ranking itens={d.maquinas} extra={(x) => `${x.n} pedido(s)`} vazio="Nenhuma compra ligada a máquina no período." />
+        </Painel>
+        <Painel titulo="Por categoria" semRolagem>
+          <Ranking itens={d.categorias.map((c) => ({ ...c, nome: `${categoriaDe(c.chave).icone} ${categoriaDe(c.chave).nome}` }))} extra={(x) => pctTxt(x.pct)} />
+          {d.por_fazenda.length > 1 && (
+            <div style={{ marginTop: 18 }}>
+              <div style={{ ...rotulo, marginBottom: 10 }}>Por fazenda</div>
+              <Ranking itens={d.por_fazenda} extra={(x) => pctTxt(x.pct)} />
+            </div>
+          )}
+        </Painel>
+      </div>
+      <div style={{ fontSize: 12, color: COR.suave }}>{r.reprovados} pedido(s) reprovado(s) e {r.cancelados} cancelado(s) no período (fora dos totais).</div>
+    </div>
+  );
+}

@@ -16,6 +16,7 @@ const { lerCotacaoPdf } = require('../suprimentos/pdf');
 const { sugerirFrete, raizDoc } = require('../suprimentos/frete');
 const IA = require('../suprimentos/ia');
 const F = require('../suprimentos/fluxo');
+const Indicadores = require('../suprimentos/indicadores');
 
 const COOKIE = 'gs_sup';
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -148,7 +149,7 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
 
   router.get('/sup/sessao', rota(async (req, res) => {
     const u = await usuarioDaSessao(req);
-    res.json({ usuario: u ? { ...u, papeis: [...F.papeisDe(u)], permissoes: [...F.permissoesDe(u)] } : null, configurar: (await repo.usuarios.contar()) === 0 });
+    res.json({ usuario: u ? { ...u, papeis: [...F.papeisDe(u)], permissoes: [...F.permissoesDe(u)], ve_indicadores: veTodosPedidos(u) } : null, configurar: (await repo.usuarios.contar()) === 0 });
   }));
   // primeiro acesso: cria o administrador
   router.post('/sup/configurar', rota(async (req, res) => {
@@ -383,6 +384,15 @@ function rotasSuprimentos(router, { query, dialeto, rota, logger: log = console,
     return { solicitacoes: cards.map((c) => ({ ...c, status_nome: STATUS_SOL_NOME[c.status] || c.status })), pedidos };
   }
   router.get('/sup/lista', logado(async (req, res) => res.json(await listaGeral(req.sup))));
+
+  // Painel de compras (gestão à vista): quem vê todos os pedidos. ?atalho=mes|30|90|ano|tudo ou ?de=&ate= (AAAA-MM-DD); ?fazenda=<id>
+  router.get('/sup/indicadores', logado(async (req, res) => {
+    if (!veTodosPedidos(req.sup)) return res.status(403).json({ error: 'Seu perfil de acesso não permite ver o painel de compras.' });
+    const data = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+    const per = Indicadores.periodo({ atalho: String(req.query.atalho || '90'), de: data(req.query.de), ate: data(req.query.ate) });
+    const fazendaId = /^\d+$/.test(String(req.query.fazenda || '')) ? String(req.query.fazenda) : null;
+    res.json(Indicadores.montarIndicadores(await Indicadores.carregarDados(repo.q), { periodo: per, fazendaId }));
+  }));
   router.get('/sup/lista/pedidos/:id/itens', logado(async (req, res) => {
     const p = (await listaGeral(req.sup)).pedidos.find((x) => String(x.id) === String(req.params.id));
     if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' });
