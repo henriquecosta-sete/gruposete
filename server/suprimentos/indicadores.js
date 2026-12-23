@@ -53,7 +53,7 @@ async function carregarDados(q) {
        UNION ALL SELECT ei.pedido_id, ei.divergencia FROM sup_envio_itens ei WHERE ei.quantidade_recebida IS NOT NULL`),
     q('SELECT id, nome FROM sscrop_fazendas'),
     // itens dos pedidos com a categoria do item no cadastro da SSCrop (sem item_id: item sem cadastro)
-    q(`SELECT i.pedido_id, i.item_id, i.quantidade, i.preco_unitario, c.nome AS categoria
+    q(`SELECT i.pedido_id, i.item_id, i.descricao, i.unidade, i.quantidade, i.preco_unitario, c.nome AS categoria
        FROM sup_pedido_itens i LEFT JOIN sscrop_tipos_despesa t ON t.id = i.item_id LEFT JOIN sscrop_tipos_despesa c ON c.id = t.categoria_id`),
   ]);
   return { pedidos, solicitacoes, solItens, cotFornecedores, precos, recebimentos, conferencias, fazendas, pedItens };
@@ -150,14 +150,22 @@ function categoriasDosItens(aprovados, itens) {
     g.valor += v; g.itens += 1; g.pedidos.add(p.id);
     // dentro da categoria: quanto foi de cada fornecedor
     const fk = String(p.documento || p.fornecedor || '').trim() || '–';
-    const f = g.fornecedores.get(fk) || { chave: fk, nome: p.fornecedor || p.documento || '–', valor: 0, pedidos: new Set() };
+    const f = g.fornecedores.get(fk) || { chave: fk, nome: p.fornecedor || p.documento || '–', valor: 0, pedidos: new Set(), itens: new Map() };
     f.valor += v; f.pedidos.add(p.id);
     g.fornecedores.set(fk, f);
+    // e, dentro do fornecedor, cada item comprado (mesmo item em vários pedidos soma)
+    const ik = i.item_id ? `id:${i.item_id}` : `d:${String(i.descricao || '').trim().toUpperCase()}|${i.unidade || ''}`;
+    const it = f.itens.get(ik) || { chave: ik, nome: i.descricao || '–', unidade: i.unidade || null, quantidade: 0, valor: 0, pedidos: new Set() };
+    it.quantidade += num(i.quantidade); it.valor += v; it.pedidos.add(p.numero);
+    f.itens.set(ik, it);
     m.set(nome, g);
     total += v;
   }
   return [...m.values()].map((g) => ({ chave: g.chave, nome: g.nome, valor: arred(g.valor), itens: g.itens, n: g.pedidos.size, pct: pct(g.valor, total),
-    fornecedores: [...g.fornecedores.values()].map((f) => ({ chave: f.chave, nome: f.nome, valor: arred(f.valor), n: f.pedidos.size, pct: pct(f.valor, g.valor) }))
+    fornecedores: [...g.fornecedores.values()].map((f) => ({ chave: f.chave, nome: f.nome, valor: arred(f.valor), n: f.pedidos.size, pct: pct(f.valor, g.valor),
+      itens: [...f.itens.values()].map((it) => ({ chave: it.chave, nome: it.nome, unidade: it.unidade, quantidade: arred(it.quantidade, 4), valor: arred(it.valor),
+        preco_medio: it.quantidade ? arred(it.valor / it.quantidade, 4) : null, pedidos: [...it.pedidos].sort((a, b) => num(a) - num(b)) }))
+        .sort((a, b) => b.valor - a.valor) }))
       .sort((a, b) => b.valor - a.valor) }))
     .sort((a, b) => b.valor - a.valor);
 }

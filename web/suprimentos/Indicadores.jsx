@@ -115,46 +115,104 @@ function RankingOrdenavel({ itens, rotuloNome, cor = VERDE, vazio = 'Nada no per
   );
 }
 
-/** "N itens foram comprados acima do menor preço": clique abre a lista (item, fornecedor e preço da compra, menor preço cotado). */
-function ItensAcima({ ec }) {
-  const [aberto, setAberto] = useState(false);
+/**
+ * Quadro "Compras acima do menor preço cotado": itens em que se escolheu uma proposta mais cara que a menor da cotação.
+ * Mostra quanto se pagou a mais e, item a item, o preço pago, o menor preço cotado (e de quem) e a diferença.
+ */
+function AcimaDoMenor({ ec }) {
+  const [todos, setTodos] = useState(false);
+  const lista = ec.itens_acima || [];
   const preco = (v) => fmtMoeda(v, 'R$', { casas: 2 });
-  const total = (ec.itens_acima || []).reduce((t0, x) => t0 + (x.diferenca || 0), 0);
+  const total = lista.reduce((t0, x) => t0 + (x.diferenca || 0), 0);
+  const pedidos = new Set(lista.map((x) => x.pedido_id)).size;
+  const vistos = todos ? lista : lista.slice(0, 10);
+  const destaque = (valor, texto) => (
+    <div><div style={{ fontSize: 24, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: COR.texto }}>{valor}</div><div style={{ fontSize: 12, color: COR.suave }}>{texto}</div></div>
+  );
   return (
-    <div style={{ marginTop: 12 }}>
-      <button type="button" onClick={() => setAberto((v) => !v)}
-        style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontSize: 12, color: COR.suave, textAlign: 'left', fontFamily: 'inherit' }}
-        title="Clique para ver os itens">
-        <span style={{ display: 'inline-block', width: 14, fontSize: 11 }}>▸</span>
-        {ec.acima_menor} {ec.acima_menor === 1 ? 'item foi comprado' : 'itens foram comprados'} acima do menor preço da cotação (escolha por prazo, marca ou frete)
-        {total > 0 && <> · <strong style={{ color: COR.texto }}>{R(total)}</strong> a mais</>}
-      </button>
-      {aberto && (
-        <Janela titulo="Itens comprados acima do menor preço da cotação" largura={1000} aoFechar={() => setAberto(false)}
-          subtitulo={`${ec.acima_menor} ${ec.acima_menor === 1 ? 'item' : 'itens'} · ${R(total)} a mais que o menor preço cotado (escolha por prazo, marca ou frete)`}>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ ...s.tabela, fontSize: 12.5 }}>
-            <thead>
-              <tr>
-                <th style={s.th}>Item</th><th style={s.th}>Comprado de</th><th style={{ ...s.th, ...s.num }}>Preço da compra</th>
-                <th style={s.th}>Menor preço cotado</th><th style={{ ...s.th, ...s.num }}>A mais</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ec.itens_acima.map((x) => (
-                <tr key={`${x.pedido_id}-${x.item}`}>
-                  <td style={s.td}>{x.item}<div style={{ fontSize: 11, color: COR.suave }}>{pc(x.numero)} · {fmtNum(x.quantidade, x.quantidade % 1 ? 2 : 0)} {x.unidade || ''}</div></td>
-                  <td style={s.td}>{x.fornecedor}</td>
-                  <td style={{ ...s.td, ...s.num, fontWeight: 700 }}>{preco(x.preco)}</td>
-                  <td style={s.td}><span style={{ fontWeight: 700 }}>{preco(x.menor_preco)}</span><div style={{ fontSize: 11, color: COR.suave }}>{x.menor_fornecedor || '–'}</div></td>
-                  <td style={{ ...s.td, ...s.num }}>{preco(x.diferenca)}</td>
+    <Painel titulo="Compras acima do menor preço cotado" semRolagem
+      subtitulo="Itens em que o comprador escolheu uma proposta mais cara que a menor da cotação (por prazo, marca ou frete).">
+      {!lista.length ? <div style={s.aviso}>✓ Nenhum item comprado acima do menor preço cotado no período.</div> : (
+        <>
+          <div style={{ display: 'flex', gap: 40, flexWrap: 'wrap', marginBottom: 16 }}>
+            {destaque(R(total), 'pago a mais que o menor preço')}
+            {destaque(String(lista.length), lista.length === 1 ? 'item' : 'itens')}
+            {destaque(String(pedidos), pedidos === 1 ? 'pedido' : 'pedidos')}
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={s.tabela}>
+              <thead>
+                <tr>
+                  <th style={s.th}>Item</th><th style={s.th}>Comprado de</th><th style={{ ...s.th, ...s.num }}>Preço pago</th>
+                  <th style={{ ...s.th, ...s.num }}>Menor preço cotado</th><th style={{ ...s.th, ...s.num }}>Diferença</th><th style={{ ...s.th, ...s.num }}>A mais</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        </Janela>
+              </thead>
+              <tbody>
+                {vistos.map((x) => (
+                  <tr key={`${x.pedido_id}-${x.item}`}>
+                    <td style={s.td}><span style={{ fontWeight: 600 }}>{x.item}</span><div style={{ fontSize: 11, color: COR.suave }}>{pc(x.numero)} · {fmtNum(x.quantidade, x.quantidade % 1 ? 2 : 0)} {x.unidade || ''}</div></td>
+                    <td style={s.td}>{x.fornecedor}</td>
+                    <td style={{ ...s.td, ...s.num, whiteSpace: 'nowrap' }}>{preco(x.preco)}</td>
+                    <td style={{ ...s.td, ...s.num }}><span style={{ whiteSpace: 'nowrap' }}>{preco(x.menor_preco)}</span><div style={{ fontSize: 11, color: COR.suave }}>{x.menor_fornecedor || '–'}</div></td>
+                    <td style={{ ...s.td, ...s.num, color: COR.suave, whiteSpace: 'nowrap' }}>{x.menor_preco ? `+${pctTxt(((x.preco - x.menor_preco) / x.menor_preco) * 100)}` : '–'}</td>
+                    <td style={{ ...s.td, ...s.num, fontWeight: 700, whiteSpace: 'nowrap' }}>{preco(x.diferenca)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {lista.length > 10 && (
+            <button type="button" onClick={() => setTodos((v) => !v)} style={{ ...s.botaoSec, marginTop: 12, padding: '5px 12px', fontSize: 12 }}>
+              {todos ? 'Ver só os 10 primeiros' : `Ver todos (${lista.length})`}
+            </button>
+          )}
+        </>
       )}
+    </Painel>
+  );
+}
+
+/** Dentro de uma categoria: os fornecedores; clique num fornecedor para ver os itens comprados dele. */
+function FornecedoresDaCategoria({ categoria }) {
+  const [aberto, setAberto] = useState(null);
+  const colunas = '1fr 70px 100px 56px';
+  const qtd = (v) => fmtNum(v, v % 1 ? 2 : 0);
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, ...rotulo }}>
+        <span>Fornecedor</span><span style={{ textAlign: 'right' }}>Pedidos</span><span style={{ textAlign: 'right' }}>Valor</span><span style={{ textAlign: 'right' }}>%</span>
+      </div>
+      {categoria.fornecedores.map((f) => (
+        <React.Fragment key={f.chave}>
+          <div style={{ display: 'grid', gridTemplateColumns: colunas, gap: 10, fontSize: 12.5, cursor: 'pointer' }}
+            onClick={(e) => { e.stopPropagation(); setAberto((a) => (a === f.chave ? null : f.chave)); }}
+            title={aberto === f.chave ? 'Clique para fechar' : 'Clique para ver os itens'}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span style={{ display: 'inline-block', width: 14, color: COR.suave, fontSize: 11 }}>{aberto === f.chave ? '▾' : '▸'}</span>{f.nome}
+            </span>
+            <span style={{ textAlign: 'right' }}>{f.n}</span>
+            <span style={{ textAlign: 'right', fontWeight: 700 }}>{R(f.valor)}</span>
+            <span style={{ textAlign: 'right', color: COR.suave }}>{pctTxt(f.pct)}</span>
+          </div>
+          {aberto === f.chave && (
+            <div style={{ margin: '2px 0 6px 14px', padding: '8px 12px', background: COR.cartao, border: `1px solid ${COR.linha}`, borderRadius: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px 100px 100px', gap: 10, ...rotulo, marginBottom: 6 }}>
+                <span>Item</span><span style={{ textAlign: 'right' }}>Quantidade</span><span style={{ textAlign: 'right' }}>Preço médio</span><span style={{ textAlign: 'right' }}>Valor</span>
+              </div>
+              <div style={{ display: 'grid', gap: 6 }}>
+                {(f.itens || []).map((i) => (
+                  <div key={i.chave} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 100px 100px', gap: 10, fontSize: 12.5, alignItems: 'start' }}>
+                    <span style={{ minWidth: 0 }}>{i.nome}<div style={{ fontSize: 11, color: COR.suave }}>{i.pedidos.map(pc).join(', ')}</div></span>
+                    <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{qtd(i.quantidade)} {i.unidade || ''}</span>
+                    <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{i.preco_medio != null ? fmtMoeda(i.preco_medio, 'R$', { casas: 2 }) : '–'}</span>
+                    <span style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{R(i.valor)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </React.Fragment>
+      ))}
     </div>
   );
 }
@@ -355,7 +413,6 @@ export default function Indicadores() {
                     </div>
                   ))}
                 </div>
-                {ec.acima_menor > 0 && <ItensAcima ec={ec} />}
               </div>
             );
           })()}
@@ -369,6 +426,8 @@ export default function Indicadores() {
           </div>
         </Painel>
       </div>
+
+      <div style={{ marginBottom: 18 }}><AcimaDoMenor ec={ec} /></div>
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
         <Painel titulo="Maiores fornecedores" subtitulo={`Os 5 maiores somam ${pctTxt(d.concentracao_top5)} do valor`} semRolagem>
@@ -398,23 +457,9 @@ export default function Indicadores() {
         <Painel titulo="Máquinas e equipamentos com mais compra" subtitulo="Compras de Estoque não entram: nelas a máquina é só referência." semRolagem>
           <RankingOrdenavel itens={d.maquinas} rotuloNome="Máquina" vazio="Nenhuma compra ligada a máquina no período." />
         </Painel>
-        <Painel titulo="Por categoria do item" subtitulo="Categoria do cadastro do item na SSCrop; o valor é a soma dos itens (sem frete). Clique numa categoria para ver os fornecedores." semRolagem>
+        <Painel titulo="Por categoria do item" subtitulo="Categoria do cadastro do item na SSCrop; o valor é a soma dos itens (sem frete). Clique numa categoria para ver os fornecedores e, num fornecedor, os itens." semRolagem>
           <RankingOrdenavel itens={d.categorias} rotuloNome="Categoria" dicaDetalhe="Clique para ver os fornecedores da categoria"
-            detalhe={(c) => (
-              <div style={{ display: 'grid', gap: 6 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 70px 100px 56px', gap: 10, ...rotulo }}>
-                  <span>Fornecedor</span><span style={{ textAlign: 'right' }}>Pedidos</span><span style={{ textAlign: 'right' }}>Valor</span><span style={{ textAlign: 'right' }}>%</span>
-                </div>
-                {c.fornecedores.map((f) => (
-                  <div key={f.chave} style={{ display: 'grid', gridTemplateColumns: '1fr 70px 100px 56px', gap: 10, fontSize: 12.5 }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.nome}>{f.nome}</span>
-                    <span style={{ textAlign: 'right' }}>{f.n}</span>
-                    <span style={{ textAlign: 'right', fontWeight: 700 }}>{R(f.valor)}</span>
-                    <span style={{ textAlign: 'right', color: COR.suave }}>{pctTxt(f.pct)}</span>
-                  </div>
-                ))}
-              </div>
-            )} />
+            detalhe={(c) => <FornecedoresDaCategoria categoria={c} />} />
           {d.por_fazenda.length > 1 && (
             <div style={{ marginTop: 18 }}>
               <div style={{ ...rotulo, marginBottom: 10 }}>Por fazenda</div>
