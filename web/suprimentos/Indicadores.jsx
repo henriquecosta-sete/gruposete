@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { COR, s, fmtData, fmtMoeda, fmtNum } from '../comum';
 import { Painel } from '../ui';
-import { sup, categoriaDe } from './base';
+import { sup, categoriaDe, TIPO_NOME } from './base';
 
 /**
  * Suprimentos › Painel de compras: gestão à vista e avaliação das compras. O cálculo está em
@@ -17,6 +17,10 @@ const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'o
 const nomeMes = (m) => `${MESES[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`;
 const pc = (n) => `PC-${String(n).padStart(5, '0')}`;
 const R = (v) => fmtMoeda(v, 'R$', { compacto: true });
+/** Pedidos por tipo de compra, com os nomes padrão do sistema: "Aplicação direta: 2 · Serviço: 1 · Estoque: 1" (o maior valor primeiro). */
+const porTipo = (x) => Object.entries(x.tipos || {}).sort((a, b) => b[1].valor - a[1].valor);
+const pedidosTxt = (x) => porTipo(x).map(([k, v]) => `${TIPO_NOME[k] || k}: ${v.n}`).join(' · ');
+const dicaTipos = (x) => porTipo(x).map(([k, v]) => `${TIPO_NOME[k] || k}: ${R(v.valor)}`).join(' · ');
 const pctTxt = (v) => (v == null ? '–' : `${fmtNum(v, v >= 10 || v === 0 ? 0 : 1)}%`);
 const diasTxt = (v) => (v == null ? '–' : v * 24 < 1 ? 'menos de 1 h' : v < 1 ? `${fmtNum(v * 24, 0)} h` : `${fmtNum(v, 1)} dias`);
 
@@ -42,7 +46,7 @@ function Ranking({ itens, cor = VERDE, valor = (x) => R(x.valor), extra, vazio =
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       {itens.map((x) => (
-        <div key={x.chave} title={`${x.nome}: ${R(x.valor)} · ${x.n} pedido(s)${x.pct != null ? ` · ${pctTxt(x.pct)} do total` : ''}`}>
+        <div key={x.chave} title={`${x.nome}: ${R(x.valor)} · ${x.n} pedido(s)${x.pct != null ? ` · ${pctTxt(x.pct)} do total` : ''}${x.tipos ? ` · ${dicaTipos(x)}` : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13, marginBottom: 3 }}>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.nome}</span>
             <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{valor(x)}{extra ? <span style={{ fontWeight: 400, color: COR.suave }}> · {extra(x)}</span> : null}</span>
@@ -264,8 +268,8 @@ export default function Indicadores() {
       </div>
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
-        <Painel titulo="Maiores fornecedores" subtitulo={`Os 5 maiores somam ${pctTxt(d.concentracao_top5)} do valor`} semRolagem>
-          <Ranking itens={d.fornecedores} extra={(x) => pctTxt(x.pct)} />
+        <Painel titulo="Maiores fornecedores" subtitulo={`Os 5 maiores somam ${pctTxt(d.concentracao_top5)} do valor · pedidos por tipo: Estoque, Aplicação direta e Serviço`} semRolagem>
+          <Ranking itens={d.fornecedores} extra={(x) => `${pctTxt(x.pct)} · ${pedidosTxt(x)}`} />
         </Painel>
         <Painel titulo="Por comprador" subtitulo="Pedidos do fluxo gerados por cada comprador.">
           {d.compradores.length ? (
@@ -288,8 +292,8 @@ export default function Indicadores() {
       </div>
 
       <div style={{ ...grade(420), marginBottom: 18 }}>
-        <Painel titulo="Máquinas e equipamentos com mais compra" semRolagem>
-          <Ranking itens={d.maquinas} extra={(x) => `${x.n} pedido(s)`} vazio="Nenhuma compra ligada a máquina no período." />
+        <Painel titulo="Máquinas e equipamentos com mais compra" subtitulo="Aplicação direta e Serviço. Estoque não entra: a máquina ali é só referência da compra." semRolagem>
+          <Ranking itens={d.maquinas} extra={pedidosTxt} vazio="Nenhuma compra ligada a máquina no período." />
         </Painel>
         <Painel titulo="Por categoria" semRolagem>
           <Ranking itens={d.categorias.map((c) => ({ ...c, nome: `${categoriaDe(c.chave).icone} ${categoriaDe(c.chave).nome}` }))} extra={(x) => pctTxt(x.pct)} />

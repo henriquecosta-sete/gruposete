@@ -81,8 +81,12 @@ function agrupar(lista, chave, nome = chave) {
   for (const x of lista) {
     const k = chave(x);
     if (k == null || k === '') continue;
-    const g = m.get(k) || { chave: k, nome: nome(x), n: 0, valor: 0 };
+    const g = m.get(k) || { chave: k, nome: nome(x), n: 0, valor: 0, tipos: {} };
     g.n += 1; g.valor += valorDe(x);
+    // por tipo da compra: estoque, aplicação direta ou serviço
+    const tp = ['estoque', 'aplicacao', 'servico'].includes(x.tipo) ? x.tipo : 'estoque';
+    const t = g.tipos[tp] || (g.tipos[tp] = { n: 0, valor: 0 });
+    t.n += 1; t.valor += valorDe(x);
     m.set(k, g);
   }
   return [...m.values()].sort((a, b) => b.valor - a.valor || b.n - a.n);
@@ -227,7 +231,8 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
       ciclo_mediano: arred(mediana(deles.map((p) => { const s = solPorId.get(p.solicitacao_id); return s ? dias(s.enviado_em, p.aprovado_em) : null; })), 1) };
   });
   const urgentes = solPeriodo.filter((s) => ['urgente', 'alta'].includes(s.prioridade)).length;
-  const r2 = (l) => l.map((g) => ({ ...g, valor: arred(g.valor), pct: pct(g.valor, valorTotal) }));
+  const r2 = (l) => l.map((g) => ({ ...g, valor: arred(g.valor), pct: pct(g.valor, valorTotal),
+    tipos: g.tipos && Object.fromEntries(Object.entries(g.tipos).map(([k, v]) => [k, { n: v.n, valor: arred(v.valor) }])) }));
 
   return {
     periodo: per,
@@ -272,7 +277,8 @@ function montarIndicadores(d, { periodo: per = periodo(), fazendaId = null, hoje
     meses: [...meses.values()].sort((a, b) => a.mes.localeCompare(b.mes)).map((m) => ({ ...m, fluxo: arred(m.fluxo), direto: arred(m.direto) })),
     fornecedores: r2(fornecedores.slice(0, 10)), concentracao_top5: pct(top5, valorTotal),
     compradores: r2(compradores),
-    maquinas: r2(agrupar(aprovados, (p) => p.maquina || null, (p) => (p.maquina_codigo ? `${p.maquina_codigo} · ${p.maquina}` : p.maquina)).slice(0, 8)),
+    // máquina: Aplicação direta e Serviço, por código do imobilizado. Estoque não entra: lá a máquina é só referência da compra.
+    maquinas: r2(agrupar(aprovados.filter((p) => ['aplicacao', 'servico'].includes(p.tipo)), (p) => (p.maquina ? p.maquina_codigo || p.maquina : null), (p) => (p.maquina_codigo ? `${p.maquina_codigo} · ${p.maquina}` : p.maquina)).slice(0, 8)),
     por_fazenda: r2(agrupar(aprovados, (p) => (p.fazenda_id == null ? null : String(p.fazenda_id)), (p) => nomeFazenda.get(String(p.fazenda_id)) || `Fazenda ${p.fazenda_id}`)),
     categorias: r2(agrupar(aprovados, (p) => (p.tipo === 'servico' ? 'servico' : 'pecas'))),
   };

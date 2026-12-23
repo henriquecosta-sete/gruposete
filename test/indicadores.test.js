@@ -49,7 +49,16 @@ test('painel de compras: fora dos compradores, economia, concorrência, ciclo, p
   assert.deepEqual([r.sem_nf.n, r.sem_nf.valor], [1, 300]);
   assert.equal(r.resumo.pct_urgentes, 50);
   assert.equal(r.abertos.sol_aguardando_compra, 1);
-  assert.equal(r.abertos.a_receber, 1); // o direto (aplicação) ainda não chegou: conta
+  assert.equal(r.abertos.a_receber, 1);
+  // ranking: quantos pedidos de cada tipo em cada fornecedor
+  const f2 = r.fornecedores.find((f) => f.nome === 'Forn 2');
+  assert.deepEqual([f2.n, f2.tipos], [1, { aplicacao: { n: 1, valor: 300 } }]);
+  // máquina: Estoque não entra (a máquina é só referência); Aplicação direta entra
+  const d2 = dados();
+  d2.pedidos[0].maquina = 'TRATOR'; d2.pedidos[0].maquina_codigo = 'IMOB1'; // p1 é Estoque
+  d2.pedidos[1].maquina = 'TRATOR'; d2.pedidos[1].maquina_codigo = 'IMOB2'; // p2 é Aplicação direta
+  const r3 = I.montarIndicadores(d2, { periodo: { de: '2026-12-01', ate: '2026-12-31' } });
+  assert.deepEqual(r3.maquinas.map((m) => [m.chave, m.valor]), [['IMOB2', 300]]); // o direto (aplicação) ainda não chegou: conta
 });
 
 test('painel de compras: fora do período não entra; período pelos atalhos', () => {
