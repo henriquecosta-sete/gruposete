@@ -5,7 +5,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "public",
   "functions": {
-    "api/index.js": { "maxDuration": 300, "includeFiles": "{dados,sql}/**" }
+    "api/index.js": { "maxDuration": 300, "includeFiles": "{dados,sql,node_modules/pdfkit/js/data}/**" }
   },
   "rewrites": [
     { "source": "/api/:caminho*", "destination": "/api/index" }

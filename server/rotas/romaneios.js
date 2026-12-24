@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const R = require('../romaneios/regras');
 const OCR = require('../romaneios/ocr');
+const { romaneioPdf } = require('../romaneios/pdf');
 const { criarRepoRomaneios } = require('../romaneios/repo');
 
 const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -33,6 +34,35 @@ function paraTela(r, pesagens = null) {
     talhao_id: Number(r.talhao_id), talhao_efetivo_id: r.talhao_efetivo_id == null ? null : Number(r.talhao_efetivo_id),
     cultivo_id: r.cultivo_id == null ? null : Number(r.cultivo_id), motorista_cpf_fmt: R.cpfFmt(r.motorista_cpf), placa_fmt: R.placaFmt(r.placa), veiculo_dados: veiculo,
     ...(pesagens ? { pesos: R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) }))) } : {}) };
+}
+
+/** O que vai na folha (texto pronto), para o PDF: as mesmas regras da página de impressão. */
+function modeloRomaneio(r, docs = [], pesagens = []) {
+  const v = r.veiculo_dados || {};
+  const ps = R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) })));
+  const apontado = r.talhao_efetivo_id != null;
+  const mudou = apontado && (Number(r.talhao_efetivo_id) !== Number(r.talhao_id) || Boolean(r.variedade_efetiva));
+  const pes = (p) => (p ? { peso: kg(p.peso), quando: quando(p.pesado_em) } : null);
+  return {
+    numero: r.numero_fmt, fazenda: r.fazenda || '',
+    emitido: `emitido em ${quando(r.emitido_em)}${r.emitido_por_nome ? ` por ${r.emitido_por_nome}` : ''}`,
+    cancelado: r.situacao === 'cancelado' ? `CANCELADO em ${quando(r.cancelado_em)}${r.cancelado_por_nome ? ` por ${r.cancelado_por_nome}` : ''}: ${r.cancelado_motivo || ''}` : null,
+    motorista: [{ rotulo: 'Motorista', valor: r.motorista_nome, larg: 2 }, { rotulo: 'CPF', valor: r.motorista_cpf_fmt },
+      { rotulo: `CNH${r.motorista_cnh_categoria ? ` · cat. ${r.motorista_cnh_categoria}` : ''}`, valor: r.motorista_cnh },
+      { rotulo: 'Placa', valor: r.placa_fmt }, { rotulo: 'Marca / modelo', valor: r.veiculo_marca_modelo },
+      { rotulo: 'Ano · cor', valor: [v.ano_fabricacao && `${v.ano_fabricacao}${v.ano_modelo && v.ano_modelo !== v.ano_fabricacao ? `/${v.ano_modelo}` : ''}`, v.cor].filter(Boolean).join(' · ') },
+      { rotulo: 'Transportadora', valor: r.transportadora }],
+    origem: [{ rotulo: 'Safra', valor: r.safra }, { rotulo: 'Cultura', valor: r.cultura },
+      ...(ps.completo
+        ? [{ rotulo: 'Talhão', valor: R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao) }, { rotulo: 'Variedade', valor: apontado ? r.variedade_efetiva || r.variedade : r.variedade },
+          ...(r.observacao ? [{ rotulo: 'Observação', valor: r.observacao, larg: 4 }] : [])]
+        : [{ rotulo: 'Talhão previsto', valor: r.talhao }, { rotulo: 'Variedade', valor: r.variedade }])],
+    campo: ps.completo ? null : { nao: apontado && !mudou, sim: mudou, talhao: mudou ? r.talhao_efetivo : '', variedade: mudou ? r.variedade_efetiva || r.variedade : '', observacao: r.observacao || '' },
+    pesagem: { ticket: [...new Set(pesagens.map((p) => String(p.ticket || '').trim()).filter(Boolean))].join(' / '), p1: pes(pesagens[0]), p2: pes(pesagens[1]),
+      liquido: ps.completo ? kg(ps.liquido) : '', sequencia: ps.completo ? (ps.sequencia === 'vazio_cheio' ? 'pesou vazio e depois cheio' : 'pesou cheio e depois vazio') : '' },
+    assinaturas: [`Motorista · ${r.motorista_nome}`, 'Balança', 'Responsável do campo'],
+    rodape: `Documentos anexados no portal: ${docs.length ? docs.map((d) => d.tipo.toUpperCase()).join(', ') : 'nenhum'} · Gerado em ${quando(new Date().toISOString())}`,
+  };
 }
 
 /** Página A4 do romaneio (imprimir / salvar PDF): o romaneio duas vezes na mesma folha (1ª e 2ª via), com a linha de corte. */
@@ -84,10 +114,10 @@ th{background:#eef3ec;font-size:6.8pt;text-transform:uppercase;letter-spacing:.0
 .assins{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:10px}.assin-l{border-bottom:1px solid #1d2a22;height:34px}.assin-t{font-size:8pt;color:#5f6b63;margin-top:2px;text-align:center}
 .rod{margin-top:4px;font-size:6.8pt;color:#7a857d}
 .canc{border:1.5px solid #c0392b;color:#c0392b;font-weight:800;padding:3px 8px;border-radius:4px;margin-bottom:4px;font-size:9pt}
-.botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer;font-size:12px}
-@media screen{body{padding:10mm 0}}@media print{.botao{display:none}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>
+.botoes{position:fixed;bottom:16px;right:16px;display:flex;gap:8px}.botao{padding:10px 18px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer;font-size:13px;text-decoration:none;font-family:inherit}.botao.sec{background:#fff;color:#1d2a22;border:1px solid #c9d2cb}
+@media screen{body{padding:10mm 0}}@media print{.botoes{display:none}}</style></head><body><div class="botoes"><a class="botao sec" href="pdf" download>Baixar PDF</a><button class="botao" onclick="window.print()">Imprimir</button></div>
 ${via(1)}<div class="corte"><span>✂ recorte aqui</span></div>${via(2)}
-<script>setTimeout(function(){window.print()},400)</script></body></html>`;
+</body></html>`;
 }
 
 function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, podeRomaneio = () => true, lerDocumento = OCR.lerDocumento, iaConfigurada = OCR.iaConfigurada }) {
@@ -346,6 +376,15 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     await repo.historico(r.id, usuario(req), 'impresso');
     res.type('html').send(paginaRomaneio(paraTela(r, pesagens), docs, pesagens));
   }));
+  router.get('/romaneios/:id/pdf', exigir('ver', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).send('Romaneio não encontrado.');
+    const [docs, pesagens] = await Promise.all([repo.documentosDe(r.id), repo.pesagensDe(r.id)]);
+    const t = paraTela(r, pesagens);
+    const pdf = await romaneioPdf(modeloRomaneio(t, docs, pesagens));
+    await repo.historico(r.id, usuario(req), 'pdf');
+    res.set('Content-Type', 'application/pdf').set('Content-Disposition', `attachment; filename="${t.numero_fmt}.pdf"`).send(pdf);
+  }));
 }
 
-module.exports = { rotasRomaneios, paginaRomaneio, paraTela };
+module.exports = { rotasRomaneios, paginaRomaneio, modeloRomaneio, paraTela };

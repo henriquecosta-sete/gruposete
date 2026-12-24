@@ -373,6 +373,8 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
   const [nova, setNova] = useState({ peso: '', ticket: '', pesado_em: agoraLocal() });
   const carregar = () => pedir(`/romaneios/${id}`).then((r) => {
     setX(r);
+    // a 2ª pesagem é do mesmo ticket da 1ª: já vem preenchido
+    if (r.pesagens.length === 1) setNova((n) => ({ ...n, ticket: n.ticket || r.pesagens[0].ticket || '' }));
     const m = r.romaneio;
     const mudou = m.variedade_efetiva || (m.talhao_efetivo_id && m.talhao_efetivo_id !== m.talhao_id) ? 'sim' : m.talhao_efetivo_id ? 'nao' : '';
     setEfetivo({ mudou, talhao_efetivo_id: String(m.talhao_efetivo_id || m.talhao_id), variedade_efetiva: m.variedade_efetiva || m.variedade || '', observacao: m.observacao || '' });
@@ -397,7 +399,8 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
           <button type="button" style={s.botaoSec} onClick={aoVoltar}>← Romaneios</button>
           <h2 style={{ ...s.secao, margin: 0 }}>{r.numero_fmt}</h2><Situacao r={r} />
           <span style={{ fontSize: 13, color: COR.suave }}>{r.fazenda} · emitido em {quando(r.emitido_em)}{r.emitido_por_nome ? ` por ${r.emitido_por_nome}` : ''}</span>
-          <a href={urlApi(`/romaneios/${r.id}/imprimir`)} target="_blank" rel="noreferrer" style={{ ...s.botao, marginLeft: 'auto', textDecoration: 'none' }}>Imprimir</a>
+          <a href={urlApi(`/romaneios/${r.id}/pdf`)} download style={{ ...s.botaoSec, marginLeft: 'auto', textDecoration: 'none' }}>Baixar PDF</a>
+          <a href={urlApi(`/romaneios/${r.id}/imprimir`)} target="_blank" rel="noreferrer" style={{ ...s.botao, textDecoration: 'none' }}>Imprimir</a>
         </div>
         {cancelado && <div style={{ ...s.erro, marginBottom: 12 }}>Cancelado em {quando(r.cancelado_em)}{r.cancelado_por_nome ? ` por ${r.cancelado_por_nome}` : ''}: {r.cancelado_motivo}</div>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px 18px' }}>
@@ -468,7 +471,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
             <Campo rotulo="Nº do ticket da balança" valor={nova.ticket} aoMudar={(v) => setNova((n) => ({ ...n, ticket: v }))} autoComplete="off" />
             <Campo rotulo="Data e hora" type="datetime-local" valor={nova.pesado_em} aoMudar={(v) => setNova((n) => ({ ...n, pesado_em: v }))} />
             <button type="button" style={s.botao} disabled={!pesoOk(nova.peso)} onClick={async () => {
-              if (await enviar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em) }, 'Pesagem registrada.')) setNova({ peso: '', ticket: '', pesado_em: agoraLocal() });
+              if (await enviar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em) }, 'Pesagem registrada.')) setNova({ peso: '', ticket: nova.ticket, pesado_em: agoraLocal() });
             }}>Registrar pesagem</button>
           </div>
         )}
@@ -606,7 +609,7 @@ export default function Romaneios() {
       <>
         {emitido && emitido.id === modo.id && (
           <div style={{ background: COR.verdeClaro, color: COR.verdeForte, padding: '12px 16px', borderRadius: 12, marginBottom: 12, fontWeight: 700, maxWidth: 980 }}>
-            ✓ Romaneio {emitido.numero_fmt} emitido. O documento abriu para imprimir (se não abriu, use o botão Imprimir).
+            ✓ Romaneio {emitido.numero_fmt} emitido. A folha abriu em outra aba, com os botões Imprimir e Baixar PDF (se não abriu, use os botões aqui).
           </div>
         )}
         <Detalhe id={modo.id} opcoes={opcoes} aoVoltar={() => { setEmitido(null); setModo({ tela: 'lista' }); }} aoMudar={() => setRecarga((n) => n + 1)} />

@@ -292,6 +292,16 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   assert.equal((folha.match(/>1224</g) || []).length, 2); // o ticket, uma vez em cada via
   for (const a of ['Balança', 'Responsável do campo', 'Motorista · MOTORISTA TESTE']) assert.equal(folha.split(a).length - 1, 2);
   assert.match(folha, /TRANSP TESTE/);
+  assert.doesNotMatch(folha, /window\.print\(\)\},/); // não abre a impressão sozinho
+  assert.match(folha, /Baixar PDF/);
+  const pdf = await new Promise((resolve) => {
+    let st = 200; const cab = {};
+    const res = { status(x) { st = x; return this; }, set(k, v) { cab[k] = v; return this; }, send(b) { resolve({ st, cab, b }); return this; }, json(x) { resolve({ st, x }); return this; } };
+    rotas['GET /romaneios/:id/pdf']({ params: { id: rc.id }, sscropUsuario: { id: 7, nome: 'Emissor' } }, res);
+  });
+  assert.equal(pdf.cab['Content-Type'], 'application/pdf');
+  assert.match(pdf.cab['Content-Disposition'], /RC-00001\.pdf/);
+  assert.equal(pdf.b.subarray(0, 5).toString(), '%PDF-');
   assert.doesNotMatch(folha, /Pivô 01 IPRO/); // o talhão sai só "Pivô 01"; a variedade vai no campo dela
   assert.equal(R.talhaoCurto('Pivô 15 SS NEO 690'), 'Pivô 15');
   await db.close();
