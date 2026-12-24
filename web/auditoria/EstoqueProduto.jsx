@@ -312,9 +312,12 @@ export default function EstoqueProduto({ safras, safraInicial }) {
                 ? 'Pelos movimentos nos pontos de estoque vinculados à fazenda. Transferência para outra fazenda é saída; de outra fazenda, entrada.'
                 : 'Pelas datas dos movimentos. Transferência só troca o ponto de estoque e não entra na conta.'}</div>
               {r.fazenda?.inicio_desconhecido && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>{tanques.calculando
-                ? 'Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 1 a 2 minutos)… Por enquanto o balanço abaixo é só o movimento da fazenda no período (começa em 0).'
+                ? 'Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 2 a 4 minutos)… Por enquanto o balanço abaixo é só o movimento da fazenda no período (começa em 0).'
                 : `Combustível: o saldo dos tanques antes da safra ainda não foi calculado, então o balanço abaixo é só o movimento da fazenda no período (começa em 0).${tanques.erro ? ` ${tanques.erro}` : ''}`}</div>}
-              {r.compra_no_ponto && r.fazenda && <div style={{ ...s.aviso, marginBottom: 8 }}>A compra de combustível não tem tanque: entra no ponto padrão ({r.compra_no_ponto}), como na SSCrop; para outra fazenda, sai por transferência.</div>}
+              {!r.fazenda && comb && !r.tanques?.length && (tanques.calculando || tanques.erro) && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>{tanques.calculando
+                ? 'Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 2 a 4 minutos)… A tabela "Saldo por tanque" aparece aqui embaixo quando terminar.'
+                : `O saldo de cada tanque não foi calculado: ${tanques.erro}`}{!tanques.calculando && <> <button type="button" onClick={() => calcularTanques(r)} style={{ background: 'none', border: 0, padding: 0, color: '#2853a8', cursor: 'pointer', fontSize: 'inherit', fontFamily: 'inherit' }}>Tentar de novo</button></>}</div>}
+              {r.compra_no_ponto && r.fazenda &&<div style={{ ...s.aviso, marginBottom: 8 }}>A compra de combustível não tem tanque: entra no ponto padrão ({r.compra_no_ponto}), como na SSCrop; para outra fazenda, sai por transferência.</div>}
               {r.fazenda?.inicial_fora && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>O estoque inicial do cadastro ({fmtQ(r.estoque_inicial_cadastro, un)}) não tem ponto de estoque e fica fora da fazenda.</div>}
               <LinhaBalanco sinal="" nome={r.fazenda?.inicio_desconhecido ? 'Início (não conhecido)' : r.safra ? `Estoque no início (${fmtData(r.safra.de)})` : r.fazenda ? 'Início' : 'Estoque inicial do cadastro'} valor={p.inicio} un={un}
                 ajuda={r.desde && !r.fazenda ? 'Calculado de trás para frente: o estoque de hoje na SSCrop menos o que entrou e mais o que saiu desde o início da safra' : undefined} />
