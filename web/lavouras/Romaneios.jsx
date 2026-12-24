@@ -392,6 +392,40 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
   };
   if (!x) return <section style={secao}>{erro ? <div style={s.erro}>{erro}</div> : <div style={s.aviso}>Carregando…</div>}</section>;
   const cancelado = r.situacao === 'cancelado';
+  // um botão só salva tudo o que foi preenchido: a pesagem, o apontamento do campo e a observação
+  const salvoMudou = r.variedade_efetiva || (r.talhao_efetivo_id && r.talhao_efetivo_id !== r.talhao_id) ? 'sim' : r.talhao_efetivo_id ? 'nao' : '';
+  const variedadeSim = efetivo.variedade_efetiva.trim() !== (r.variedade || '') ? efetivo.variedade_efetiva.trim() : '';
+  const pend = {
+    pesagem: opcoes.pode.incluir && !cancelado && x.pesagens.length < 2 && soDigitos(nova.peso) !== '',
+    apontamento: opcoes.pode.editar && !cancelado && efetivo.mudou !== '' && (efetivo.mudou !== salvoMudou
+      || (efetivo.mudou === 'sim' && (String(efetivo.talhao_efetivo_id) !== String(r.talhao_efetivo_id) || variedadeSim !== (r.variedade_efetiva || '')))),
+    observacao: opcoes.pode.editar && !cancelado && efetivo.observacao.trim() !== (r.observacao || ''),
+  };
+  const errosSalvar = [
+    pend.pesagem && !pesoOk(nova.peso) && 'peso em kg, entre 500 e 99.999',
+    pend.pesagem && !localParaIso(nova.pesado_em) && 'data e hora da pesagem',
+    pend.apontamento && efetivo.mudou === 'sim' && String(efetivo.talhao_efetivo_id) === String(r.talhao_id) && !variedadeSim && 'no "Sim", escolha o talhão ou a variedade carregada',
+  ].filter(Boolean);
+  const algo = pend.pesagem || pend.apontamento || pend.observacao;
+  const salvarTudo = async () => {
+    setErro(''); setOk('');
+    const feitos = [];
+    try {
+      if (pend.pesagem) {
+        await postar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em) });
+        feitos.push('pesagem'); setNova({ peso: '', ticket: nova.ticket, pesado_em: agoraLocal() });
+      }
+      if (pend.apontamento || pend.observacao) {
+        const corpo = pend.observacao ? { observacao: efetivo.observacao } : {};
+        if (pend.apontamento) Object.assign(corpo, efetivo.mudou === 'sim' ? { talhao_efetivo_id: efetivo.talhao_efetivo_id, variedade_efetiva: variedadeSim } : { talhao_efetivo_id: r.talhao_id, variedade_efetiva: '' });
+        await postar(`/romaneios/${r.id}/alterar`, corpo);
+        if (pend.apontamento) feitos.push(efetivo.mudou === 'sim' ? 'apontamento (mudou)' : 'apontamento (carregou o previsto)');
+        if (pend.observacao) feitos.push('observação');
+      }
+      setOk(`Salvo: ${feitos.join(', ')}.`);
+    } catch (e) { setErro(`${feitos.length ? `Salvo: ${feitos.join(', ')}. ` : ''}${e.message}`); }
+    await carregar(); aoMudar();
+  };
   const linha = (rot, val) => <div style={{ minWidth: 0 }}><div style={{ ...s.campo, fontSize: 10.5 }}>{rot}</div><div style={{ fontSize: 14.5, fontWeight: 600, overflowWrap: 'anywhere' }}>{val || '–'}</div></div>;
   return (
     <div style={{ maxWidth: 980 }}>
@@ -471,9 +505,6 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
             <Campo rotulo={x.pesagens.length ? 'Peso da 2ª pesagem (kg)' : 'Peso da pesagem inicial (kg)'} valor={nova.peso} aoMudar={(v) => setNova((n) => ({ ...n, peso: pesoDigitado(v) }))} inputMode="numeric" autoComplete="off" />
             <Campo rotulo="Nº do ticket da balança" valor={nova.ticket} aoMudar={(v) => setNova((n) => ({ ...n, ticket: v }))} autoComplete="off" />
             <Campo rotulo="Data e hora" type="datetime-local" valor={nova.pesado_em} aoMudar={(v) => setNova((n) => ({ ...n, pesado_em: v }))} />
-            <button type="button" style={s.botao} disabled={!pesoOk(nova.peso)} onClick={async () => {
-              if (await enviar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em) }, 'Pesagem registrada.')) setNova({ peso: '', ticket: nova.ticket, pesado_em: agoraLocal() });
-            }}>Registrar pesagem</button>
           </div>
         )}
       </section>
@@ -485,12 +516,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
           <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>Teve mudança de talhão ou de variedade?</div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
             {[['nao', 'Não, foi o previsto'], ['sim', 'Sim, mudou']].map(([v, t]) => (
-              <button key={v} type="button" onClick={() => {
-                setEfetivo((y) => ({ ...y, mudou: v }));
-                // "não": já grava (carregou o previsto), sem botão de salvar
-                const jaNao = r.talhao_efetivo_id === r.talhao_id && !r.variedade_efetiva;
-                if (v === 'nao' && !jaNao) enviar(`/romaneios/${r.id}/alterar`, { talhao_efetivo_id: r.talhao_id, variedade_efetiva: '', observacao: efetivo.observacao }, 'Apontamento salvo: carregou o previsto.');
-              }}
+              <button key={v} type="button" onClick={() => setEfetivo((y) => ({ ...y, mudou: v }))}
                 style={{ ...(efetivo.mudou === v ? s.botao : s.botaoSec), minWidth: 170 }}>{efetivo.mudou === v ? '● ' : '○ '}{t}</button>
             ))}
           </div>
@@ -509,17 +535,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
           )}
           {efetivo.mudou && (
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-              <Campo largo rotulo="Observação" valor={efetivo.observacao} aoMudar={(v) => setEfetivo((y) => ({ ...y, observacao: v }))}
-                // no "não" a observação grava sozinha ao sair do campo
-                onBlur={() => { if (efetivo.mudou === 'nao' && efetivo.observacao.trim() !== (r.observacao || '')) enviar(`/romaneios/${r.id}/alterar`, { observacao: efetivo.observacao }, 'Observação salva.'); }} />
-              {efetivo.mudou === 'sim' && <button type="button" style={s.botao}
-                disabled={efetivo.mudou === 'sim' && String(efetivo.talhao_efetivo_id) === String(r.talhao_id) && (!efetivo.variedade_efetiva.trim() || efetivo.variedade_efetiva.trim() === r.variedade)}
-                onClick={() => {
-                  const sim = efetivo.mudou === 'sim';
-                  const variedade = sim && efetivo.variedade_efetiva.trim() !== (r.variedade || '') ? efetivo.variedade_efetiva.trim() : '';
-                  enviar(`/romaneios/${r.id}/alterar`, { talhao_efetivo_id: sim ? efetivo.talhao_efetivo_id : r.talhao_id, variedade_efetiva: variedade, observacao: efetivo.observacao },
-                    sim ? 'Apontamento salvo: mudou o talhão ou a variedade.' : 'Apontamento salvo: carregou o previsto.');
-                }}>Salvar apontamento</button>}
+              <Campo largo rotulo="Observação" valor={efetivo.observacao} aoMudar={(v) => setEfetivo((y) => ({ ...y, observacao: v }))} />
             </div>
           )}
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COR.linha}` }}>
@@ -547,6 +563,15 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
               </div>
             )}
           </div>
+        </section>
+      )}
+
+      {(opcoes.pode.incluir || opcoes.pode.editar) && !cancelado && (
+        <section style={{ ...secao, position: 'sticky', bottom: 8, zIndex: 2, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', boxShadow: algo ? '0 4px 18px rgba(0,0,0,.12)' : undefined }}>
+          <button type="button" style={{ ...s.botao, padding: '13px 26px', fontSize: 15 }} disabled={!algo || errosSalvar.length > 0} onClick={salvarTudo}>Salvar</button>
+          <span style={{ fontSize: 13, color: errosSalvar.length ? COR.vermelho : !algo && ok ? COR.verdeForte : COR.suave, fontWeight: !algo && ok ? 700 : 400 }}>
+            {errosSalvar.length ? `Falta: ${errosSalvar.join('; ')}.` : algo ? `Vai salvar: ${[pend.pesagem && (x.pesagens.length ? '2ª pesagem' : 'pesagem'), pend.apontamento && 'apontamento do campo', pend.observacao && 'observação'].filter(Boolean).join(', ')}.` : ok || 'Nada para salvar.'}
+          </span>
         </section>
       )}
 
