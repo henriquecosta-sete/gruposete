@@ -94,7 +94,7 @@ ${ps.completo ? ''
 <div class="g">${vazio('Se sim: talhão carregado', mudou ? r.talhao_efetivo : '')}${vazio('Se sim: variedade carregada', mudou ? r.variedade_efetiva || r.variedade : '')}${vazio('Hora do carregamento', '')}<div></div>${vazio('Observação', r.observacao, 4)}<div class="vz" style="grid-column:span 4"><div class="linha"></div></div></div>
 `}
 <h2>Pesagem</h2><table><thead><tr><th>Ticket da balança</th><th>1ª pesagem</th><th>2ª pesagem</th><th>Peso líquido</th></tr></thead><tbody>
-<tr><td>${esc(tickets) || '&nbsp;'}</td><td>${pes(pesagens[0])}</td><td>${pes(pesagens[1])}</td><td>${ps.completo ? `<b class="liq">${esc(kg(ps.liquido))}</b><small>${ps.sequencia === 'vazio_cheio' ? 'pesou vazio e depois cheio' : 'pesou cheio e depois vazio'}</small>` : '&nbsp;'}</td></tr></tbody></table>
+<tr><td>${tickets ? `<b>${esc(tickets)}</b><small>ticket do Satellite</small>` : '&nbsp;'}</td><td>${pes(pesagens[0])}</td><td>${pes(pesagens[1])}</td><td>${ps.completo ? `<b class="liq">${esc(kg(ps.liquido))}</b><small>${ps.sequencia === 'vazio_cheio' ? 'pesou vazio e depois cheio' : 'pesou cheio e depois vazio'}</small>` : '&nbsp;'}</td></tr></tbody></table>
 <div class="assins">${assin(`Motorista · ${esc(r.motorista_nome)}`)}${assin('Balança')}${assin('Responsável do campo')}</div>
 <div class="rod">Documentos anexados no portal: ${docs.length ? docs.map((d) => d.tipo.toUpperCase()).join(', ') : 'nenhum'} · Impresso em ${esc(quando(new Date().toISOString()))}</div>
 </section>`;

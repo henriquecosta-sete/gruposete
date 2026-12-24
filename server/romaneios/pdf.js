@@ -123,7 +123,7 @@ function romaneioPdf(m) {
         if (forte) doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(grande ? 12.5 : 10.5).text(forte, x, y + 18, { width: col - 10, lineBreak: false });
         if (fraco) doc.fillColor(SUAVE).font('Helvetica').fontSize(7.2).text(fraco, x, y + (grande ? 33 : 31), { width: col - 10, lineBreak: false });
       };
-      cel(0, m.pesagem.ticket, '');
+      cel(0, m.pesagem.ticket, m.pesagem.ticket ? 'ticket do Satellite' : '');
       cel(1, m.pesagem.p1?.peso, m.pesagem.p1?.quando);
       cel(2, m.pesagem.p2?.peso, m.pesagem.p2?.quando);
       cel(3, m.pesagem.liquido, m.pesagem.sequencia, true);
