@@ -220,6 +220,26 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     res.type(d.mime).send(Buffer.from(d.conteudo, 'base64'));
   }));
 
+  // chegada pelo celular: quem está na balança só tira as 2 fotos e envia; o romaneio é emitido no computador
+  const lido = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
+  const chegadaParaTela = (c) => ({ id: c.id, enviado_em: c.enviado_em, enviado_por_nome: c.enviado_por_nome,
+    cnh: c.cnh ? { id: c.cnh.id, tipo: 'cnh', leitura: lido(c.cnh.leitura) } : null, crlv: c.crlv ? { id: c.crlv.id, tipo: 'crlv', leitura: lido(c.crlv.leitura) } : null });
+  router.get('/romaneios/chegadas', exigir('ver', async (req, res) => {
+    res.json({ chegadas: (await repo.chegadasAguardando()).map(chegadaParaTela) });
+  }));
+  router.post('/romaneios/chegadas', exigir('incluir', async (req, res) => {
+    const cnh = req.body?.cnh ? await repo.documentoSolto(String(req.body.cnh)) : null;
+    const crlv = req.body?.crlv ? await repo.documentoSolto(String(req.body.crlv)) : null;
+    if (!cnh || cnh.tipo !== 'cnh' || !crlv || crlv.tipo !== 'crlv') return res.status(400).json({ error: 'Tire as 2 fotos: a da CNH e a do CRLV.' });
+    const c = await repo.criarChegada({ cnh: cnh.id, crlv: crlv.id }, usuario(req));
+    res.json({ chegada: { id: c.id, enviado_em: c.enviado_em } });
+  }));
+  router.post('/romaneios/chegadas/:id/descartar', exigir('incluir', async (req, res) => {
+    const c = await repo.fecharChegada(String(req.params.id), 'descartado');
+    if (!c) return res.status(404).json({ error: 'Essa chegada não está mais aguardando.' });
+    res.json({ ok: true });
+  }));
+
   router.get('/romaneios', exigir('ver', async (req, res) => {
     const lista = await repo.listar({ busca: req.query.busca, fazenda_id: req.query.fazenda_id, safra_id: req.query.safra_id, situacao: req.query.situacao });
     const pes = await repo.pesagensDeVarios(lista.map((r) => r.id));
@@ -259,6 +279,7 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
       if (!ec.length) await repo.salvarCaminhao(c).catch(() => {});
     }
     await repo.registrarPesagem(r.id, { peso, ticket: String(req.body?.ticket_inicial || '').trim().slice(0, 60), pesado_em: pesadoEm }, usuario(req));
+    if (req.body?.chegada_id) await repo.fecharChegada(String(req.body.chegada_id), 'emitido', r.id);
     res.json({ romaneio: paraTela(r, await repo.pesagensDe(r.id)) });
   }));
 

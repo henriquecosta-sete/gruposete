@@ -1048,6 +1048,20 @@ CREATE TABLE IF NOT EXISTS lav_romaneio_documentos (
   enviado_em         VARCHAR(30)   NOT NULL
 ) DEFAULT CHARSET = utf8mb4;
 CREATE INDEX lav_romaneio_documentos_romaneio ON lav_romaneio_documentos (romaneio_id);
+-- chegada pelo celular: as fotos da CNH e do CRLV enviadas na chegada do caminhão; o romaneio é emitido depois,
+-- no computador (situacao: aguardando, emitido ou descartado)
+CREATE TABLE IF NOT EXISTS lav_romaneio_chegadas (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  situacao           VARCHAR(12)   NOT NULL,
+  doc_cnh_id         VARCHAR(40),
+  doc_crlv_id        VARCHAR(40),
+  romaneio_id        VARCHAR(40),
+  enviado_por        VARCHAR(40),
+  enviado_por_nome   VARCHAR(255),
+  enviado_em         VARCHAR(30)   NOT NULL,
+  atualizado_em      VARCHAR(30)   NOT NULL
+) DEFAULT CHARSET = utf8mb4;
+CREATE INDEX lav_romaneio_chegadas_situacao ON lav_romaneio_chegadas (situacao);
 -- histórico do romaneio: emissão, cada alteração (campo, antes, depois, motivo), cancelamento e reimpressão
 CREATE TABLE IF NOT EXISTS lav_romaneio_historico (
   id                 VARCHAR(40)   PRIMARY KEY,

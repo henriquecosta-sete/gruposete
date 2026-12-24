@@ -306,3 +306,56 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   assert.equal(R.talhaoCurto('Pivô 15 SS NEO 690'), 'Pivô 15');
   await db.close();
 });
+
+test('romaneios: chegada pelo celular (2 fotos) vira fila; o romaneio emitido no computador fecha a chegada', async () => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { rotasRomaneios } = require('../server/rotas/romaneios');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params = []) => (await db.query(sql, params)).rows;
+  await db.exec(`INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1);
+    INSERT INTO sscrop_safras (id, nome, data_inicial, data_final) VALUES (10, '26/27', '2026-07-01', '2027-06-30');
+    INSERT INTO sscrop_culturas (id, nome) VALUES (5, 'Soja');
+    INSERT INTO sscrop_cultivos (id, fazenda_id, safra_id, cultura_id, apelido, ativo) VALUES (100, 1, 10, 5, 'Soja A', 1);
+    INSERT INTO sscrop_talhoes (id, cultivo_id, nome, area) VALUES (1001, 100, 'Pivô 01 IPRO OLIMPO', 50)`);
+  const rotas = {};
+  const reg = (m) => (p, h) => { rotas[`${m} ${p}`] = h; };
+  rotasRomaneios({ get: reg('GET'), post: reg('POST') }, { query, dialeto: 'postgres', rota: (fn) => fn, podeRomaneio: () => true, iaConfigurada: () => false });
+  const chamar = async (nome, { params = {}, body = {} } = {}) => {
+    let st = 200; let out;
+    const res = { status(x) { st = x; return this; }, json(x) { out = x; return this; }, set() { return this; }, type() { return this; }, send(x) { out = x; return this; } };
+    await rotas[nome]({ params, body, query: {}, sscropUsuario: { id: 7, nome: 'Balança' } }, res);
+    return { st, out };
+  };
+  const foto = async (tipo) => (await chamar('POST /romaneios/documentos', { body: { tipo, mime: 'image/jpeg', conteudo: 'AAAA' } })).out.id;
+  const cnh = await foto('cnh');
+  const crlv = await foto('crlv');
+  // precisa das 2, cada uma no seu lugar
+  assert.equal((await chamar('POST /romaneios/chegadas', { body: { cnh } })).st, 400);
+  assert.equal((await chamar('POST /romaneios/chegadas', { body: { cnh: crlv, crlv: cnh } })).st, 400);
+  const ch = (await chamar('POST /romaneios/chegadas', { body: { cnh, crlv } })).out.chegada;
+  let fila = (await chamar('GET /romaneios/chegadas')).out.chegadas;
+  assert.deepEqual(fila.map((c) => [c.id, c.cnh.id, c.crlv.id, c.enviado_por_nome]), [[ch.id, cnh, crlv, 'Balança']]);
+
+  // as fotos da chegada não são apagadas como soltas (mais de 2 dias)
+  await db.query("UPDATE lav_romaneio_documentos SET enviado_em = '2020-01-01T00:00:00.000Z'");
+  const descartavel = await foto('cnh');
+  assert.equal((await db.query('SELECT id FROM lav_romaneio_documentos')).rows.length, 3);
+
+  // no computador: emite a partir da chegada; as fotos entram no romaneio e a chegada sai da fila
+  const r = await chamar('POST /romaneios', { body: { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: CPF, motorista_cnh: '12345678901',
+    placa: 'ABC1234', peso_inicial: '15000', documentos: [cnh, crlv], chegada_id: ch.id } });
+  assert.equal(r.st, 200);
+  const det = (await chamar('GET /romaneios/:id', { params: { id: r.out.romaneio.id } })).out;
+  assert.deepEqual(det.documentos.map((d) => d.tipo).sort(), ['cnh', 'crlv']);
+  assert.equal((await chamar('GET /romaneios/chegadas')).out.chegadas.length, 0);
+  assert.equal((await db.query('SELECT romaneio_id FROM lav_romaneio_chegadas WHERE id = $1', [ch.id])).rows[0].romaneio_id, r.out.romaneio.id);
+
+  // descartar: some da fila e apaga as fotos soltas
+  const outra = (await chamar('POST /romaneios/chegadas', { body: { cnh: descartavel, crlv: await foto('crlv') } })).out.chegada;
+  assert.equal((await chamar('POST /romaneios/chegadas/:id/descartar', { params: { id: outra.id } })).st, 200);
+  assert.equal((await chamar('POST /romaneios/chegadas/:id/descartar', { params: { id: outra.id } })).st, 404);
+  fila = (await chamar('GET /romaneios/chegadas')).out.chegadas;
+  assert.equal(fila.length, 0);
+  assert.equal((await db.query('SELECT id FROM lav_romaneio_documentos WHERE romaneio_id IS NULL')).rows.length, 0);
+});

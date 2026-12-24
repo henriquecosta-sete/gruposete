@@ -78,12 +78,42 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
     await inserir('lav_romaneio_documentos', { id, romaneio_id: null, tipo, mime, tamanho: Math.round((conteudo.length * 3) / 4), conteudo,
       leitura: leitura == null ? null : JSON.stringify(leitura), enviado_por: usuario?.id ? String(usuario.id) : null, enviado_em: agora() });
     const limite = new Date(Date.now() - 2 * 86400000).toISOString();
-    await q('DELETE FROM lav_romaneio_documentos WHERE romaneio_id IS NULL AND enviado_em < ?', [limite]);
+    // as fotos de uma chegada do celular que ainda aguarda o romaneio ficam
+    await q(`DELETE FROM lav_romaneio_documentos WHERE romaneio_id IS NULL AND enviado_em < ?
+      AND id NOT IN (SELECT doc_cnh_id FROM lav_romaneio_chegadas WHERE situacao = 'aguardando' AND doc_cnh_id IS NOT NULL)
+      AND id NOT IN (SELECT doc_crlv_id FROM lav_romaneio_chegadas WHERE situacao = 'aguardando' AND doc_crlv_id IS NOT NULL)`, [limite]);
     return id;
   }
   const documentosDe = (romaneioId) => q(`SELECT id, tipo, mime, tamanho, leitura, enviado_em FROM lav_romaneio_documentos WHERE romaneio_id = ? ORDER BY enviado_em`, [romaneioId]);
   const documento = (id) => um('SELECT * FROM lav_romaneio_documentos WHERE id = ?', [id]);
   const documentoSolto = (id) => um('SELECT id, tipo FROM lav_romaneio_documentos WHERE id = ? AND romaneio_id IS NULL', [id]);
+
+  // --- chegadas pelo celular (as 2 fotos; o romaneio é emitido depois, no computador)
+  async function criarChegada({ cnh, crlv }, usuario) {
+    const id = novoId();
+    await inserir('lav_romaneio_chegadas', { id, situacao: 'aguardando', doc_cnh_id: cnh || null, doc_crlv_id: crlv || null, romaneio_id: null,
+      enviado_por: usuario?.id ? String(usuario.id) : null, enviado_por_nome: usuario?.nome || null, enviado_em: agora(), atualizado_em: agora() });
+    return chegada(id);
+  }
+  const chegada = (id) => um('SELECT * FROM lav_romaneio_chegadas WHERE id = ?', [id]);
+  /** As que aguardam o romaneio, com o que foi lido de cada foto (a mais antiga primeiro: é a fila da balança). */
+  async function chegadasAguardando() {
+    const cs = await q("SELECT * FROM lav_romaneio_chegadas WHERE situacao = 'aguardando' ORDER BY enviado_em");
+    const ids = cs.flatMap((c) => [c.doc_cnh_id, c.doc_crlv_id]).filter(Boolean);
+    const docs = ids.length ? await q(`SELECT id, tipo, leitura, romaneio_id FROM lav_romaneio_documentos WHERE id IN (${ids.map(() => '?').join(', ')})`, ids) : [];
+    const porId = Object.fromEntries(docs.map((d) => [d.id, d]));
+    return cs.map((c) => ({ ...c, cnh: porId[c.doc_cnh_id] || null, crlv: porId[c.doc_crlv_id] || null }));
+  }
+  /** Fecha a chegada: emitido (com o romaneio) ou descartado (as fotos soltas são apagadas). */
+  async function fecharChegada(id, situacao, romaneioId = null) {
+    const c = await chegada(id);
+    if (!c || c.situacao !== 'aguardando') return null;
+    await q('UPDATE lav_romaneio_chegadas SET situacao = ?, romaneio_id = ?, atualizado_em = ? WHERE id = ?', [situacao, romaneioId, agora(), id]);
+    if (situacao === 'descartado') {
+      for (const docId of [c.doc_cnh_id, c.doc_crlv_id].filter(Boolean)) await q('DELETE FROM lav_romaneio_documentos WHERE id = ? AND romaneio_id IS NULL', [docId]); // eslint-disable-line no-await-in-loop
+    }
+    return chegada(id);
+  }
 
   // --- romaneios
   const SELECT = `SELECT r.*, f.nome AS fazenda, s.nome AS safra FROM lav_romaneios r
@@ -253,6 +283,7 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
   }
 
   return { transportadoras, transportadora, salvarTransportadora, caminhoes, caminhao, caminhaoDaPlaca, salvarCaminhao, cadastrarCaminhoesDosRomaneios, vincularRomaneiosDoCaminhao,
+    criarChegada, chegada, chegadasAguardando, fecharChegada,
     fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe,
     pesagensDe, pesagensDeVarios, registrarPesagem, pesagem, removerPesagem, removerDocumento, anexarDocumento };
 }

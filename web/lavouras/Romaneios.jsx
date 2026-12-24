@@ -75,7 +75,7 @@ const Situacao = ({ r }) => {
 };
 
 /** Foto de um documento: abre a câmera (no celular), manda, mostra a miniatura e devolve o que foi lido. */
-function FotoDocumento({ tipo, rotulo, doc, aoLer, aoRemover }) {
+function FotoDocumento({ tipo, rotulo, doc, aoLer, aoRemover, lido = 'Lido. Confira os campos abaixo.', grande }) {
   const [enviando, setEnviando] = useState(false);
   const [removendo, setRemovendo] = useState(false);
   const remover = async () => {
@@ -98,12 +98,13 @@ function FotoDocumento({ tipo, rotulo, doc, aoLer, aoRemover }) {
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
       {doc?.previa && <img src={doc.previa} alt={rotulo} style={{ width: 96, height: 64, objectFit: 'cover', borderRadius: 8, border: `1px solid ${COR.borda}` }} />}
-      <label style={{ ...s.botaoSec, display: 'inline-flex', alignItems: 'center', gap: 8, cursor: enviando ? 'wait' : 'pointer', padding: '12px 16px' }}>
+      <label style={{ ...(grande && !doc ? s.botao : s.botaoSec), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, cursor: enviando ? 'wait' : 'pointer',
+        padding: grande ? '16px 18px' : '12px 16px', fontSize: grande ? 16 : undefined, flex: grande ? '1 1 200px' : undefined }}>
         <span aria-hidden>📷</span>{enviando ? 'Lendo a foto…' : doc ? `Fotografar a ${rotulo} de novo` : `Fotografar a ${rotulo}`}
         <input type="file" accept="image/*" capture="environment" onChange={escolher} disabled={enviando} style={{ display: 'none' }} />
       </label>
       {doc && aoRemover && <button type="button" style={{ ...s.botaoSec, color: COR.vermelho, padding: '12px 14px' }} disabled={removendo} onClick={remover}>{removendo ? 'Removendo…' : 'Remover foto'}</button>}
-      {doc && !doc.erro_leitura && doc.leitura && <span style={{ fontSize: 12.5, color: COR.verdeForte, fontWeight: 600 }}>Lido. Confira os campos abaixo.</span>}
+      {doc && !doc.erro_leitura && doc.leitura && <span style={{ fontSize: 12.5, color: COR.verdeForte, fontWeight: 600 }}>{lido}</span>}
       {doc?.erro_leitura && <span style={{ fontSize: 12.5, color: AMBAR }}>{doc.erro_leitura}</span>}
       {doc?.leitura?.outro_documento && <span style={{ fontSize: 12.5, color: COR.vermelho, fontWeight: 600 }}>A foto não parece ser a {rotulo}.</span>}
       {erro && <span style={{ fontSize: 12.5, color: COR.vermelho }}>{erro}</span>}
@@ -122,7 +123,7 @@ function Campo({ rotulo, valor, aoMudar, erro, aviso, largo, ...resto }) {
 }
 
 /** Novo romaneio: fazenda/safra/cultura → motorista (CNH) → caminhão (CRLV) → pesagem inicial → talhão → emitir. */
-function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
+function NovoRomaneio({ opcoes, chegada, aoEmitir, aoCancelar }) {
   const estreito = useEstreito();
   const [d, setD] = useState({ fazenda_id: opcoes.padrao.fazenda_id || '', safra_id: opcoes.padrao.safra_id || '', motorista_nome: '', motorista_cpf: '', motorista_cnh: '',
     motorista_cnh_categoria: '', placa: '', veiculo_marca_modelo: '', transportadora_id: '', talhao_id: '', variedade: '', observacao: '', peso_inicial: '', ticket_inicial: '', pesado_em: agoraLocal() });
@@ -180,6 +181,14 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
     setFaltando((x) => ({ ...x, crlv: r.leitura?.faltando || [] }));
   };
 
+  // chegada do celular: as 2 fotos já foram tiradas e lidas; preenche como se tivessem sido tiradas aqui
+  useEffect(() => {
+    if (!chegada) return;
+    const comPrevia = (x) => ({ ...x, previa: urlApi(`/romaneios/documentos/${x.id}`) });
+    if (chegada.cnh) leuCnh(comPrevia(chegada.cnh));
+    if (chegada.crlv) leuCrlv(comPrevia(chegada.crlv));
+  }, [chegada?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const talhao = talhoes?.find((t) => String(t.id) === String(d.talhao_id));
   const filtrados = useMemo(() => {
     const b = buscaTalhao.trim().toLowerCase();
@@ -208,13 +217,18 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
     try {
       const r = await postar('/romaneios', { ...d, motorista_cpf: soDigitos(d.motorista_cpf), placa: placaLimpa(d.placa), veiculo_dados: veiculoDados,
         peso_inicial: soDigitos(d.peso_inicial), pesado_em: localParaIso(d.pesado_em),
-        documentos: [docs.cnh?.id, docs.crlv?.id].filter(Boolean) });
+        documentos: [docs.cnh?.id, docs.crlv?.id].filter(Boolean), chegada_id: chegada?.id || undefined });
       aoEmitir(r.romaneio);
     } catch (e) { setErro(e.message); } finally { setSalvando(false); }
   };
 
   return (
     <div style={{ maxWidth: 820 }}>
+      {chegada && (
+        <div style={{ background: '#e8eefb', color: AZUL, padding: '10px 14px', borderRadius: 10, marginBottom: 12, fontSize: 13.5, fontWeight: 600 }}>
+          Chegada do celular de {quando(chegada.enviado_em)}{chegada.enviado_por_nome ? ` (${chegada.enviado_por_nome})` : ''}: as fotos e o que foi lido já estão abaixo. Confira e complete.
+        </div>
+      )}
       <section style={secao}>
         <h2 style={tituloSecao}><Bola n={1} ok={d.fazenda_id && d.safra_id} />Fazenda, safra e cultura</h2>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -350,6 +364,98 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * No celular, na chegada do caminhão: só as 2 fotos (CNH e CRLV) e Enviar ao portal. O romaneio é emitido no
+ * computador, a partir da chegada (a fila "Chegadas do celular" na lista).
+ */
+function CapturaCelular({ aoVoltar, aoPreencherTudo }) {
+  const [docs, setDocs] = useState({});
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState('');
+  const [enviados, setEnviados] = useState([]);
+  const c = { ...(docs.cnh?.leitura?.campos || {}), ...(docs.crlv?.leitura?.campos || {}) };
+  const nome = docs.cnh?.leitura?.campos?.motorista_nome;
+  const placa = docs.crlv?.leitura?.campos?.placa;
+  const pronto = docs.cnh && docs.crlv;
+  const enviar = async () => {
+    setEnviando(true); setErro('');
+    try {
+      await postar('/romaneios/chegadas', { cnh: docs.cnh.id, crlv: docs.crlv.id });
+      setEnviados((x) => [{ nome: c.motorista_nome, placa: c.placa, em: new Date().toISOString() }, ...x]);
+      setDocs({});
+      window.scrollTo(0, 0);
+    } catch (e) { setErro(e.message); } finally { setEnviando(false); }
+  };
+  return (
+    <div style={{ maxWidth: 560 }}>
+      <section style={{ ...secao, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" style={BOTAO_VOLTAR} onClick={aoVoltar}>← Voltar aos romaneios</button>
+        <h2 style={{ ...tituloSecao, margin: 0 }}>Chegada do caminhão</h2>
+      </section>
+      {enviados[0] && (
+        <div style={{ background: COR.verdeClaro, color: COR.verdeForte, padding: '12px 16px', borderRadius: 12, marginBottom: 12, fontWeight: 700 }}>
+          ✓ Enviado ao portal{enviados[0].nome || enviados[0].placa ? `: ${[enviados[0].nome, enviados[0].placa].filter(Boolean).join(' · ')}` : ''}.
+          <div style={{ fontWeight: 500, fontSize: 13, marginTop: 4 }}>O romaneio é emitido no computador. Para o próximo caminhão, tire as fotos de novo.</div>
+        </div>
+      )}
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={1} ok={Boolean(docs.cnh)} />Foto da CNH do motorista</h2>
+        <FotoDocumento grande tipo="cnh" rotulo="CNH" doc={docs.cnh} aoLer={(x) => setDocs((d) => ({ ...d, cnh: x }))} aoRemover={() => setDocs((d) => ({ ...d, cnh: null }))}
+          lido={nome ? `Lido: ${nome}` : 'Foto recebida.'} />
+      </section>
+      <section style={secao}>
+        <h2 style={tituloSecao}><Bola n={2} ok={Boolean(docs.crlv)} />Foto do CRLV do caminhão</h2>
+        <FotoDocumento grande tipo="crlv" rotulo="CRLV" doc={docs.crlv} aoLer={(x) => setDocs((d) => ({ ...d, crlv: x }))} aoRemover={() => setDocs((d) => ({ ...d, crlv: null }))}
+          lido={placa ? `Lido: placa ${placa}` : 'Foto recebida.'} />
+      </section>
+      <section style={secao}>
+        {erro && <div style={s.erro}>{erro}</div>}
+        <button type="button" style={{ ...s.botao, width: '100%', padding: '16px 22px', fontSize: 16, opacity: pronto && !enviando ? 1 : 0.55 }} disabled={!pronto || enviando} onClick={enviar}>
+          {enviando ? 'Enviando…' : 'Enviar ao portal'}
+        </button>
+        {!pronto && <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 8, textAlign: 'center' }}>Falta {[!docs.cnh && 'a foto da CNH', !docs.crlv && 'a foto do CRLV'].filter(Boolean).join(' e ')}.</div>}
+        <button type="button" style={{ ...s.botaoSec, width: '100%', marginTop: 12, fontSize: 13.5 }} onClick={aoPreencherTudo}>Emitir o romaneio completo aqui no celular</button>
+      </section>
+      {enviados.length > 1 && (
+        <section style={{ ...secao, fontSize: 13, color: COR.suave }}>
+          Enviados agora: {enviados.map((x) => [x.placa, quando(x.em).slice(-5)].filter(Boolean).join(' às ')).join(' · ')}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Fila das chegadas enviadas pelo celular: no computador, emite o romaneio de cada uma ou descarta. */
+function Chegadas({ chegadas, pode, aoEmitir, aoMudar }) {
+  const [erro, setErro] = useState('');
+  if (!chegadas?.length) return null;
+  const descartar = async (c) => {
+    if (!window.confirm('Descartar essa chegada? As 2 fotos são apagadas e nenhum romaneio é emitido.')) return;
+    try { await postar(`/romaneios/chegadas/${c.id}/descartar`, {}); aoMudar(); } catch (e) { setErro(e.message); }
+  };
+  return (
+    <section style={{ ...secao, border: `2px solid ${AZUL}` }}>
+      <h2 style={{ ...tituloSecao, color: AZUL }}>📱 Chegadas do celular aguardando o romaneio ({chegadas.length})</h2>
+      {erro && <div style={s.erro}>{erro}</div>}
+      {chegadas.map((c) => {
+        const m = c.cnh?.leitura?.campos || {};
+        const v = c.crlv?.leitura?.campos || {};
+        return (
+          <div key={c.id} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: '10px 0', borderTop: `1px solid ${COR.linha}` }}>
+            {[c.cnh, c.crlv].filter(Boolean).map((d) => <img key={d.id} src={urlApi(`/romaneios/documentos/${d.id}`)} alt={d.tipo} style={{ width: 72, height: 48, objectFit: 'cover', borderRadius: 6, border: `1px solid ${COR.borda}` }} />)}
+            <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+              <div style={{ fontWeight: 700 }}>{[v.placa, m.motorista_nome].filter(Boolean).join(' · ') || 'Sem leitura: confira nas fotos'}</div>
+              <div style={sub}>Chegou {quando(c.enviado_em)}{c.enviado_por_nome ? ` · enviado por ${c.enviado_por_nome}` : ''}</div>
+            </div>
+            {pode.incluir && <button type="button" style={s.botao} onClick={() => aoEmitir(c)}>Emitir romaneio</button>}
+            {pode.incluir && <button type="button" style={{ ...s.botaoSec, color: COR.vermelho }} onClick={() => descartar(c)}>Descartar</button>}
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
@@ -619,6 +725,24 @@ export default function Romaneios() {
   const [fazenda, setFazenda] = useState('');
   const [emitido, setEmitido] = useState(null);
   const [recarga, setRecarga] = useState(0);
+  const [chegadas, setChegadas] = useState(null);
+
+  // celular: a tela não corre de um lado para o outro (só rola para baixo; o zoom continua)
+  useEffect(() => {
+    if (!estreito) return undefined;
+    const els = [document.documentElement, document.body];
+    const antes = els.map((e) => [e.style.overflowX, e.style.touchAction, e.style.overscrollBehaviorX]);
+    els.forEach((e) => { e.style.overflowX = 'hidden'; e.style.touchAction = 'pan-y pinch-zoom'; e.style.overscrollBehaviorX = 'none'; });
+    return () => els.forEach((e, i) => { [e.style.overflowX, e.style.touchAction, e.style.overscrollBehaviorX] = antes[i]; });
+  }, [estreito]);
+  // as chegadas do celular: na lista, atualiza a cada 30 s (o computador da balança vê quem chegou)
+  useEffect(() => {
+    if (!opcoes || modo.tela !== 'lista') return undefined;
+    const buscar = () => pedir('/romaneios/chegadas').then((r) => setChegadas(r.chegadas)).catch(() => {});
+    buscar();
+    const h = setInterval(buscar, 30000);
+    return () => clearInterval(h);
+  }, [opcoes, modo.tela, recarga]);
 
   useEffect(() => { pedir('/romaneios/opcoes').then(setOpcoes).catch((e) => setErro(e.message)); }, []);
   useEffect(() => {
@@ -634,8 +758,11 @@ export default function Romaneios() {
   if (!opcoes) return <div style={s.aviso}>Carregando…</div>;
 
   if (modo.tela === 'frota') return <Frota pode={opcoes.pode} aoVoltar={() => setModo({ tela: 'lista' })} />;
+  if (modo.tela === 'novo' && estreito && !modo.completo && !modo.chegada) {
+    return <CapturaCelular aoVoltar={() => { setRecarga((n) => n + 1); setModo({ tela: 'lista' }); }} aoPreencherTudo={() => setModo({ tela: 'novo', completo: true })} />;
+  }
   if (modo.tela === 'novo') {
-    return <NovoRomaneio opcoes={opcoes} aoCancelar={() => setModo({ tela: 'lista' })}
+    return <NovoRomaneio key={modo.chegada?.id || 'novo'} opcoes={opcoes} chegada={modo.chegada} aoCancelar={() => setModo({ tela: 'lista' })}
       aoEmitir={(r) => { setEmitido(r); setRecarga((n) => n + 1); setModo({ tela: 'detalhe', id: r.id }); window.open(urlApi(`/romaneios/${r.id}/imprimir`), '_blank'); }} />;
   }
   if (modo.tela === 'detalhe') {
@@ -655,7 +782,7 @@ export default function Romaneios() {
     <>
       <section style={{ ...secao, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         {opcoes.pode.incluir && (
-          <button type="button" style={{ ...s.botao, padding: '14px 22px', fontSize: 15, flex: estreito ? '1 1 100%' : '0 0 auto' }} onClick={() => setModo({ tela: 'novo' })}>+ Novo romaneio</button>
+          <button type="button" style={{ ...s.botao, padding: '14px 22px', fontSize: 15, flex: estreito ? '1 1 100%' : '0 0 auto' }} onClick={() => setModo({ tela: 'novo' })}>{estreito ? '📷 Chegada do caminhão (fotos)' : '+ Novo romaneio'}</button>
         )}
         <label style={{ ...rotuloCampo, flex: '1 1 260px' }}>Procurar
           <input style={entrada(true)} placeholder="Nº, placa, motorista, CPF, fazenda ou talhão" value={busca} onChange={(e) => setBusca(e.target.value)} />
@@ -669,6 +796,7 @@ export default function Romaneios() {
         <button type="button" style={{ ...s.botaoSec, height: 46 }} onClick={() => setModo({ tela: 'frota' })}>Caminhões e transportadoras</button>
       </section>
       {erro && <div style={s.erro}>{erro}</div>}
+      <Chegadas chegadas={chegadas} pode={opcoes.pode} aoEmitir={(c) => setModo({ tela: 'novo', chegada: c })} aoMudar={() => setRecarga((n) => n + 1)} />
       <section style={secao}>
         {!lista ? <div style={s.aviso}>Carregando…</div> : !lista.length ? (
           <div style={s.aviso}>{busca || fazenda ? 'Nenhum romaneio com esse filtro.' : 'Nenhum romaneio emitido ainda.'}</div>
