@@ -260,7 +260,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <Campo rotulo="Placa" valor={d.placa} aoMudar={(v) => mudar('placa')(placaLimpa(v))} erro={mostrar('placa')} autoComplete="off" autoCapitalize="characters" />
           <Campo rotulo="Marca / modelo" valor={d.veiculo_marca_modelo} aoMudar={(v) => mudar('veiculo_marca_modelo')(v.toUpperCase())} autoComplete="off" />
-          <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Transportadora
+          <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Transportadora ou transportador
             <select style={{ ...s.lista, width: '100%' }} value={d.transportadora_id} onChange={(e) => mudar('transportadora_id')(e.target.value)}>
               <option value="">— sem transportadora —</option>
               {transps.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
@@ -524,7 +524,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
                 <Campo rotulo="Categoria" valor={corrigir.motorista_cnh_categoria} aoMudar={(v) => setCorrigir((c) => ({ ...c, motorista_cnh_categoria: v.toUpperCase().slice(0, 2) }))} />
                 <Campo rotulo="Placa" valor={corrigir.placa} aoMudar={(v) => setCorrigir((c) => ({ ...c, placa: placaLimpa(v) }))} />
                 <Campo rotulo="Marca / modelo" valor={corrigir.veiculo_marca_modelo} aoMudar={(v) => setCorrigir((c) => ({ ...c, veiculo_marca_modelo: v.toUpperCase() }))} />
-                <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Transportadora
+                <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Transportadora ou transportador
                   <select style={{ ...s.lista, width: '100%' }} value={corrigir.transportadora_id} onChange={(e) => setCorrigir((c) => ({ ...c, transportadora_id: e.target.value }))}>
                     <option value="">— sem transportadora —</option>
                     {transps.filter((t) => t.ativo || t.id === corrigir.transportadora_id).map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}

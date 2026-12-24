@@ -33,8 +33,17 @@ export default function Frota({ pode, aoVoltar }) {
   useEffect(() => { carregar(); }, []);
   const salvar = async (caminho, corpo, msg, fechar) => {
     setErro(''); setOk('');
-    try { await postar(caminho, corpo); setOk(msg); fechar(); await carregar(); } catch (e) { setErro(e.message); }
+    try {
+      const r = await postar(caminho, corpo);
+      const n = r.romaneios_vinculados || 0;
+      setOk(`${msg}${n ? ` ${n} romaneio(s) desse caminhão que estavam sem transportadora passaram a ter (fica no histórico de cada um).` : ''}`);
+      fechar(); await carregar();
+    } catch (e) { setErro(e.message); }
   };
+  // vincula o caminhão (que entrou pelo romaneio) à transportadora ou ao transportador, direto na lista
+  const vincular = (x, transportadoraId) => salvar('/romaneios/caminhoes', { ...x, transportadora_id: transportadoraId || null }, `Caminhão ${x.placa_fmt} ${transportadoraId ? 'vinculado' : 'sem vínculo'}.`, () => {});
+  const tipoDe = (x) => (!x.documento ? '' : x.documento.length === 11 ? 'Autônomo' : 'Empresa');
+  const semVinculo = (caminhoes || []).filter((x) => x.ativo && !x.transportadora_id).length;
   const podeSalvar = (x) => (x.id ? pode.editar : pode.incluir);
   const b = busca.trim().toLowerCase();
   const camFiltrados = (caminhoes || []).filter((x) => !b || `${x.placa} ${x.placa_fmt} ${x.placas_reboque || ''} ${x.marca_modelo || ''} ${x.transportadora || ''}`.toLowerCase().includes(b));
@@ -44,38 +53,39 @@ export default function Frota({ pode, aoVoltar }) {
       <section style={{ ...secao, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" style={s.botaoSec} onClick={aoVoltar}>← Romaneios</button>
         <h2 style={{ ...s.secao, margin: 0 }}>Caminhões e transportadoras</h2>
-        <span style={{ fontSize: 12.5, color: COR.suave }}>A placa digitada na emissão preenche o caminhão e a transportadora. Caminhão novo emitido entra aqui sozinho.</span>
+        <span style={{ fontSize: 12.5, color: COR.suave }}>O caminhão entra aqui sozinho quando o romaneio é emitido; depois é só vincular à transportadora ou ao transportador (autônomo) na lista. Da próxima vez, a placa na emissão já traz o vínculo.</span>
       </section>
       {ok && <div style={{ background: COR.verdeClaro, color: COR.verdeForte, padding: '10px 14px', borderRadius: 10, marginBottom: 12, fontWeight: 600 }}>{ok}</div>}
       {erro && <div style={s.erro}>{erro}</div>}
 
       <section style={secao}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
-          <h3 style={{ margin: 0, fontSize: 16 }}>Transportadoras</h3>
-          {pode.incluir && !t && <button type="button" style={{ ...s.botao, marginLeft: 'auto' }} onClick={() => setT({ ...TRANSP_VAZIA })}>+ Nova transportadora</button>}
+          <h3 style={{ margin: 0, fontSize: 16 }}>Transportadoras e transportadores</h3>
+          <span style={{ fontSize: 12.5, color: COR.suave }}>empresa (CNPJ) ou autônomo, dono do caminhão (CPF)</span>
+          {pode.incluir && !t && <button type="button" style={{ ...s.botao, marginLeft: 'auto' }} onClick={() => setT({ ...TRANSP_VAZIA })}>+ Nova transportadora ou transportador</button>}
         </div>
         {t && (
           <div style={{ background: '#f7f8fa', borderRadius: 12, padding: 14, marginBottom: 12 }}>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              <Campo rotulo="Nome" valor={t.nome} aoMudar={(v) => setT((x) => ({ ...x, nome: v.toUpperCase() }))} largura="2 1 260px" />
-              <Campo rotulo="CNPJ (ou CPF, se autônomo)" valor={t.documento} aoMudar={(v) => setT((x) => ({ ...x, documento: v }))} inputMode="numeric" />
+              <Campo rotulo="Nome (empresa ou pessoa)" valor={t.nome} aoMudar={(v) => setT((x) => ({ ...x, nome: v.toUpperCase() }))} largura="2 1 260px" />
+              <Campo rotulo="CNPJ da empresa ou CPF do autônomo" valor={t.documento} aoMudar={(v) => setT((x) => ({ ...x, documento: v }))} inputMode="numeric" />
               <Campo rotulo="Telefone" valor={t.telefone} aoMudar={(v) => setT((x) => ({ ...x, telefone: v }))} inputMode="tel" />
               <Campo rotulo="Contato" valor={t.contato} aoMudar={(v) => setT((x) => ({ ...x, contato: v }))} />
             </div>
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
               {t.id && <label style={{ fontSize: 13.5, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={t.ativo} onChange={(e) => setT((x) => ({ ...x, ativo: e.target.checked }))} /> Ativa</label>}
-              <button type="button" style={s.botao} disabled={!podeSalvar(t)} onClick={() => salvar('/romaneios/transportadoras', { ...t, id: t.id || undefined }, 'Transportadora salva.', () => setT(null))}>Salvar</button>
+              <button type="button" style={s.botao} disabled={!podeSalvar(t)} onClick={() => salvar('/romaneios/transportadoras', { ...t, id: t.id || undefined }, t.documento && String(t.documento).replace(/\D/g, '').length === 11 ? 'Transportador salvo.' : 'Transportadora salva.', () => setT(null))}>Salvar</button>
               <button type="button" style={s.botaoSec} onClick={() => setT(null)}>Cancelar</button>
             </div>
           </div>
         )}
         {!transps ? <div style={s.aviso}>Carregando…</div> : !transps.length ? <div style={s.aviso}>Nenhuma transportadora cadastrada.</div> : (
           <table style={s.tabela}>
-            <thead><tr><th style={s.th}>Nome</th><th style={s.th}>CNPJ / CPF</th><th style={s.th}>Telefone</th><th style={s.th}>Contato</th><th style={s.th}>Caminhões</th><th style={s.th} /></tr></thead>
+            <thead><tr><th style={s.th}>Nome</th><th style={s.th}>Tipo</th><th style={s.th}>CNPJ / CPF</th><th style={s.th}>Telefone</th><th style={s.th}>Contato</th><th style={s.th}>Caminhões</th><th style={s.th} /></tr></thead>
             <tbody>
               {transps.map((x) => (
                 <tr key={x.id} style={{ opacity: x.ativo ? 1 : 0.55 }}>
-                  <td style={{ ...s.td, fontWeight: 600 }}>{x.nome}{!x.ativo && ' (inativa)'}</td><td style={s.td}>{x.documento_fmt || '–'}</td>
+                  <td style={{ ...s.td, fontWeight: 600 }}>{x.nome}{!x.ativo && ' (inativo)'}</td><td style={s.td}>{tipoDe(x) || '–'}</td><td style={s.td}>{x.documento_fmt || '–'}</td>
                   <td style={s.td}>{x.telefone || '–'}</td><td style={s.td}>{x.contato || '–'}</td>
                   <td style={s.td}>{(caminhoes || []).filter((y) => y.transportadora_id === x.id).length}</td>
                   <td style={{ ...s.td, textAlign: 'right' }}>{pode.editar && <button type="button" style={{ ...s.botaoSec, fontSize: 13, padding: '6px 12px' }} onClick={() => setT({ ...TRANSP_VAZIA, ...x, documento: x.documento_fmt || '', telefone: x.telefone || '', contato: x.contato || '' })}>Editar</button>}</td>
@@ -89,6 +99,7 @@ export default function Frota({ pode, aoVoltar }) {
       <section style={secao}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
           <h3 style={{ margin: 0, fontSize: 16 }}>Caminhões</h3>
+          {semVinculo > 0 && <span style={{ fontSize: 12.5, color: '#9a5800', fontWeight: 600 }}>{semVinculo} sem transportadora: escolha na coluna Transportadora</span>}
           <input style={{ ...entrada, width: 260, padding: '8px 10px', fontSize: 14 }} placeholder="Procurar placa, modelo ou transportadora" value={busca} onChange={(e) => setBusca(e.target.value)} />
           {pode.incluir && !c && <button type="button" style={{ ...s.botao, marginLeft: 'auto' }} onClick={() => setC({ ...CAMINHAO_VAZIO })}>+ Novo caminhão</button>}
         </div>
@@ -125,7 +136,12 @@ export default function Frota({ pode, aoVoltar }) {
                 <tr key={x.id} style={{ opacity: x.ativo ? 1 : 0.55 }}>
                   <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{x.placa_fmt}{!x.ativo && ' (inativo)'}</td><td style={s.td}>{x.placas_reboque || '–'}</td>
                   <td style={s.td}>{x.marca_modelo || '–'}</td><td style={s.td}>{[x.ano, x.cor].filter(Boolean).join(' · ') || '–'}</td><td style={s.td}>{x.tipo || '–'}</td>
-                  <td style={s.td}>{x.transportadora || <span style={{ color: COR.suave }}>–</span>}</td>
+                  <td style={s.td}>{pode.editar ? (
+                    <select style={{ ...s.lista, minWidth: 200, color: x.transportadora_id ? COR.texto : '#9a5800' }} value={x.transportadora_id || ''} onChange={(e) => vincular(x, e.target.value)}>
+                      <option value="">— vincular —</option>
+                      {(transps || []).filter((y) => y.ativo || y.id === x.transportadora_id).map((y) => <option key={y.id} value={y.id}>{y.nome}{tipoDe(y) === 'Autônomo' ? ' (autônomo)' : ''}</option>)}
+                    </select>
+                  ) : x.transportadora || <span style={{ color: COR.suave }}>–</span>}</td>
                   <td style={{ ...s.td, textAlign: 'right' }}>{pode.editar && <button type="button" style={{ ...s.botaoSec, fontSize: 13, padding: '6px 12px' }} onClick={() => setC({ ...CAMINHAO_VAZIO, ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v ?? ''])), ativo: x.ativo })}>Editar</button>}</td>
                 </tr>
               ))}

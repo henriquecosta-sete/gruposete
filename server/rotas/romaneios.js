@@ -123,7 +123,10 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     if (erros.length) return res.status(400).json({ error: erros.join(' ') });
     res.json({ transportadora: transpTela(await repo.salvarTransportadora(dados)) });
   }));
-  router.get('/romaneios/caminhoes', exigir('ver', async (req, res) => res.json({ caminhoes: (await repo.caminhoes()).map(caminhaoTela) })));
+  router.get('/romaneios/caminhoes', exigir('ver', async (req, res) => {
+    await repo.cadastrarCaminhoesDosRomaneios(); // os dos romaneios emitidos antes do cadastro (ou se a gravação falhou)
+    res.json({ caminhoes: (await repo.caminhoes()).map(caminhaoTela) });
+  }));
   router.get('/romaneios/caminhoes/placa/:placa', exigir('ver', async (req, res) => res.json({ caminhao: caminhaoTela(await repo.caminhaoDaPlaca(R.placaLimpa(req.params.placa))) })));
   router.post('/romaneios/caminhoes', exigirSalvar(async (req, res) => {
     const { dados, erros } = R.validarCaminhao(req.body || {});
@@ -131,7 +134,10 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     if (dados.transportadora_id && !(await repo.transportadora(dados.transportadora_id))) return res.status(400).json({ error: 'Transportadora não encontrada.' });
     const outro = await repo.caminhaoDaPlaca(dados.placa);
     if (outro && outro.id !== dados.id) return res.status(400).json({ error: `A placa ${R.placaFmt(dados.placa)} já está cadastrada.` });
-    res.json({ caminhao: caminhaoTela(await repo.salvarCaminhao(dados)) });
+    const cam = await repo.salvarCaminhao(dados);
+    // vinculou a transportadora: os romaneios desse caminhão que estavam sem ela passam a ter
+    const romaneios = await repo.vincularRomaneiosDoCaminhao(cam.placa, dados.transportadora_id ? await repo.transportadora(dados.transportadora_id) : null, usuario(req));
+    res.json({ caminhao: caminhaoTela(cam), romaneios_vinculados: romaneios });
   }));
 
   router.get('/romaneios/talhoes', exigir('ver', async (req, res) => {

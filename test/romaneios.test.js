@@ -262,6 +262,18 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   assert.equal(r.out.romaneio.transportadora, null);
   assert.deepEqual((await chamar('GET /romaneios/caminhoes')).out.caminhoes.map((c) => [c.placa, c.marca_modelo, c.ano, c.cor]), [['ABC1234', 'VOLVO FH', '2021', 'BRANCA'], ['QWE1A23', 'SCANIA R450', '2019', 'VERMELHA']]);
 
+  // o caminhão que entrou pelo romaneio é vinculado depois: o romaneio dele sem transportadora passa a ter, com histórico
+  const qwe = (await chamar('GET /romaneios/caminhoes')).out.caminhoes.find((c) => c.placa === 'QWE1A23');
+  const rc2 = r.out.romaneio;
+  r = await chamar('POST /romaneios/caminhoes', { body: { ...qwe, transportadora_id: tr.id } });
+  assert.equal(r.out.romaneios_vinculados, 1);
+  const d2 = (await chamar('GET /romaneios/:id', { params: { id: rc2.id } })).out;
+  assert.equal(d2.romaneio.transportadora, 'TRANSP TESTE');
+  assert.ok(d2.historico.some((h) => /vinculada ao caminhão/.test(h.motivo || '')));
+  // romaneio emitido antes do cadastro: o caminhão aparece na lista
+  await db.exec("DELETE FROM lav_caminhoes WHERE placa = 'QWE1A23'");
+  assert.ok((await chamar('GET /romaneios/caminhoes')).out.caminhoes.some((c) => c.placa === 'QWE1A23' && c.transportadora_id === tr.id));
+
   // apontamento "não mudou": o efetivo é o previsto; a folha sai com o Não marcado, 2 vias e as 3 assinaturas
   await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '52000', ticket: '1224', pesado_em: new Date().toISOString() } });
   r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc.id }, body: { talhao_efetivo_id: 1001, variedade_efetiva: '' } });

@@ -229,7 +229,30 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
     return caminhao(id);
   }
 
-  return { transportadoras, transportadora, salvarTransportadora, caminhoes, caminhao, caminhaoDaPlaca, salvarCaminhao,
+  /** Caminhões dos romaneios já emitidos que ainda não estão no cadastro (o do romaneio mais recente da placa). */
+  async function cadastrarCaminhoesDosRomaneios() {
+    const faltam = await q(`SELECT r.placa, r.veiculo_marca_modelo, r.veiculo_dados, r.transportadora_id, r.emitido_em FROM lav_romaneios r
+      WHERE NOT EXISTS (SELECT 1 FROM lav_caminhoes c WHERE c.placa = r.placa) ORDER BY r.emitido_em DESC`);
+    const vistos = new Set();
+    for (const r of faltam) {
+      if (vistos.has(r.placa)) continue;
+      vistos.add(r.placa);
+      let v = {};
+      try { v = r.veiculo_dados ? JSON.parse(r.veiculo_dados) : {}; } catch { v = {}; }
+      const { dados, erros } = R.validarCaminhao({ placa: r.placa, marca_modelo: r.veiculo_marca_modelo, ano: v.ano_fabricacao, cor: v.cor, transportadora_id: r.transportadora_id });
+      if (!erros.length) await salvarCaminhao(dados).catch(() => {}); // eslint-disable-line no-await-in-loop
+    }
+    return vistos.size;
+  }
+  /** Caminhão vinculado a uma transportadora: os romaneios dele sem transportadora (e não cancelados) passam a ter, com histórico. */
+  async function vincularRomaneiosDoCaminhao(placa, transp, usuario) {
+    if (!transp) return 0;
+    const rs = await q("SELECT id FROM lav_romaneios WHERE placa = ? AND transportadora_id IS NULL AND situacao <> 'cancelado'", [placa]);
+    for (const r of rs) await alterar(r.id, { transportadora_id: transp.id, transportadora: transp.nome }, usuario, 'Transportadora vinculada ao caminhão no cadastro'); // eslint-disable-line no-await-in-loop
+    return rs.length;
+  }
+
+  return { transportadoras, transportadora, salvarTransportadora, caminhoes, caminhao, caminhaoDaPlaca, salvarCaminhao, cadastrarCaminhoesDosRomaneios, vincularRomaneiosDoCaminhao,
     fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe,
     pesagensDe, pesagensDeVarios, registrarPesagem, pesagem, removerPesagem, removerDocumento, anexarDocumento };
 }
