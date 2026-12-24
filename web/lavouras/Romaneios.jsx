@@ -12,6 +12,9 @@ import Frota from './Frota';
 
 const AMBAR = '#9a5800';
 const AZUL = '#2853a8';
+// lista: as células no meio da linha (uma linha ou duas ficam alinhadas)
+const td = { ...s.td, verticalAlign: 'middle' };
+const sub = { fontSize: 12, color: COR.suave, marginTop: 2 };
 // voltar à lista: escuro e cheio, para achar fácil (no celular também)
 const BOTAO_VOLTAR = { ...s.botao, background: '#1d2a22', color: '#fff', fontSize: 15, padding: '12px 20px', border: 0 };
 const postar = (caminho, corpo) => pedir(caminho, { method: 'POST', body: JSON.stringify(corpo) });
@@ -674,26 +677,29 @@ export default function Romaneios() {
             <button key={r.id} type="button" onClick={() => setModo({ tela: 'detalhe', id: r.id })}
               style={{ display: 'block', width: '100%', textAlign: 'left', padding: '12px 4px', border: 'none', borderBottom: `1px solid ${COR.linha}`, background: 'none', cursor: 'pointer', fontFamily: 'inherit', color: COR.texto }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><b>{r.numero_fmt}</b><Situacao r={r} /><span style={{ marginLeft: 'auto', fontSize: 12, color: COR.suave }}>{quando(r.emitido_em)}</span></div>
-              <div style={{ fontSize: 13.5, marginTop: 3 }}>{r.placa_fmt} · {r.motorista_nome}</div>
+              <div style={{ fontSize: 13.5, marginTop: 3 }}>{r.placa_fmt}{r.transportadora ? ` · ${r.transportadora}` : ''} · {r.motorista_nome}</div>
               <div style={{ fontSize: 12.5, color: COR.suave }}>{r.fazenda} · {r.talhao}{r.variedade ? ` · ${r.variedade}` : ''}</div>
               {r.pesos?.completo && <div style={{ fontSize: 13, fontWeight: 700, color: AZUL, marginTop: 2 }}>Líquido {kgFmt(r.pesos.liquido)}</div>}
             </button>
           ))
         ) : (
           <table style={s.tabela}>
-            <thead><tr><th style={s.th}>Nº</th><th style={s.th}>Emitido</th><th style={s.th}>Fazenda</th><th style={s.th}>Talhão · variedade</th><th style={s.th}>Placa</th><th style={s.th}>Motorista</th><th style={{ ...s.th, textAlign: 'right' }}>Líquido</th><th style={s.th}>Situação</th><th style={s.th} /></tr></thead>
+            <thead><tr>{['Nº', 'Emitido', 'Fazenda', 'Talhão · variedade', 'Placa', 'Transportadora', 'Motorista'].map((t) => <th key={t} style={{ ...s.th, verticalAlign: 'bottom' }}>{t}</th>)}
+              <th style={{ ...s.th, textAlign: 'right', verticalAlign: 'bottom' }}>Líquido</th><th style={{ ...s.th, verticalAlign: 'bottom' }}>Situação</th><th style={s.th} /></tr></thead>
             <tbody>
               {lista.map((r) => (
                 <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => setModo({ tela: 'detalhe', id: r.id })}>
-                  <td style={{ ...s.td, fontWeight: 700, whiteSpace: 'nowrap' }}>{r.numero_fmt}</td>
-                  <td style={{ ...s.td, whiteSpace: 'nowrap' }}>{quando(r.emitido_em)}</td>
-                  <td style={s.td}>{r.fazenda}<div style={{ fontSize: 12, color: COR.suave }}>{r.safra}</div></td>
-                  <td style={s.td}>{r.talhao}{r.talhao_efetivo && r.talhao_efetivo !== r.talhao && <span style={{ color: AMBAR }}> → {r.talhao_efetivo}</span>}<div style={{ fontSize: 12, color: COR.suave }}>{r.variedade || '–'}</div></td>
-                  <td style={{ ...s.td, whiteSpace: 'nowrap', fontWeight: 600 }}>{r.placa_fmt}</td>
-                  <td style={s.td}>{r.motorista_nome}<div style={{ fontSize: 12, color: COR.suave }}>{r.motorista_cpf_fmt}</div></td>
-                  <td style={{ ...s.td, textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{r.pesos?.completo ? kgFmt(r.pesos.liquido) : '–'}</td>
-                  <td style={s.td}><Situacao r={r} /></td>
-                  <td style={s.td}><a href={urlApi(`/romaneios/${r.id}/imprimir`)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} style={{ color: AZUL, fontWeight: 600, fontSize: 13 }}>Imprimir</a></td>
+                  <td style={{ ...td, fontWeight: 700, whiteSpace: 'nowrap' }}>{r.numero_fmt}</td>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{quando(r.emitido_em)}</td>
+                  <td style={td}>{r.fazenda}<div style={sub}>{r.safra}</div></td>
+                  <td style={td}>{r.talhao_efetivo && r.talhao_efetivo !== r.talhao ? <><s style={{ color: COR.suave }}>{r.talhao}</s> <span style={{ color: AMBAR }}>→ {r.talhao_efetivo}</span></> : r.talhao}
+                    <div style={sub}>{r.variedade_efetiva || r.variedade || '–'}</div></td>
+                  <td style={{ ...td, whiteSpace: 'nowrap', fontWeight: 600 }}>{r.placa_fmt}</td>
+                  <td style={td}>{r.transportadora || <span style={{ color: COR.suave }}>–</span>}</td>
+                  <td style={td}>{r.motorista_nome}<div style={sub}>{r.motorista_cpf_fmt}</div></td>
+                  <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 700 }}>{r.pesos?.completo ? kgFmt(r.pesos.liquido) : '–'}</td>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}><Situacao r={r} /></td>
+                  <td style={{ ...td, textAlign: 'right' }}><a href={urlApi(`/romaneios/${r.id}/imprimir`)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} style={{ color: AZUL, fontWeight: 600, fontSize: 13 }}>Imprimir</a></td>
                 </tr>
               ))}
             </tbody>
