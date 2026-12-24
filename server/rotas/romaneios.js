@@ -55,8 +55,11 @@ function paginaRomaneio(r, docs = [], pesagens = []) {
 ${r.situacao === 'cancelado' ? `<div class="canc">CANCELADO em ${esc(quando(r.cancelado_em))}${r.cancelado_por_nome ? ` por ${esc(r.cancelado_por_nome)}` : ''}: ${esc(r.cancelado_motivo || '')}</div>` : ''}
 <h2>Motorista e caminhão</h2><div class="g">${campo('Motorista', r.motorista_nome, 2)}${campo('CPF', r.motorista_cpf_fmt)}${campo(`CNH${r.motorista_cnh_categoria ? ` · cat. ${r.motorista_cnh_categoria}` : ''}`, r.motorista_cnh)}
 ${campo('Placa', r.placa_fmt)}${campo('Marca / modelo', r.veiculo_marca_modelo)}${campo('Ano · cor', veiculoExtra)}${campo('Transportadora', r.transportadora)}</div>
-<h2>Origem do carregamento</h2><div class="g">${campo('Safra', r.safra)}${campo('Cultura', r.cultura)}${campo('Talhão previsto', r.talhao)}${campo('Variedade', r.variedade)}</div>
-${ps.completo ? `<h2>Carregamento</h2><div class="g">${campo('Talhão carregado', R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao))}${campo('Variedade carregada', apontado ? r.variedade_efetiva || r.variedade : r.variedade)}${r.observacao ? campo('Observação', r.observacao) : '<div></div>'}</div>`
+<h2>Origem do carregamento</h2><div class="g">${campo('Safra', r.safra)}${campo('Cultura', r.cultura)}${ps.completo
+  // com as 2 pesagens o carregamento está confirmado: o talhão e a variedade já são os carregados (se mudou, o atualizado)
+  ? `${campo('Talhão', R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao))}${campo('Variedade', apontado ? r.variedade_efetiva || r.variedade : r.variedade)}${r.observacao ? campo('Observação', r.observacao, 4) : ''}`
+  : `${campo('Talhão previsto', r.talhao)}${campo('Variedade', r.variedade)}`}</div>
+${ps.completo ? ''
   : `<h2>Preenchimento no campo</h2><div class="pergunta">Teve mudança de talhão ou de variedade? &nbsp; ${marca(!mudou)} Não &nbsp; ${marca(mudou)} Sim</div>
 <div class="g">${vazio('Se sim: talhão carregado', mudou ? r.talhao_efetivo : '')}${vazio('Se sim: variedade carregada', mudou ? r.variedade_efetiva || r.variedade : '')}${vazio('Hora do carregamento', '')}<div></div>${vazio('Observação', r.observacao, 4)}<div class="vz" style="grid-column:span 4"><div class="linha"></div></div></div>
 `}
