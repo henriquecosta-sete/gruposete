@@ -285,7 +285,8 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   assert.match(folha, /1ª via/); assert.match(folha, /2ª via/);
   // com as 2 pesagens o carregamento já está confirmado: sai o resultado, sem a pergunta
   assert.doesNotMatch(folha, /Teve mudança/);
-  assert.equal(folha.split('carregou o previsto').length - 1, 2);
+  assert.equal(folha.split('Talhão carregado').length - 1, 2);
+  assert.doesNotMatch(folha, /carregou o previsto|Apontamento do campo/); // registro interno: não vai na folha
   assert.equal((folha.match(/37\.000 kg/g) || []).length, 2); // o líquido, uma vez em cada via
   assert.equal((folha.match(/>1224</g) || []).length, 2); // o ticket, uma vez em cada via
   for (const a of ['Balança', 'Responsável do campo', 'Motorista · MOTORISTA TESTE']) assert.equal(folha.split(a).length - 1, 2);
