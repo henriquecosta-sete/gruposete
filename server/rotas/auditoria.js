@@ -231,8 +231,19 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     const pessoa = x.pessoa_id == null ? null : await repo.auditoriaPessoaNome(x.pessoa_id);
     res.json({ criado_em: x.criado_em, alterado_em: x.alterado_em, pessoa: pessoa || null });
   }));
-  // o que vem da SSCrop fica 10 min em memória por insumo (a consulta leva de 15 s a alguns minutos); ?atualizar=1 busca de novo
+  // o que vem da SSCrop fica gravado por insumo (a consulta leva de 15 s a alguns minutos): a tela abre com a última consulta
+  // e, se tiver mais de 10 min, pede de novo em segundo plano; ?atualizar=1 busca de novo e regrava
   const cacheSscrop = new Map();
+  const consultaSscrop = async (produto, desde, atualizar) => {
+    const chave = `${produto.id}|${desde || ''}`;
+    let x = atualizar ? null : cacheSscrop.get(chave) || await repo.auditoriaConsultaSscrop(chave);
+    if (!x) {
+      x = { em: Date.now(), dados: await Estoque.buscarNaSscrop(api, produto, { desde }) };
+      await repo.salvarAuditoriaConsultaSscrop(chave, x.em, x.dados);
+    }
+    cacheSscrop.set(chave, x);
+    return x;
+  };
   router.get('/auditoria/estoque', exigir(async (req, res) => {
     const id = Number(req.query.produto);
     if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'Escolha o produto.' });
@@ -246,20 +257,17 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     const comb = Estoque.eCombustivel(produto);
     if (comb && !s0) return res.status(400).json({ error: 'Para combustível, escolha uma safra: o histórico inteiro tem milhares de abastecimentos e a consulta à SSCrop passaria do tempo.' });
     const desde = comb ? s0.data_inicial : null;
-    const chave = `${id}|${desde || ''}`;
-    let doSscrop = cacheSscrop.get(chave);
-    if (!doSscrop || req.query.atualizar || Date.now() - doSscrop.em > 10 * 60 * 1000) {
-      doSscrop = { em: Date.now(), dados: await Estoque.buscarNaSscrop(api, produto, { desde }) };
-      cacheSscrop.set(chave, doSscrop);
-    }
+    const doSscrop = await consultaSscrop(produto, desde, Boolean(req.query.atualizar));
     const [compras, recebimentos, pontos, fazendas, pontoFazenda, antes] = await Promise.all([repo.auditoriaEstoqueCompras(id), repo.auditoriaEstoqueRecebimentos(id),
       repo.auditoriaPontosEstoque(), repo.auditoriaFazendas(), repo.auditoriaPontoFazenda(), comb ? repo.auditoriaTanquesAntes(id, desde) : null]);
     const r = Estoque.montarCruzamento({ produto: { ...produto, id: Number(produto.id) }, ...doSscrop.dados, compras, recebimentos, pontos, fazendas, pontoFazenda, antes },
       { safra: s0 ? { id: String(s0.id), nome: s0.nome, de: s0.data_inicial, ate: s0.data_final } : null,
         fazenda: /^\d+$/.test(String(req.query.fazenda || '')) ? String(req.query.fazenda) : null, hoje: new Date().toLocaleDateString('sv-SE') });
-    // combustível: o saldo dos tanques antes da safra fica guardado; mais de 12 horas, a tela pede para refazer
-    const tanquesDesatualizado = comb && (!antes || Date.now() - Date.parse(antes.calculado_em || 0) > 12 * 3600 * 1000);
-    return res.json({ ...r, tanques_desatualizado: tanquesDesatualizado, consultado_em: new Date(doSscrop.em).toISOString() });
+    // combustível: o saldo dos tanques antes da safra fica guardado e só é refeito se o passado mudou na SSCrop (o total do
+    // estoque menos o período não bate com o que foi guardado)
+    const passadoMudou = comb && antes?.marca ? Estoque.mudancaNoPassado(antes.marca, Estoque.marcaDoPassado(doSscrop.dados)) : null;
+    const tanquesDesatualizado = comb && (!antes || !antes.marca || Boolean(passadoMudou));
+    return res.json({ ...r, tanques_desatualizado: tanquesDesatualizado, passado_mudou: passadoMudou, consultado_em: new Date(doSscrop.em).toISOString() });
   }));
 
   // combustível: calcula (na SSCrop, só leitura) e guarda o que entrou e saiu de cada tanque antes do início da safra
@@ -270,8 +278,10 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     if (!api) return res.status(503).json({ error: 'A consulta à SSCrop não está disponível aqui.' });
     const s0 = (await repo.safras()).find((x) => String(x.id) === String(req.body?.safra) && x.data_inicial);
     if (!s0) return res.status(400).json({ error: 'Escolha a safra.' });
-    const antes = await Estoque.buscarTanquesAntes(api, produto, s0.data_inicial);
+    // junto, a consulta do período (regravada): dela sai a marca do passado, para saber depois se algo de antes mudou
+    const [antes, doSscrop] = await Promise.all([Estoque.buscarTanquesAntes(api, produto, s0.data_inicial), consultaSscrop(produto, s0.data_inicial, true)]);
     if (!antes) return res.status(400).json({ error: 'A SSCrop não tem ponto de estoque padrão de combustível: o saldo por tanque não dá para calcular.' });
+    antes.marca = Estoque.marcaDoPassado(doSscrop.dados);
     await repo.salvarAuditoriaTanquesAntes(id, s0.data_inicial, antes);
     res.json({ ok: true, calculado_em: antes.calculado_em });
   }));

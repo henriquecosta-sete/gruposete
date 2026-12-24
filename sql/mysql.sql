@@ -1078,3 +1078,11 @@ CREATE TABLE IF NOT EXISTS lav_romaneio_pesagens (
   excluido_motivo    TEXT
 ) DEFAULT CHARSET = utf8mb4;
 CREATE INDEX lav_romaneio_pesagens_romaneio ON lav_romaneio_pesagens (romaneio_id);
+
+-- Auditoria › Estoque por produto: a última consulta à SSCrop de cada produto (e safra, no combustível), em JSON, para a tela
+-- abrir na hora; "Consultar de novo" (ou consulta com mais de 10 min) busca de novo e regrava.
+CREATE TABLE IF NOT EXISTS aud_estoque_consulta (
+  chave              VARCHAR(80)   PRIMARY KEY,
+  consultado_em      VARCHAR(30)   NOT NULL,
+  dados              LONGTEXT          NOT NULL
+) DEFAULT CHARSET = utf8mb4;

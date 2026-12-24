@@ -185,3 +185,65 @@ test('estoque por produto: combustível com o saldo de cada tanque (compra no po
   const h = E.montarCruzamento({ ...d, antes: null }, { safra, fazenda: '8', hoje: '2026-12-24' });
   assert.deepEqual([h.fazenda.inicio_desconhecido, h.periodo.recebido, h.tanques], [true, 600, null]);
 });
+
+test('estoque por produto (rota): a consulta fica gravada, o histórico dos tanques só é refeito se o passado mudar', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const express = require('express');
+  const { rotasAuditoria } = require('../server/rotas/auditoria');
+  const { criarRepo } = require('../server/repo');
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  await query("INSERT INTO sscrop_tipos_despesa (id, nome, e_categoria, ativo, tipo_sistema) VALUES (62897, 'DIESEL', 0, 1, 'F')");
+  await query("INSERT INTO sscrop_safras (id, nome, data_inicial, data_final) VALUES (1, 'Safra 26/27', '2026-10-01', '2027-09-30')");
+  // SSCrop falsa: 100 L de abastecimento antes da safra (no tanque 51) e 30 no período (no padrão 50)
+  const est = { id: 1064, debt_credit_type_id: 62897, initial_stock: '0', purchases: '1000', fuellings: '130', other_inputs: '0', other_outputs: '0', stock: '870' };
+  const fuellings = [{ id: 1, fuel_id: 1064, stock_point_id: 51, fuelling_date: '2026-05-01', quantity: '100' }, { id: 2, fuel_id: 1064, stock_point_id: 50, fuelling_date: '2026-11-01', quantity: '30' }];
+  let chamadas = 0;
+  const api = {
+    get: async (c) => { chamadas++; return c === '/reports/stock_fuels' ? [est] : []; },
+    paginar: async function* (c, { params } = {}) {
+      chamadas++;
+      const f = params?.filters || {};
+      if (c === '/stock_points') yield [{ id: 50, stock_point_name: 'Padrão', used_in: 'F', default: true }, { id: 51, stock_point_name: 'Outro', used_in: 'F', default: false }];
+      else if (c === '/reports/fuellings') yield fuellings.filter((r) => (!f.n_stock_point_id || r.stock_point_id === f.n_stock_point_id)
+        && (!f.g_fuelling_date || r.fuelling_date >= f.g_fuelling_date) && (!f.l_fuelling_date || r.fuelling_date <= f.l_fuelling_date));
+      else yield [];
+    },
+  };
+  const app = () => {
+    const a = express(); const router = express.Router();
+    a.use(express.json()); a.use((req, res, next) => { req.sscropUsuario = { id: 'x', nome: 'Auditor' }; next(); });
+    rotasAuditoria(router, { repo: criarRepo({ query, dialeto: 'postgres' }), api, rota: (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(500).json({ error: e.message }); } }, podeVerAuditoria: () => true });
+    a.use(router); return a.listen(0);
+  };
+  const pedir = async (srv, url, corpo) => (await fetch(`http://127.0.0.1:${srv.address().port}${url}`, corpo ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo) } : {})).json();
+  const s1 = app();
+  try {
+    let r = await pedir(s1, '/auditoria/estoque?produto=62897&safra=1');
+    assert.equal(r.tanques_desatualizado, true);
+    assert.ok((await pedir(s1, '/auditoria/estoque/tanques', { produto: 62897, safra: 1 })).ok);
+    r = await pedir(s1, '/auditoria/estoque?produto=62897&safra=1');
+    assert.deepEqual([r.tanques_desatualizado, r.passado_mudou], [false, null]);
+    assert.deepEqual(r.tanques.map((t) => [t.nome, t.inicio, t.hoje]), [['Padrão', 1000, 970], ['Outro', -100, -100]]);
+  } finally { s1.close(); }
+  // outra instância (o servidor sem memória): abre pela consulta gravada, sem ir à SSCrop
+  const s2 = app();
+  try {
+    chamadas = 0;
+    let r = await pedir(s2, '/auditoria/estoque?produto=62897&safra=1');
+    assert.equal(chamadas, 0);
+    assert.equal(r.tanques_desatualizado, false);
+    // lançaram 20 L de abastecimento com data de antes da safra: na consulta de novo, o passado mudou e o histórico é refeito
+    fuellings.push({ id: 3, fuel_id: 1064, stock_point_id: 51, fuelling_date: '2026-06-01', quantity: '20' });
+    est.fuellings = '150'; est.stock = '850';
+    r = await pedir(s2, '/auditoria/estoque?produto=62897&safra=1&atualizar=1');
+    assert.deepEqual([r.tanques_desatualizado, r.passado_mudou], [true, { abastecido: 20 }]);
+    await pedir(s2, '/auditoria/estoque/tanques', { produto: 62897, safra: 1 });
+    r = await pedir(s2, '/auditoria/estoque?produto=62897&safra=1');
+    assert.equal(r.tanques_desatualizado, false);
+    assert.deepEqual(r.tanques.map((t) => [t.nome, t.inicio, t.hoje]), [['Padrão', 1000, 970], ['Outro', -120, -120]]);
+  } finally { s2.close(); }
+});

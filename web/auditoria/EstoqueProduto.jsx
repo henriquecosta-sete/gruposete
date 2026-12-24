@@ -228,22 +228,38 @@ export default function EstoqueProduto({ safras, safraInicial }) {
   const combustivel = produto?.tipo_sistema === 'F';
   // combustível: o saldo dos tanques antes da safra é calculado à parte (demora ~1 min na SSCrop) e fica guardado
   const [tanques, setTanques] = useState({ calculando: false, erro: '', feito: '' });
+  const feitoRef = React.useRef('');
+  // o que mudou antes da safra na SSCrop desde que o histórico dos tanques foi guardado (por isso é refeito)
+  const motivoTanques = (x) => {
+    const m = x?.passado_mudou;
+    if (!m) return '';
+    const nomes = { abastecido: 'abastecido', outras_entradas: 'outras entradas', outras_saidas: 'outras saídas' };
+    return `Mudou lançamento de antes da safra na SSCrop (${Object.entries(m).map(([k, v]) => `${nomes[k]} ${v > 0 ? '+' : ''}${fmtQ(v, x.unidade || '')}`).join(', ')}). `;
+  };
   const calcularTanques = (x) => {
     const k = `${x.produto?.id || produto?.id}|${safra}`;
+    feitoRef.current = k;
     setTanques({ calculando: true, erro: '', feito: k });
     pedir('/auditoria/estoque/tanques', { method: 'POST', body: JSON.stringify({ produto: produto.id, safra }) })
       .then(() => { setTanques({ calculando: false, erro: '', feito: k }); consultar(); })
       .catch((e) => setTanques({ calculando: false, erro: e.message, feito: k }));
   };
-  const consultar = (atualizar = false) => {
+  // abre com a última consulta gravada; se tiver mais de 10 min, busca de novo em segundo plano (a tela continua à mostra)
+  const [atualizando, setAtualizando] = useState(false);
+  const pedido = React.useRef(0);
+  const consultar = (atualizar = false, fundo = false) => {
     if (!produto) return;
     if (combustivel && (!safra || safra === 'todas')) { setR(null); setErro('Para combustível, escolha uma safra: o histórico inteiro tem milhares de abastecimentos e a consulta à SSCrop passaria do tempo.'); return; }
-    setCarregando(true); setErro('');
+    const n = ++pedido.current;
+    if (fundo) setAtualizando(true); else { setCarregando(true); setErro(''); }
     pedir(`/auditoria/estoque?${new URLSearchParams({ produto: produto.id, safra: safra || 'todas', ...(fazenda ? { fazenda } : {}), ...(atualizar ? { atualizar: '1' } : {}) })}`)
       .then((x) => {
-        setR(x); setFazendas(x.fazendas || []);
-        if (x.combustivel && x.tanques_desatualizado && tanques.feito !== `${produto.id}|${safra}`) calcularTanques(x);
-      }).catch((e) => { setErro(e.message); setR(null); }).finally(() => setCarregando(false));
+        if (n !== pedido.current) return;
+        setR(x); setFazendas(x.fazendas || []); setErro('');
+        if (x.combustivel && x.tanques_desatualizado && feitoRef.current !== `${produto.id}|${safra}`) calcularTanques(x);
+        else if (!atualizar && Date.now() - Date.parse(x.consultado_em) > 10 * 60 * 1000) setTimeout(() => consultar(true, true), 0);
+      }).catch((e) => { if (n !== pedido.current) return; setErro(e.message); if (!fundo) setR(null); })
+      .finally(() => { if (n === pedido.current) { setCarregando(false); setAtualizando(false); } });
   };
   useEffect(() => { consultar(); }, [produto?.id, safra, fazenda]);
 
@@ -276,8 +292,8 @@ export default function EstoqueProduto({ safras, safraInicial }) {
         <button type="button" style={{ ...s.botaoSec, height: 44 }} onClick={() => setVinculo((v) => !v)} title="Vincular cada ponto de estoque a uma fazenda">Pontos × fazendas</button>
         {r && !carregando && (
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span style={{ fontSize: 12, color: COR.suave }}>SSCrop consultada às {fmtHora(r.consultado_em)}</span>
-            <button type="button" style={{ ...s.botaoSec, height: 44 }} onClick={() => consultar(true)}>Consultar de novo</button>
+            <span style={{ fontSize: 12, color: COR.suave }}>{atualizando ? 'Atualizando com a SSCrop…' : `SSCrop consultada às ${fmtHora(r.consultado_em)}`}</span>
+            <button type="button" style={{ ...s.botaoSec, height: 44 }} disabled={atualizando} onClick={() => consultar(true, true)}>Consultar de novo</button>
             <button type="button" style={{ ...s.botaoSec, height: 44 }} onClick={() => baixarCsv(r)}>Baixar planilha</button>
           </div>
         )}
@@ -312,10 +328,10 @@ export default function EstoqueProduto({ safras, safraInicial }) {
                 ? 'Pelos movimentos nos pontos de estoque vinculados à fazenda. Transferência para outra fazenda é saída; de outra fazenda, entrada.'
                 : 'Pelas datas dos movimentos. Transferência só troca o ponto de estoque e não entra na conta.'}</div>
               {r.fazenda?.inicio_desconhecido && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>{tanques.calculando
-                ? 'Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 2 a 4 minutos)… Por enquanto o balanço abaixo é só o movimento da fazenda no período (começa em 0).'
+                ? `${motivoTanques(r)}Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 2 a 4 minutos)… Por enquanto o balanço abaixo é só o movimento da fazenda no período (começa em 0).`
                 : `Combustível: o saldo dos tanques antes da safra ainda não foi calculado, então o balanço abaixo é só o movimento da fazenda no período (começa em 0).${tanques.erro ? ` ${tanques.erro}` : ''}`}</div>}
               {!r.fazenda && comb && !r.tanques?.length && (tanques.calculando || tanques.erro) && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>{tanques.calculando
-                ? 'Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 2 a 4 minutos)… A tabela "Saldo por tanque" aparece aqui embaixo quando terminar.'
+                ? `${motivoTanques(r)}Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 2 a 4 minutos)… A tabela "Saldo por tanque" aparece aqui embaixo quando terminar.`
                 : `O saldo de cada tanque não foi calculado: ${tanques.erro}`}{!tanques.calculando && <> <button type="button" onClick={() => calcularTanques(r)} style={{ background: 'none', border: 0, padding: 0, color: '#2853a8', cursor: 'pointer', fontSize: 'inherit', fontFamily: 'inherit' }}>Tentar de novo</button></>}</div>}
               {r.compra_no_ponto && r.fazenda &&<div style={{ ...s.aviso, marginBottom: 8 }}>A compra de combustível não tem tanque: entra no ponto padrão ({r.compra_no_ponto}), como na SSCrop; para outra fazenda, sai por transferência.</div>}
               {r.fazenda?.inicial_fora && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>O estoque inicial do cadastro ({fmtQ(r.estoque_inicial_cadastro, un)}) não tem ponto de estoque e fica fora da fazenda.</div>}
@@ -359,9 +375,9 @@ export default function EstoqueProduto({ safras, safraInicial }) {
                     </tbody>
                   </table>
                   <div style={{ fontSize: 11.5, color: COR.suave, marginTop: 4 }}>
-                    Histórico dos tanques calculado em {fmtHora(r.tanques_calculado_em)}.{' '}
+                    Histórico dos tanques antes da safra calculado em {fmtHora(r.tanques_calculado_em)}; fica guardado e é refeito sozinho se mudar algum lançamento de antes da safra na SSCrop.{' '}
                     {!tanques.calculando && <button type="button" onClick={() => calcularTanques(r)} style={{ background: 'none', border: 0, padding: 0, color: '#2853a8', cursor: 'pointer', fontSize: 11.5, fontFamily: 'inherit' }}>Recalcular</button>}
-                    {tanques.calculando && 'Recalculando…'}
+                    {tanques.calculando && `${motivoTanques(r)}Recalculando…`}
                   </div>
                 </div>
               )}

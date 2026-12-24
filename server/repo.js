@@ -1114,7 +1114,18 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     await q('INSERT INTO sup_config (chave, valor) VALUES (?, ?)', [chaveTanques(produtoId, desde), JSON.stringify(valor)]);
   }
 
+  async function auditoriaConsultaSscrop(chave) {
+    const [x] = await q('SELECT consultado_em, dados FROM aud_estoque_consulta WHERE chave = ?', [chave]);
+    if (!x) return null;
+    try { return { em: Date.parse(x.consultado_em), dados: JSON.parse(x.dados) }; } catch { return null; }
+  }
+  async function salvarAuditoriaConsultaSscrop(chave, em, dados) {
+    await q('DELETE FROM aud_estoque_consulta WHERE chave = ?', [chave]);
+    await q('INSERT INTO aud_estoque_consulta (chave, consultado_em, dados) VALUES (?, ?, ?)', [chave, new Date(em).toISOString(), JSON.stringify(dados)]);
+  }
+
   return {
+    auditoriaConsultaSscrop, salvarAuditoriaConsultaSscrop,
     auditoriaTanquesAntes, salvarAuditoriaTanquesAntes,
     auditoriaEstoqueProdutos, auditoriaEstoqueProduto, auditoriaEstoqueCompras, auditoriaEstoqueRecebimentos, auditoriaPontosEstoque,
     auditoriaFazendas, auditoriaPontoFazenda, salvarAuditoriaPontoFazenda, auditoriaPessoaNome,

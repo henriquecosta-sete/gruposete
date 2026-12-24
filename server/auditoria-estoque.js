@@ -113,6 +113,32 @@ async function buscarTanquesAntes(api, produto, desde) {
 }
 
 /**
+ * Combustível: o que o produto tinha movimentado antes de "desde", tirado de uma consulta só (buscarNaSscrop): o total do
+ * relatório de estoque menos o que veio no período. Guardado junto com o histórico dos tanques, serve para saber, sem buscar
+ * o passado de novo, se alguém lançou, alterou ou excluiu algo de antes da safra (aí o histórico dos tanques é refeito).
+ */
+function marcaDoPassado(d) {
+  const est = d?.estoque;
+  if (!est || !d.desde) return null;
+  const doPeriodo = (v) => { const dt = dataLimpa(v); return Boolean(dt) && dt >= d.desde; };
+  let ab = 0, oe = 0, os = 0;
+  for (const r of d.abastecimentos || []) if (doPeriodo(r.fuelling_date)) ab += num(r.quantity);
+  for (const r of d.outras || []) {
+    if (!doPeriodo(r.other_move_date)) continue;
+    if (String(r.move_type || '').toLowerCase().startsWith('in')) oe += num(r.quantity); else os += num(r.quantity);
+  }
+  return { abastecido: arred(num(est.fuellings) - ab), outras_entradas: arred(num(est.other_inputs) - oe), outras_saidas: arred(num(est.other_outputs) - os) };
+}
+
+/** O que mudou antes da safra entre a marca guardada e a de agora ({ abastecido, outras_entradas, outras_saidas }: agora − guardado), ou null. */
+function mudancaNoPassado(guardada, agora) {
+  if (!guardada || !agora) return null;
+  const dif = {};
+  for (const k of ['abastecido', 'outras_entradas', 'outras_saidas']) { const x = arred(num(agora[k]) - num(guardada[k])); if (Math.abs(x) > 0.001) dif[k] = x; }
+  return Object.keys(dif).length ? dif : null;
+}
+
+/**
  * Monta o cruzamento. d: { produto, estoque, aplicacoes, abastecimentos, outras, transferencias, compras, recebimentos, pontos,
  * desde }; desde (só combustível): os movimentos da SSCrop começam nessa data.
  * safra: { id, nome, de, ate } ou null (todo o histórico); hoje: 'AAAA-MM-DD'.
@@ -342,4 +368,4 @@ async function buscarLancamento(api, { tipo, id, data }) {
   return null;
 }
 
-module.exports = { buscarLancamento, buscarNaSscrop, buscarTanquesAntes, montarCruzamento, dataLimpa, eCombustivel };
+module.exports = { buscarLancamento, buscarNaSscrop, buscarTanquesAntes, marcaDoPassado, mudancaNoPassado, montarCruzamento, dataLimpa, eCombustivel };
