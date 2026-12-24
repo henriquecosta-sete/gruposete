@@ -226,12 +226,24 @@ export default function EstoqueProduto({ safras, safraInicial }) {
   useEffect(() => { if (safraInicial && safra === 'todas') setSafra(safraInicial); }, [safraInicial]);
 
   const combustivel = produto?.tipo_sistema === 'F';
+  // combustível: o saldo dos tanques antes da safra é calculado à parte (demora ~1 min na SSCrop) e fica guardado
+  const [tanques, setTanques] = useState({ calculando: false, erro: '', feito: '' });
+  const calcularTanques = (x) => {
+    const k = `${x.produto?.id || produto?.id}|${safra}`;
+    setTanques({ calculando: true, erro: '', feito: k });
+    pedir('/auditoria/estoque/tanques', { method: 'POST', body: JSON.stringify({ produto: produto.id, safra }) })
+      .then(() => { setTanques({ calculando: false, erro: '', feito: k }); consultar(); })
+      .catch((e) => setTanques({ calculando: false, erro: e.message, feito: k }));
+  };
   const consultar = (atualizar = false) => {
     if (!produto) return;
     if (combustivel && (!safra || safra === 'todas')) { setR(null); setErro('Para combustível, escolha uma safra: o histórico inteiro tem milhares de abastecimentos e a consulta à SSCrop passaria do tempo.'); return; }
     setCarregando(true); setErro('');
     pedir(`/auditoria/estoque?${new URLSearchParams({ produto: produto.id, safra: safra || 'todas', ...(fazenda ? { fazenda } : {}), ...(atualizar ? { atualizar: '1' } : {}) })}`)
-      .then((x) => { setR(x); setFazendas(x.fazendas || []); }).catch((e) => { setErro(e.message); setR(null); }).finally(() => setCarregando(false));
+      .then((x) => {
+        setR(x); setFazendas(x.fazendas || []);
+        if (x.combustivel && x.tanques_desatualizado && tanques.feito !== `${produto.id}|${safra}`) calcularTanques(x);
+      }).catch((e) => { setErro(e.message); setR(null); }).finally(() => setCarregando(false));
   };
   useEffect(() => { consultar(); }, [produto?.id, safra, fazenda]);
 
@@ -299,7 +311,10 @@ export default function EstoqueProduto({ safras, safraInicial }) {
               <div style={{ ...s.aviso, marginBottom: 8 }}>{r.fazenda
                 ? 'Pelos movimentos nos pontos de estoque vinculados à fazenda. Transferência para outra fazenda é saída; de outra fazenda, entrada.'
                 : 'Pelas datas dos movimentos. Transferência só troca o ponto de estoque e não entra na conta.'}</div>
-              {r.fazenda?.inicio_desconhecido && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>Combustível: a busca começa no início da safra e a SSCrop não dá o estoque por ponto, então o estoque da fazenda no início não é conhecido. O balanço abaixo é o movimento da fazenda no período (começa em 0).</div>}
+              {r.fazenda?.inicio_desconhecido && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>{tanques.calculando
+                ? 'Calculando o saldo de cada tanque antes da safra na SSCrop (leva cerca de 1 a 2 minutos)… Por enquanto o balanço abaixo é só o movimento da fazenda no período (começa em 0).'
+                : `Combustível: o saldo dos tanques antes da safra ainda não foi calculado, então o balanço abaixo é só o movimento da fazenda no período (começa em 0).${tanques.erro ? ` ${tanques.erro}` : ''}`}</div>}
+              {r.compra_no_ponto && r.fazenda && <div style={{ ...s.aviso, marginBottom: 8 }}>A compra de combustível não tem tanque: entra no ponto padrão ({r.compra_no_ponto}), como na SSCrop; para outra fazenda, sai por transferência.</div>}
               {r.fazenda?.inicial_fora && <div style={{ ...s.aviso, marginBottom: 8, color: AMBAR }}>O estoque inicial do cadastro ({fmtQ(r.estoque_inicial_cadastro, un)}) não tem ponto de estoque e fica fora da fazenda.</div>}
               <LinhaBalanco sinal="" nome={r.fazenda?.inicio_desconhecido ? 'Início (não conhecido)' : r.safra ? `Estoque no início (${fmtData(r.safra.de)})` : r.fazenda ? 'Início' : 'Estoque inicial do cadastro'} valor={p.inicio} un={un}
                 ajuda={r.desde && !r.fazenda ? 'Calculado de trás para frente: o estoque de hoje na SSCrop menos o que entrou e mais o que saiu desde o início da safra' : undefined} />
@@ -321,6 +336,32 @@ export default function EstoqueProduto({ safras, safraInicial }) {
               {r.fazenda && <div style={{ fontSize: 12, color: COR.suave, marginTop: 6 }}>A SSCrop não dá o estoque por fazenda: a conferência com ela é do produto inteiro (abaixo).</div>}
               {r.fazenda && r.pontos_sem_fazenda.length > 0 && <div style={{ fontSize: 12, color: AMBAR, marginTop: 6 }}>⚠ Pontos com movimento no período e sem fazenda (ficam fora): {r.pontos_sem_fazenda.map((x) => `${x.nome} (${x.movimentos})`).join(', ')}. Vincule em Pontos × fazendas.</div>}
               {p.sem_data > 0 && <div style={{ fontSize: 12, color: AMBAR, marginTop: 6 }}>⚠ {p.sem_data} movimento(s) sem data: entram só no estoque de hoje.</div>}
+              {r.tanques?.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>Saldo por tanque (calculado) · compare com o ponto de estoque na SSCrop</div>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead><tr style={{ color: COR.suave, fontSize: 11, textTransform: 'uppercase', letterSpacing: '.04em' }}>
+                      <th style={{ textAlign: 'left', padding: '4px 6px' }}>Tanque</th>{!r.fazenda && <th style={{ textAlign: 'left', padding: '4px 6px' }}>Fazenda</th>}
+                      <th style={{ textAlign: 'right', padding: '4px 6px' }}>{r.safra ? `Em ${fmtData(r.safra.de)}` : 'Início'}</th><th style={{ textAlign: 'right', padding: '4px 6px' }}>Hoje</th>
+                    </tr></thead>
+                    <tbody>
+                      {r.tanques.map((t) => (
+                        <tr key={t.id} style={{ borderTop: `1px solid ${COR.linha}` }}>
+                          <td style={{ padding: '5px 6px' }}>{t.nome}{t.padrao && <span style={{ fontSize: 11.5, color: COR.suave }}> · padrão (recebe as compras)</span>}</td>
+                          {!r.fazenda && <td style={{ padding: '5px 6px', color: t.fazenda ? COR.texto : AMBAR }}>{t.fazenda || 'sem fazenda'}</td>}
+                          <td style={{ padding: '5px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtQ(t.inicio, un)}</td>
+                          <td style={{ padding: '5px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700, color: t.hoje < 0 ? COR.vermelho : COR.texto }}>{fmtQ(t.hoje, un)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div style={{ fontSize: 11.5, color: COR.suave, marginTop: 4 }}>
+                    Histórico dos tanques calculado em {fmtHora(r.tanques_calculado_em)}.{' '}
+                    {!tanques.calculando && <button type="button" onClick={() => calcularTanques(r)} style={{ background: 'none', border: 0, padding: 0, color: '#2853a8', cursor: 'pointer', fontSize: 11.5, fontFamily: 'inherit' }}>Recalcular</button>}
+                    {tanques.calculando && 'Recalculando…'}
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* compras da safra × aplicado */}

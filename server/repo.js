@@ -1102,7 +1102,20 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     await q('INSERT INTO sup_config (chave, valor) VALUES (?, ?)', [CHAVE_PONTOS_FAZENDA, JSON.stringify(mapa)]);
   }
 
+  // saldo dos tanques de combustível antes do início da busca (Auditoria › Estoque por produto): demora na SSCrop, então
+  // fica guardado em sup_config, por produto e data, com quando foi calculado
+  const chaveTanques = (produtoId, desde) => `auditoria_tanques|${produtoId}|${desde}`;
+  async function auditoriaTanquesAntes(produtoId, desde) {
+    const [x] = await q('SELECT valor FROM sup_config WHERE chave = ?', [chaveTanques(produtoId, desde)]);
+    try { const v = JSON.parse(x?.valor || 'null'); return v && typeof v === 'object' ? v : null; } catch { return null; }
+  }
+  async function salvarAuditoriaTanquesAntes(produtoId, desde, valor) {
+    await q('DELETE FROM sup_config WHERE chave = ?', [chaveTanques(produtoId, desde)]);
+    await q('INSERT INTO sup_config (chave, valor) VALUES (?, ?)', [chaveTanques(produtoId, desde), JSON.stringify(valor)]);
+  }
+
   return {
+    auditoriaTanquesAntes, salvarAuditoriaTanquesAntes,
     auditoriaEstoqueProdutos, auditoriaEstoqueProduto, auditoriaEstoqueCompras, auditoriaEstoqueRecebimentos, auditoriaPontosEstoque,
     auditoriaFazendas, auditoriaPontoFazenda, salvarAuditoriaPontoFazenda, auditoriaPessoaNome,
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,

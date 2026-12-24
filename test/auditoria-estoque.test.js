@@ -146,3 +146,42 @@ test('estoque por produto: insumo por fazenda (pontos vinculados; transferência
   d.pontoFazenda = { 1: '7' };
   assert.deepEqual(E.montarCruzamento(d, { safra, fazenda: '7', hoje: '2026-12-23' }).pontos_sem_fazenda.map((x) => [x.nome, x.movimentos]), [['CD', 2]]);
 });
+
+test('estoque por produto: combustível com o saldo de cada tanque (compra no ponto padrão, início da fazenda conhecido)', () => {
+  // estoque hoje = 0 + 1000 + 0 − 600 − 50 = 350; busca desde 2025-07-01
+  const d = {
+    produto: { id: 62897, nome: 'DIESEL', tipo_sistema: 'F', unidade: 'L' },
+    estoque: { id: 1064, debt_credit_type_id: 62897, unit_name: 'Litro', initial_stock: '0.0', purchases: '1000.0', fuellings: '600.0', other_inputs: '0.0', other_outputs: '50.0' },
+    compras: [
+      { id: 1, quantidade: 400, safra_id: '0', safra: 'Safra 24/25', data: '2024-08-01', fornecedor: 'Posto', fazenda_id: 7 },
+      { id: 2, quantidade: 600, safra_id: '1', safra: 'Safra 25/26', data: '2025-08-01', fornecedor: 'Posto', fazenda_id: 8 }, // lançada para a outra fazenda
+    ],
+    abastecimentos: [{ id: 1, fuelling_date: '2025-09-01', quantity: '300', stock_point_id: 50 }, { id: 2, fuelling_date: '2025-09-02', quantity: '20', stock_point_id: 51 }],
+    outras: [], desde: '2025-07-01',
+    transferencias: [
+      { id: 1, transfer_date: '2025-03-01', quantidade: '100', origin_id: 50, destiny_id: 51 }, // antes da busca
+      { id: 2, transfer_date: '2025-10-01', quantidade: '200', origin_id: 50, destiny_id: 51 }, // no período: da fazenda 7 para a 8
+    ],
+    pontos: [{ id: 50, nome: 'Tanque Prata' }, { id: 51, nome: 'Tanque SM' }],
+    pontoFazenda: { 50: '7', 51: '8' }, fazendas: [{ id: 7, nome: 'Prata' }, { id: 8, nome: 'São Miguel' }],
+    // antes da busca: no tanque 51 saíram 30 (abastecimentos) — o 50 é o padrão e sai do total
+    antes: { padrao_id: '50', padrao_nome: 'Tanque Prata', pontos: [{ id: '50', nome: 'Tanque Prata', padrao: true }, { id: '51', nome: 'Tanque SM', padrao: false }], movimento: { 51: -30 }, calculado_em: '2026-12-24T10:00:00Z' },
+  };
+  const safra = { id: '1', nome: 'Safra 25/26', de: '2025-07-01', ate: '2026-06-30' };
+  const r = E.montarCruzamento(d, { safra, hoje: '2026-12-24' });
+  // total no início: 350 − (600 − 300 − 20) = 70; tanque 51: −30 + 100 (transferência de antes) = 70; o padrão: 70 − 70 = 0
+  assert.equal(r.periodo.inicio, 70);
+  assert.deepEqual(r.tanques.map((t) => [t.nome, t.padrao, t.inicio, t.hoje]), [['Tanque Prata', true, 0, 100], ['Tanque SM', false, 70, 250]]);
+  assert.equal(r.tanques.reduce((s, t) => s + t.hoje, 0), r.estoque_sscrop);
+  assert.equal(r.compra_no_ponto, 'Tanque Prata');
+  // na fazenda 7: a compra lançada para a 8 entra no tanque padrão (Prata) e sai por transferência
+  const f = E.montarCruzamento(d, { safra, fazenda: '7', hoje: '2026-12-24' });
+  assert.equal(f.fazenda.inicio_desconhecido, false);
+  assert.deepEqual([f.periodo.inicio, f.periodo.recebido, f.periodo.aplicado, f.periodo.transf_saida, f.periodo.hoje_calculado], [0, 600, 300, 200, 100]);
+  const g = E.montarCruzamento(d, { safra, fazenda: '8', hoje: '2026-12-24' });
+  assert.deepEqual([g.periodo.inicio, g.periodo.recebido, g.periodo.transf_entrada, g.periodo.hoje_calculado], [70, 0, 200, 250]);
+  assert.deepEqual(g.compras_safra.lista.map((c) => c.id), [2]); // o "comprado na safra" continua pela fazenda do lançamento
+  // sem o histórico dos tanques: o início da fazenda não é conhecido e a compra vai pela fazenda do lançamento
+  const h = E.montarCruzamento({ ...d, antes: null }, { safra, fazenda: '8', hoje: '2026-12-24' });
+  assert.deepEqual([h.fazenda.inicio_desconhecido, h.periodo.recebido, h.tanques], [true, 600, null]);
+});

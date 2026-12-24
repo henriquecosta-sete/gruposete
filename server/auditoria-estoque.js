@@ -74,6 +74,45 @@ async function buscarNaSscrop(api, produto, { desde = null } = {}) {
 }
 
 /**
+ * Combustível: o que entrou e saiu de cada tanque antes de `desde` (para o saldo do tanque no início da busca). A compra
+ * de combustível não tem ponto e entra no ponto padrão (como na SSCrop); para os outros tanques, soma os abastecimentos e
+ * as outras movimentações de antes, filtrados pelo ponto (as transferências entram na montagem, que já tem todas). O
+ * saldo do ponto padrão sai do estoque total menos os outros. Demora (milhares de abastecimentos): a rota guarda o resultado.
+ * Devolve { padrao_id, padrao_nome, pontos: [{ id, nome, padrao }], movimento: { ponto_id: entradas − saídas }, calculado_em }.
+ */
+async function buscarTanquesAntes(api, produto, desde) {
+  const tipoId = Number(produto.id);
+  const est = await api.get('/reports/stock_fuels', { filters: { n_debt_credit_type_id: tipoId }, page: 1 });
+  const estoque = (Array.isArray(est) ? est : []).find((x) => Number(x.debt_credit_type_id) === tipoId);
+  const pontosF = [];
+  for await (const pagina of api.paginar('/stock_points')) pontosF.push(...pagina.filter((p) => String(p.used_in || '').toUpperCase() === 'F'));
+  const padrao = pontosF.find((p) => p.default === true);
+  if (!estoque || !padrao) return null;
+  const ate = new Date(new Date(`${desde}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
+  const antesDe = (v) => { const dt = dataLimpa(v); return !dt || dt < desde; };
+  const movimento = {};
+  for (const p of pontosF.filter((x) => x.id !== padrao.id)) {
+    let q = 0;
+    const vistos = new Set();
+    for await (const pagina of api.paginar('/reports/fuellings', { params: { filters: { n_fuel_id: estoque.id, n_stock_point_id: p.id, l_fuelling_date: ate } } })) {
+      for (const r of pagina) {
+        if (Number(r.fuel_id) !== Number(estoque.id) || Number(r.stock_point_id) !== Number(p.id) || !antesDe(r.fuelling_date) || vistos.has(r.id)) continue;
+        vistos.add(r.id); q -= num(r.quantity);
+      }
+    }
+    for await (const pagina of api.paginar('/reports/other_moves', { params: { filters: { n_debt_credit_type_id: tipoId, n_stock_point_id: p.id, l_other_move_date: ate } } })) {
+      for (const r of pagina) {
+        if (Number(r.debt_credit_type_id) !== tipoId || Number(r.stock_point_id) !== Number(p.id) || !antesDe(r.other_move_date)) continue;
+        q += String(r.move_type || '').toLowerCase().startsWith('in') ? num(r.quantity) : -num(r.quantity);
+      }
+    }
+    movimento[String(p.id)] = arred(q);
+  }
+  return { padrao_id: String(padrao.id), padrao_nome: txt(padrao.stock_point_name), pontos: pontosF.map((p) => ({ id: String(p.id), nome: txt(p.stock_point_name), padrao: p.id === padrao.id })),
+    movimento, calculado_em: new Date().toISOString() };
+}
+
+/**
  * Monta o cruzamento. d: { produto, estoque, aplicacoes, abastecimentos, outras, transferencias, compras, recebimentos, pontos,
  * desde }; desde (só combustível): os movimentos da SSCrop começam nessa data.
  * safra: { id, nome, de, ate } ou null (todo o histórico); hoje: 'AAAA-MM-DD'.
@@ -97,10 +136,13 @@ function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().t
   // --- movimentos (sinal: + entra no estoque, − sai; transferência 0)
   let movs = [];
   // combustível: a compra é a entrada no estoque, na data do lançamento
+  // (sem ponto na compra: entra no ponto padrão de combustível, como na SSCrop; sem saber o padrão, vai pela fazenda do lançamento)
+  const padraoId = comb && d.antes?.padrao_id ? String(d.antes.padrao_id) : null;
   if (comb) {
     for (const c of d.compras || []) {
       movs.push({ tipo: 'recebimento', data: dataLimpa(c.data), quantidade: num(c.quantidade), sinal: 1, documento: [txt(c.doc_tipo), txt(c.doc_numero)].filter(Boolean).join(' '),
-        quem: txt(c.fornecedor), ponto: txt(c.fazenda), detalhe: c.safra ? `compra da ${c.safra}` : '', fazenda_lanc: c.fazenda_id == null ? null : String(c.fazenda_id), id: `c${c.id}` });
+        quem: txt(c.fornecedor), ponto: padraoId ? d.antes.padrao_nome : txt(c.fazenda), detalhe: [c.safra ? `compra da ${c.safra}` : '', padraoId && c.fazenda ? `lançada para ${txt(c.fazenda)}` : ''].filter(Boolean).join(' · '),
+        ...(padraoId ? { ponto_id: padraoId } : {}), fazenda_lanc: c.fazenda_id == null ? null : String(c.fazenda_id), id: `c${c.id}` });
     }
   }
   for (const r of comb ? [] : d.recebimentos || []) {
@@ -180,8 +222,34 @@ function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().t
   const transf = (l, sinal) => l.filter((m) => m.tipo === 'transferencia' && m.sinal === sinal).reduce((s, m) => s + m.quantidade, 0);
   // a partir de uma data, o início sai de trás para frente: o estoque de hoje menos o que entrou e saiu desde então;
   // na fazenda: o estoque inicial do cadastro não tem ponto, e com a busca a partir de uma data o início não é conhecido
-  const inicioDesconhecido = Boolean(fz && desde);
-  const inicio = fz ? (desde ? 0 : saldoDe(antes)) : desde ? num(est.stock) - saldoDe(movs) : inicial + saldoDe(antes);
+  // combustível a partir de uma data, com o histórico dos tanques (d.antes): o saldo de cada tanque no início da busca
+  // (os outros tanques pelo que entrou e saiu antes; o padrão é o estoque total menos os outros) e hoje
+  let tanques = null;
+  if (comb && desde && d.antes?.pontos?.length) {
+    const ini = new Map(d.antes.pontos.map((p) => [String(p.id), 0]));
+    const soma0 = (pt, q) => { if (pt == null) return; const k = String(pt); ini.set(k, (ini.get(k) || 0) + q); };
+    for (const [pt, q] of Object.entries(d.antes.movimento || {})) soma0(pt, num(q));
+    for (const t of d.transferencias || []) {
+      const dt = dataLimpa(t.transfer_date);
+      if (dt && dt >= desde) continue;
+      soma0(t.origin_id, -num(t.quantidade)); soma0(t.destiny_id, num(t.quantidade));
+    }
+    const inicioTotal = num(est.stock) - saldoDe(movs);
+    const outros = [...ini.entries()].filter(([k]) => k !== String(d.antes.padrao_id)).reduce((x, [, v]) => x + v, 0);
+    ini.set(String(d.antes.padrao_id), inicioTotal - outros);
+    const agora = new Map(ini);
+    for (const m of movs) {
+      if (m.tipo === 'transferencia') { agora.set(String(m.origem_id), (agora.get(String(m.origem_id)) || 0) - m.quantidade); agora.set(String(m.destino_id), (agora.get(String(m.destino_id)) || 0) + m.quantidade); }
+      else if (m.ponto_id != null) agora.set(String(m.ponto_id), (agora.get(String(m.ponto_id)) || 0) + m.sinal * m.quantidade);
+    }
+    tanques = [...ini.keys()].map((id) => ({ id, nome: d.antes.pontos.find((p) => String(p.id) === id)?.nome || pontos.get(id) || id, padrao: id === String(d.antes.padrao_id),
+      fazenda_id: fazDoPonto(id), fazenda: nomeFaz.get(fazDoPonto(id)) || null, inicio: arred(ini.get(id)), hoje: arred(agora.get(id)) }))
+      .filter((t) => !fz || t.fazenda_id === fz)
+      .sort((a, b) => Number(b.padrao) - Number(a.padrao) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  }
+  const inicioTanques = tanques && fz ? tanques.reduce((x, t) => x + t.inicio, 0) : null;
+  const inicioDesconhecido = Boolean(fz && desde && inicioTanques == null);
+  const inicio = fz ? (desde ? (inicioTanques ?? 0) + saldoDe(antes) : saldoDe(antes)) : desde ? num(est.stock) - saldoDe(movs) : inicial + saldoDe(antes);
   const per = { recebido: soma(noPeriodo, 'recebimento'), outras_entradas: soma(noPeriodo, 'outra_entrada'), aplicado: soma(noPeriodo, 'aplicacao'), outras_saidas: soma(noPeriodo, 'outra_saida'),
     transf_entrada: transf(noPeriodo, 1), transf_saida: transf(noPeriodo, -1) };
   // o aplicado do período por safra do cultivo (ex.: na 25/26 entram também as aplicações da segunda safra 26/26)
@@ -248,6 +316,7 @@ function montarCruzamento(d, { safra = null, fazenda = null, hoje = new Date().t
         safra: c.safra, fazenda: c.fazenda, quantidade: arred(c.quantidade), recebido: arred(comb ? c.quantidade : c.recebido), valor: arred(c.valor, 2) })),
     },
     programadas: { n: progs.length, quantidade: arred(progs.reduce((s, m) => s + m.quantidade, 0)) },
+    tanques, compra_no_ponto: padraoId ? d.antes.padrao_nome : null, tanques_calculado_em: d.antes?.calculado_em || null,
     historico,
   };
 }
@@ -273,4 +342,4 @@ async function buscarLancamento(api, { tipo, id, data }) {
   return null;
 }
 
-module.exports = { buscarLancamento, buscarNaSscrop, montarCruzamento, dataLimpa, eCombustivel };
+module.exports = { buscarLancamento, buscarNaSscrop, buscarTanquesAntes, montarCruzamento, dataLimpa, eCombustivel };
