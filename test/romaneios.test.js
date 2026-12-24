@@ -204,3 +204,75 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   assert.equal((await chamar('POST /romaneios/documentos/:id/remover', { params: { id: outra }, body: {} })).st, 403);
   await db.close();
 });
+
+test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro de caminhões e transportadoras, folha com 2 vias', async () => {
+  const R = require('../server/romaneios/regras');
+  assert.equal(R.variedadeDoTalhao('Pivô 01 IPRO OLIMPO'), 'IPRO OLIMPO');
+  assert.equal(R.variedadeDoTalhao('Pivô 06 CZ 47B91'), 'CZ 47B91');
+  assert.equal(R.variedadeDoTalhao('T01'), null);
+  assert.equal(R.cnpjValido('11.222.333/0001-81'), true);
+  assert.equal(R.cnpjValido('11.222.333/0001-82'), false);
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { rotasRomaneios } = require('../server/rotas/romaneios');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params = []) => (await db.query(sql, params)).rows;
+  // o plantio traz a cobertura (milheto) na mesma cultura: a variedade é a do nome do talhão
+  await db.exec(`INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1);
+    INSERT INTO sscrop_safras (id, nome, data_inicial, data_final) VALUES (10, '26/27', '2026-07-01', '2027-06-30');
+    INSERT INTO sscrop_culturas (id, nome) VALUES (5, 'Soja');
+    INSERT INTO sscrop_cultivos (id, fazenda_id, safra_id, cultura_id, apelido, ativo) VALUES (100, 1, 10, 5, 'Soja A', 1);
+    INSERT INTO sscrop_talhoes (id, cultivo_id, nome, area) VALUES (1001, 100, 'Pivô 01 IPRO OLIMPO', 50), (1002, 100, 'Pivô 02 IPRO OLIMPO', 40), (1003, 100, 'Sequeiro', 40);
+    INSERT INTO sscrop_plantios (chave, talhao_id, cultivo_id, safra_id, fazenda_id, cultura_id, variedade, area_aplicada) VALUES
+      ('a', 1001, 100, 10, 1, 5, 'Milheto', 50), ('b', 1003, 100, 10, 1, 5, 'NEO 750', 40)`);
+  const rotas = {};
+  const reg = (m) => (p, h) => { rotas[`${m} ${p}`] = h; };
+  const permissoes = { ver: true, incluir: true, editar: true, excluir: true };
+  rotasRomaneios({ get: reg('GET'), post: reg('POST') }, { query, dialeto: 'postgres', rota: (fn) => fn, podeRomaneio: (u, a) => permissoes[a], iaConfigurada: () => false });
+  const chamar = async (nome, { params = {}, body = {}, query: qs = {} } = {}) => {
+    let st = 200; let out;
+    const res = { status(x) { st = x; return this; }, json(x) { out = x; return this; }, set() { return this; }, type() { return this; }, send(x) { out = x; return this; } };
+    await rotas[nome]({ params, body, query: qs, sscropUsuario: { id: 7, nome: 'Emissor' } }, res);
+    return { st, out };
+  };
+  let r = await chamar('GET /romaneios/talhoes', { query: { fazenda_id: '1', safra_id: '10' } });
+  assert.deepEqual(r.out.talhoes.map((t) => [t.nome, t.variedade]), [['Pivô 01 IPRO OLIMPO', 'IPRO OLIMPO'], ['Pivô 02 IPRO OLIMPO', 'IPRO OLIMPO'], ['Sequeiro', 'NEO 750']]);
+
+  // cadastro
+  assert.equal((await chamar('POST /romaneios/transportadoras', { body: { nome: 'X', documento: '11222333000182' } })).st, 400);
+  const tr = (await chamar('POST /romaneios/transportadoras', { body: { nome: 'Transp Teste', documento: '11.222.333/0001-81', telefone: '77 99999-0000' } })).out.transportadora;
+  assert.deepEqual([tr.nome, tr.documento_fmt, tr.ativo], ['TRANSP TESTE', '11.222.333/0001-81', true]);
+  assert.equal((await chamar('POST /romaneios/caminhoes', { body: { placa: 'ABC1234', placas_reboque: 'XX1' } })).st, 400);
+  let cam = (await chamar('POST /romaneios/caminhoes', { body: { placa: 'abc-1234', placas_reboque: 'def1g23 ghi4567', marca_modelo: 'volvo fh', ano: '2021', transportadora_id: tr.id } })).out.caminhao;
+  assert.deepEqual([cam.placa_fmt, cam.placas_reboque, cam.marca_modelo, cam.transportadora], ['ABC-1234', 'DEF1G23, GHI4567', 'VOLVO FH', 'TRANSP TESTE']);
+  assert.match((await chamar('POST /romaneios/caminhoes', { body: { placa: 'ABC1234' } })).out.error, /já está cadastrada/);
+  cam = (await chamar('POST /romaneios/caminhoes', { body: { ...cam, cor: 'branca' } })).out.caminhao;
+  assert.equal(cam.cor, 'BRANCA');
+  assert.equal((await chamar('GET /romaneios/caminhoes/placa/:placa', { params: { placa: 'abc-1234' } })).out.caminhao.id, cam.id);
+  permissoes.editar = false;
+  assert.equal((await chamar('POST /romaneios/caminhoes', { body: { ...cam, cor: 'azul' } })).st, 403);
+  permissoes.editar = true;
+
+  // emissão: o caminhão do cadastro traz a transportadora; placa nova entra no cadastro
+  const base = { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: '529.982.247-25', motorista_cnh: '12345678901', peso_inicial: '15000', ticket_inicial: '1224' };
+  r = await chamar('POST /romaneios', { body: { ...base, placa: 'ABC1234' } });
+  assert.deepEqual([r.out.romaneio.variedade, r.out.romaneio.transportadora], ['IPRO OLIMPO', 'TRANSP TESTE']);
+  const rc = r.out.romaneio;
+  r = await chamar('POST /romaneios', { body: { ...base, placa: 'QWE1A23', veiculo_marca_modelo: 'Scania R450', veiculo_dados: { ano_fabricacao: '2019', cor: 'VERMELHA' } } });
+  assert.equal(r.out.romaneio.transportadora, null);
+  assert.deepEqual((await chamar('GET /romaneios/caminhoes')).out.caminhoes.map((c) => [c.placa, c.marca_modelo, c.ano, c.cor]), [['ABC1234', 'VOLVO FH', '2021', 'BRANCA'], ['QWE1A23', 'SCANIA R450', '2019', 'VERMELHA']]);
+
+  // apontamento "não mudou": o efetivo é o previsto; a folha sai com o Não marcado, 2 vias e as 3 assinaturas
+  await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '52000', ticket: '1224', pesado_em: new Date().toISOString() } });
+  r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc.id }, body: { talhao_efetivo_id: 1001, variedade_efetiva: '' } });
+  assert.deepEqual([r.out.romaneio.talhao_efetivo, r.out.romaneio.variedade_efetiva], ['Pivô 01 IPRO OLIMPO', null]);
+  const folha = (await chamar('GET /romaneios/:id/imprimir', { params: { id: rc.id } })).out;
+  assert.equal((folha.match(/class="via"/g) || []).length, 2);
+  assert.match(folha, /1ª via/); assert.match(folha, /2ª via/);
+  assert.match(folha, /☒ Não/);
+  assert.equal((folha.match(/37\.000 kg/g) || []).length, 2); // o líquido, uma vez em cada via
+  assert.equal((folha.match(/>1224</g) || []).length, 2); // o ticket, uma vez em cada via
+  for (const a of ['Balança', 'Responsável do campo', 'Motorista · MOTORISTA TESTE']) assert.equal(folha.split(a).length - 1, 2);
+  assert.match(folha, /TRANSP TESTE/);
+  await db.close();
+});

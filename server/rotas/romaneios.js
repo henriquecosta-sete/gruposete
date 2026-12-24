@@ -35,41 +35,53 @@ function paraTela(r, pesagens = null) {
     ...(pesagens ? { pesos: R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) }))) } : {}) };
 }
 
-/** Página A4 do romaneio (imprimir / salvar PDF). */
+/** Página A4 do romaneio (imprimir / salvar PDF): o romaneio duas vezes na mesma folha (1ª e 2ª via), com a linha de corte. */
 function paginaRomaneio(r, docs = [], pesagens = []) {
   const v = r.veiculo_dados || {};
-  const campo = (rotulo, valor) => `<div><b>${rotulo}</b>${valor ? esc(valor) : '&nbsp;'}</div>`;
-  const vazio = (rotulo, alto = 30) => `<div class="vz"><b>${rotulo}</b><div class="linha" style="height:${alto}px"></div></div>`;
+  const campo = (rotulo, valor, larg = 1) => `<div style="grid-column:span ${larg}"><b>${rotulo}</b><span>${valor ? esc(valor) : '&nbsp;'}</span></div>`;
+  const vazio = (rotulo, valor, larg = 1) => `<div class="vz" style="grid-column:span ${larg}"><b>${rotulo}</b><div class="linha">${valor ? esc(valor) : '&nbsp;'}</div></div>`;
   const assin = (t) => `<div class="assin"><div class="assin-l"></div><div class="assin-t">${t}</div></div>`;
   const veiculoExtra = [v.ano_fabricacao && `${v.ano_fabricacao}${v.ano_modelo && v.ano_modelo !== v.ano_fabricacao ? `/${v.ano_modelo}` : ''}`, v.cor].filter(Boolean).join(' · ');
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Romaneio ${esc(r.numero_fmt)} · ${esc(r.fazenda || '')}</title>
-<style>@page{size:A4;margin:12mm}body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;margin:24px;font-size:12.5px}
-.topo{display:flex;align-items:center;gap:16px;border-bottom:2px solid #1d2a22;padding-bottom:10px;margin-bottom:14px}.topo img{height:54px}
-.topo h1{font-size:19px;margin:0;letter-spacing:.04em}.topo .emp{color:#5f6b63;font-size:12px;margin-top:2px}.num{margin-left:auto;text-align:right}
-.num .n{font-size:22px;font-weight:800}.num .d{font-size:11.5px;color:#5f6b63}
-h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:#3c8f25;margin:14px 0 6px;border-bottom:1px solid #c9d2cb;padding-bottom:3px}
-.g{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 18px}.g4{grid-template-columns:repeat(4,1fr)}.g b,.vz b{display:block;font-size:10px;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
-.g div{font-size:13.5px;font-weight:600}.vz .linha{border-bottom:1px solid #1d2a22}.obs .linha{border-bottom:1px solid #9aa59d}
-table{width:100%;border-collapse:collapse}th,td{border:1px solid #9aa59d;padding:7px 8px;text-align:left}th{background:#eef3ec;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}td{height:22px}
-.assins{display:grid;grid-template-columns:1fr 1fr;gap:34px 40px;margin-top:30px;page-break-inside:avoid}.assin-l{border-bottom:1px solid #1d2a22;height:38px}.assin-t{font-size:11px;color:#5f6b63;margin-top:4px;text-align:center}
-.canc{border:2px solid #c0392b;color:#c0392b;font-weight:800;padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:14px}
-.botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer}
-@media print{.botao{display:none}body{margin:0}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>
+  const ps = R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) })));
+  const tickets = [...new Set(pesagens.map((p) => String(p.ticket || '').trim()).filter(Boolean))].join(' / ');
+  const pes = (p) => (p ? `<b>${esc(kg(p.peso))}</b><small>${esc(quando(p.pesado_em))}</small>` : '&nbsp;');
+  // apontamento do campo: já apontado no portal sai preenchido; senão, em branco para preencher à mão
+  const apontado = r.talhao_efetivo_id != null;
+  const mudou = apontado && (Number(r.talhao_efetivo_id) !== Number(r.talhao_id) || Boolean(r.variedade_efetiva));
+  const marca = (x) => (apontado && x ? '☒' : '☐');
+  const via = (n) => `<section class="via">
 <div class="topo">${logoSrc ? `<img src="${logoSrc}" alt="">` : ''}<div><h1>ROMANEIO DE CARREGAMENTO</h1><div class="emp">Grupo Sete · ${esc(r.fazenda || '')}</div></div>
-<div class="num"><div class="n">Nº ${esc(r.numero_fmt)}</div><div class="d">Emitido em ${esc(quando(r.emitido_em))}${r.emitido_por_nome ? ` por ${esc(r.emitido_por_nome)}` : ''}</div></div></div>
+<div class="num"><div class="n">Nº ${esc(r.numero_fmt)}</div><div class="d">${n}ª via · emitido em ${esc(quando(r.emitido_em))}${r.emitido_por_nome ? ` por ${esc(r.emitido_por_nome)}` : ''}</div></div></div>
 ${r.situacao === 'cancelado' ? `<div class="canc">CANCELADO em ${esc(quando(r.cancelado_em))}${r.cancelado_por_nome ? ` por ${esc(r.cancelado_por_nome)}` : ''}: ${esc(r.cancelado_motivo || '')}</div>` : ''}
-<h2>1. Motorista</h2><div class="g">${campo('Nome', r.motorista_nome)}${campo('CPF', r.motorista_cpf_fmt)}${campo(`CNH${r.motorista_cnh_categoria ? ` · categoria ${r.motorista_cnh_categoria}` : ''}`, r.motorista_cnh)}</div>
-<h2>2. Caminhão</h2><div class="g">${campo('Placa', r.placa_fmt)}${campo('Marca / modelo', r.veiculo_marca_modelo)}${campo('Ano · cor', veiculoExtra)}</div>
-<h2>3. Origem do carregamento</h2><div class="g g4">${campo('Fazenda', r.fazenda)}${campo('Safra', r.safra)}${campo('Talhão previsto', r.talhao)}${campo('Variedade', r.variedade)}</div>
-${r.cultura ? `<div style="font-size:11.5px;color:#5f6b63;margin-top:4px">Cultura: ${esc(r.cultura)}</div>` : ''}
-<h2>4. Preenchimento no campo</h2><div class="g">${r.talhao_efetivo ? campo('Talhão efetivo', r.talhao_efetivo) : vazio('Talhão efetivo')}${r.variedade_efetiva ? campo('Variedade efetiva', r.variedade_efetiva) : vazio('Variedade efetiva (se diferente)')}${vazio('Hora do carregamento')}</div>
-<div class="vz obs" style="margin-top:10px"><b>Observações e apontamentos complementares (outros talhões carregados)</b>${r.observacao ? `<div style="font-size:13px;padding:4px 0">${esc(r.observacao)}</div>` : ''}<div class="linha" style="height:26px"></div><div class="linha" style="height:26px"></div><div class="linha" style="height:26px"></div></div>
-<h2>5. Pesagem</h2><table><thead><tr><th style="width:26%"></th><th>Peso</th><th>Data / hora</th><th>Ticket da balança</th></tr></thead><tbody>
-${[0, 1].map((i) => { const p = pesagens[i]; return `<tr><th>${i ? '2ª pesagem (final)' : '1ª pesagem (inicial)'}</th><td>${p ? esc(kg(p.peso)) : ''}</td><td>${p ? esc(quando(p.pesado_em)) : ''}</td><td>${p ? esc(p.ticket || '') : ''}</td></tr>`; }).join('')}
-${(() => { const ps = R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) }))); return `<tr><th>Peso bruto (maior)</th><td>${ps.completo ? esc(kg(ps.bruto)) : ''}</td><td colspan="2" rowspan="3" style="color:#5f6b63;font-size:11px;vertical-align:top">${ps.completo ? (ps.sequencia === 'vazio_cheio' ? 'Pesou vazio e depois cheio.' : 'Pesou cheio e depois vazio.') : 'Líquido = bruto − tara (o maior peso menos o menor).'}</td></tr>
-<tr><th>Tara (menor)</th><td>${ps.completo ? esc(kg(ps.tara)) : ''}</td></tr><tr><th>Peso líquido</th><td><b>${ps.completo ? esc(kg(ps.liquido)) : ''}</b></td></tr>`; })()}</tbody></table>
-<h2>6. Assinaturas</h2><div class="assins">${assin(`Motorista · ${esc(r.motorista_nome)}`)}${assin('Responsável pelo carregamento')}${assin('Responsável pela liberação')}${assin('Responsável pela conferência da pesagem')}</div>
-<div style="margin-top:16px;font-size:10.5px;color:#7a857d">Documentos anexados no portal: ${docs.length ? docs.map((d) => d.tipo.toUpperCase()).join(', ') : 'nenhum'} · Impresso em ${esc(quando(new Date().toISOString()))}</div>
+<h2>Motorista e caminhão</h2><div class="g">${campo('Motorista', r.motorista_nome, 2)}${campo('CPF', r.motorista_cpf_fmt)}${campo(`CNH${r.motorista_cnh_categoria ? ` · cat. ${r.motorista_cnh_categoria}` : ''}`, r.motorista_cnh)}
+${campo('Placa', r.placa_fmt)}${campo('Marca / modelo', r.veiculo_marca_modelo)}${campo('Ano · cor', veiculoExtra)}${campo('Transportadora', r.transportadora)}</div>
+<h2>Origem do carregamento</h2><div class="g">${campo('Safra', r.safra)}${campo('Cultura', r.cultura)}${campo('Talhão previsto', r.talhao)}${campo('Variedade', r.variedade)}</div>
+<h2>Preenchimento no campo</h2><div class="pergunta">Teve mudança de talhão ou de variedade? &nbsp; ${marca(!mudou)} Não &nbsp; ${marca(mudou)} Sim</div>
+<div class="g">${vazio('Se sim: talhão carregado', mudou ? r.talhao_efetivo : '')}${vazio('Se sim: variedade carregada', mudou ? r.variedade_efetiva || r.variedade : '')}${vazio('Hora do carregamento', '')}<div></div>${vazio('Observação', r.observacao, 4)}<div class="vz" style="grid-column:span 4"><div class="linha"></div></div></div>
+<h2>Pesagem</h2><table><thead><tr><th>Ticket da balança</th><th>1ª pesagem</th><th>2ª pesagem</th><th>Peso líquido</th></tr></thead><tbody>
+<tr><td>${esc(tickets) || '&nbsp;'}</td><td>${pes(pesagens[0])}</td><td>${pes(pesagens[1])}</td><td>${ps.completo ? `<b class="liq">${esc(kg(ps.liquido))}</b><small>${ps.sequencia === 'vazio_cheio' ? 'pesou vazio e depois cheio' : 'pesou cheio e depois vazio'}</small>` : '&nbsp;'}</td></tr></tbody></table>
+<div class="assins">${assin(`Motorista · ${esc(r.motorista_nome)}`)}${assin('Balança')}${assin('Responsável do campo')}</div>
+<div class="rod">Documentos anexados no portal: ${docs.length ? docs.map((d) => d.tipo.toUpperCase()).join(', ') : 'nenhum'} · Impresso em ${esc(quando(new Date().toISOString()))}</div>
+</section>`;
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Romaneio ${esc(r.numero_fmt)} · ${esc(r.fazenda || '')}</title>
+<style>@page{size:A4 portrait;margin:8mm 10mm}*{box-sizing:border-box}body{font-family:Inter,"Segoe UI",Arial,sans-serif;color:#1d2a22;margin:0 auto;max-width:190mm;font-size:10.5pt}
+.via{height:136mm;overflow:hidden;padding:2mm 0}.corte{border-top:1px dashed #7a857d;margin:2mm 0;position:relative;height:0}
+.corte span{position:absolute;left:50%;top:-2.2mm;transform:translateX(-50%);background:#fff;padding:0 6px;font-size:7.5pt;color:#7a857d}
+.topo{display:flex;align-items:center;gap:10px;border-bottom:1.5px solid #1d2a22;padding-bottom:5px;margin-bottom:5px}.topo img{height:40px}
+.topo h1{font-size:14pt;margin:0;letter-spacing:.04em}.topo .emp{color:#5f6b63;font-size:8.5pt}.num{margin-left:auto;text-align:right}
+.num .n{font-size:17pt;font-weight:800}.num .d{font-size:7.5pt;color:#5f6b63}
+h2{font-size:8pt;text-transform:uppercase;letter-spacing:.06em;color:#3c8f25;margin:8px 0 4px;border-bottom:1px solid #c9d2cb;padding-bottom:1px}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 12px}.g b,.vz b{display:block;font-size:6.8pt;color:#5f6b63;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+.g span{font-size:10.5pt;font-weight:600}.vz .linha{border-bottom:1px solid #1d2a22;min-height:21px;font-size:10.5pt;font-weight:600;padding-top:2px}
+.pergunta{font-size:10pt;font-weight:700;margin:2px 0 4px}
+table{width:100%;border-collapse:collapse}th,td{border:1px solid #9aa59d;padding:3px 6px;text-align:left;vertical-align:top}
+th{background:#eef3ec;font-size:6.8pt;text-transform:uppercase;letter-spacing:.04em}td{height:36px;font-size:10.5pt}td small{display:block;font-size:7.5pt;color:#5f6b63}.liq{font-size:12.5pt}
+.assins{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:10px}.assin-l{border-bottom:1px solid #1d2a22;height:34px}.assin-t{font-size:8pt;color:#5f6b63;margin-top:2px;text-align:center}
+.rod{margin-top:4px;font-size:6.8pt;color:#7a857d}
+.canc{border:1.5px solid #c0392b;color:#c0392b;font-weight:800;padding:3px 8px;border-radius:4px;margin-bottom:4px;font-size:9pt}
+.botao{position:fixed;bottom:16px;right:16px;padding:8px 16px;background:#6cc24a;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer;font-size:12px}
+@media screen{body{padding:10mm 0}}@media print{.botao{display:none}}</style></head><body><button class="botao" onclick="window.print()">Imprimir / salvar PDF</button>
+${via(1)}<div class="corte"><span>✂ recorte aqui</span></div>${via(2)}
 <script>setTimeout(function(){window.print()},400)</script></body></html>`;
 }
 
@@ -95,6 +107,31 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
       padrao: { fazenda_id: fazPadrao ? Number(fazPadrao.id) : null, safra_id: safraPadrao ? Number(safraPadrao.id) : null },
       ia: Boolean(iaConfigurada()), pode,
     });
+  }));
+
+  // --- cadastro de transportadoras e caminhões
+  const transpTela = (t) => (t ? { ...t, ativo: Number(t.ativo) === 1, documento_fmt: t.documento ? R.documentoFmt(t.documento) : '' } : null);
+  const caminhaoTela = (c) => (c ? { ...c, ativo: Number(c.ativo) === 1, placa_fmt: R.placaFmt(c.placa) } : null);
+  // incluir para cadastrar; editar para mudar um que já existe
+  const exigirSalvar = (fn) => rota(async (req, res) => {
+    if (!(await podeRomaneio(req.sscropUsuario, req.body?.id ? 'editar' : 'incluir'))) return res.status(403).json({ error: 'Sem permissão para o cadastro de caminhões e transportadoras.' });
+    return fn(req, res);
+  });
+  router.get('/romaneios/transportadoras', exigir('ver', async (req, res) => res.json({ transportadoras: (await repo.transportadoras()).map(transpTela) })));
+  router.post('/romaneios/transportadoras', exigirSalvar(async (req, res) => {
+    const { dados, erros } = R.validarTransportadora(req.body || {});
+    if (erros.length) return res.status(400).json({ error: erros.join(' ') });
+    res.json({ transportadora: transpTela(await repo.salvarTransportadora(dados)) });
+  }));
+  router.get('/romaneios/caminhoes', exigir('ver', async (req, res) => res.json({ caminhoes: (await repo.caminhoes()).map(caminhaoTela) })));
+  router.get('/romaneios/caminhoes/placa/:placa', exigir('ver', async (req, res) => res.json({ caminhao: caminhaoTela(await repo.caminhaoDaPlaca(R.placaLimpa(req.params.placa))) })));
+  router.post('/romaneios/caminhoes', exigirSalvar(async (req, res) => {
+    const { dados, erros } = R.validarCaminhao(req.body || {});
+    if (erros.length) return res.status(400).json({ error: erros.join(' ') });
+    if (dados.transportadora_id && !(await repo.transportadora(dados.transportadora_id))) return res.status(400).json({ error: 'Transportadora não encontrada.' });
+    const outro = await repo.caminhaoDaPlaca(dados.placa);
+    if (outro && outro.id !== dados.id) return res.status(400).json({ error: `A placa ${R.placaFmt(dados.placa)} já está cadastrada.` });
+    res.json({ caminhao: caminhaoTela(await repo.salvarCaminhao(dados)) });
   }));
 
   router.get('/romaneios/talhoes', exigir('ver', async (req, res) => {
@@ -166,8 +203,20 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
       const d = await repo.documentoSolto(String(id)); // eslint-disable-line no-await-in-loop
       if (d) docs.push(d.id);
     }
-    const veic = req.body?.veiculo_dados && typeof req.body.veiculo_dados === 'object' ? JSON.stringify(req.body.veiculo_dados).slice(0, 2000) : null;
-    const r = await repo.criar({ ...dados, cultivo_id: t.cultivo_id, cultura: t.cultura, talhao: t.nome, variedade, veiculo_dados: veic }, usuario(req), docs);
+    const veicObj = req.body?.veiculo_dados && typeof req.body.veiculo_dados === 'object' ? req.body.veiculo_dados : null;
+    const veic = veicObj ? JSON.stringify(veicObj).slice(0, 2000) : null;
+    // caminhão e transportadora do cadastro (a transportadora escolhida na emissão, ou a do caminhão)
+    const cam = await repo.caminhaoDaPlaca(dados.placa);
+    const transpId = req.body?.transportadora_id ? String(req.body.transportadora_id) : cam?.transportadora_id || null;
+    const transp = transpId ? await repo.transportadora(transpId) : null;
+    if (transpId && !transp) return res.status(400).json({ error: 'Transportadora não encontrada.' });
+    const r = await repo.criar({ ...dados, cultivo_id: t.cultivo_id, cultura: t.cultura, talhao: t.nome, variedade, veiculo_dados: veic,
+      transportadora_id: transp?.id || null, transportadora: transp?.nome || null }, usuario(req), docs);
+    // caminhão que ainda não está no cadastro entra com o que veio na emissão (do CRLV); o cadastrado não muda aqui
+    if (!cam) {
+      const { dados: c, erros: ec } = R.validarCaminhao({ placa: dados.placa, marca_modelo: dados.veiculo_marca_modelo, ano: veicObj?.ano_fabricacao, cor: veicObj?.cor, transportadora_id: transp?.id || null });
+      if (!ec.length) await repo.salvarCaminhao(c).catch(() => {});
+    }
     await repo.registrarPesagem(r.id, { peso, ticket: String(req.body?.ticket_inicial || '').trim().slice(0, 60), pesado_em: pesadoEm }, usuario(req));
     res.json({ romaneio: paraTela(r, await repo.pesagensDe(r.id)) });
   }));
@@ -200,6 +249,11 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     }
     if ('variedade_efetiva' in b) campos.variedade_efetiva = String(b.variedade_efetiva || '').trim().slice(0, 255) || null;
     if ('observacao' in b) campos.observacao = String(b.observacao || '').trim().slice(0, 2000) || null;
+    if ('transportadora_id' in b) {
+      const tr = b.transportadora_id ? await repo.transportadora(String(b.transportadora_id)) : null;
+      if (b.transportadora_id && !tr) return res.status(400).json({ error: 'Transportadora não encontrada.' });
+      Object.assign(campos, { transportadora_id: tr?.id || null, transportadora: tr?.nome || null });
+    }
     const corrigir = CORRECOES.filter((c) => c in b);
     if (corrigir.length) {
       // corrige os dados do motorista ou do caminhão: valida tudo de novo e exige o motivo

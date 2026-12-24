@@ -1142,3 +1142,32 @@ CREATE TABLE IF NOT EXISTS aud_estoque_consulta (
   consultado_em      VARCHAR(30)   NOT NULL,
   dados              TEXT              NOT NULL
 );
+
+-- Cadastro de transportadoras e caminhões (Lavouras › Romaneios › Caminhões e transportadoras): a placa digitada na
+-- emissão preenche o caminhão e a transportadora; caminhão novo emitido entra no cadastro.
+CREATE TABLE IF NOT EXISTS lav_transportadoras (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  nome               VARCHAR(255)  NOT NULL,
+  documento          VARCHAR(14),
+  telefone           VARCHAR(30),
+  contato            VARCHAR(255),
+  ativo              SMALLINT      NOT NULL DEFAULT 1,
+  criado_em          VARCHAR(30)   NOT NULL,
+  atualizado_em      VARCHAR(30)
+);
+CREATE TABLE IF NOT EXISTS lav_caminhoes (
+  id                 VARCHAR(40)   PRIMARY KEY,
+  placa              VARCHAR(8)    NOT NULL,
+  placas_reboque     VARCHAR(60),
+  transportadora_id  VARCHAR(40),
+  marca_modelo       VARCHAR(255),
+  ano                VARCHAR(10),
+  cor                VARCHAR(40),
+  tipo               VARCHAR(60),
+  ativo              SMALLINT      NOT NULL DEFAULT 1,
+  criado_em          VARCHAR(30)   NOT NULL,
+  atualizado_em      VARCHAR(30)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS lav_caminhoes_placa ON lav_caminhoes (placa);
+ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS transportadora_id VARCHAR(40);
+ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS transportadora VARCHAR(255);

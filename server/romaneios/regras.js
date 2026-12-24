@@ -89,4 +89,47 @@ function pesadoEmValido(v, agora = Date.now()) {
   return new Date(t).toISOString();
 }
 
-module.exports = { pesoValido, pesadoEmValido, cpfValido, cpfFmt, placaLimpa, placaValida, placaFmt, cnhValida, numeroFmt, validarRomaneio, calcularPesos, soDigitos, CATEGORIAS_CNH };
+/**
+ * Variedade pelo nome do talhão: o que vem depois de "Pivô 01" ("Pivô 01 IPRO OLIMPO" → "IPRO OLIMPO"). Na Faz. Prata o
+ * talhão leva o nome da variedade; o plantio da SSCrop pode trazer a cobertura (milheto, aveia) no lugar. Sem esse padrão: null.
+ */
+function variedadeDoTalhao(nome) {
+  const m = String(nome ?? '').trim().match(/^(?:piv[oô]|talh[aã]o|t)\s*\.?\s*\d+[a-z]?\s*[-–·:]?\s+(.+)$/i);
+  return m ? txt(m[1]) : null;
+}
+
+/** CNPJ com os dígitos verificadores certos. */
+function cnpjValido(v) {
+  const c = soDigitos(v);
+  if (c.length !== 14 || /^(\d)\1+$/.test(c)) return false;
+  const dv = (base) => { let soma = 0; let peso = base.length - 7; for (const n of base) { soma += Number(n) * peso; peso = peso === 2 ? 9 : peso - 1; } const r = soma % 11; return r < 2 ? 0 : 11 - r; };
+  return dv(c.slice(0, 12)) === Number(c[12]) && dv(c.slice(0, 13)) === Number(c[13]);
+}
+const documentoFmt = (v) => { const c = soDigitos(v); return c.length === 14 ? `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5, 8)}/${c.slice(8, 12)}-${c.slice(12)}` : cpfFmt(c); };
+
+/** Transportadora: nome obrigatório; CNPJ (ou CPF, se for autônomo) opcional, mas válido se vier. */
+function validarTransportadora(d = {}) {
+  const r = { id: d.id ? String(d.id) : null, nome: txt(d.nome).toUpperCase(), documento: soDigitos(d.documento) || null, telefone: txt(d.telefone, 30) || null,
+    contato: txt(d.contato) || null, ativo: d.ativo === false || d.ativo === 0 || d.ativo === '0' ? 0 : 1 };
+  const erros = [];
+  if (r.nome.length < 2) erros.push('Informe o nome da transportadora.');
+  if (r.documento && !(r.documento.length === 14 ? cnpjValido(r.documento) : r.documento.length === 11 && cpfValido(r.documento))) erros.push('CNPJ (ou CPF) inválido: confira os números.');
+  return { dados: r, erros };
+}
+
+/** Caminhão: placa obrigatória e válida; placas do reboque (carreta, bitrem) separadas por vírgula. */
+function validarCaminhao(d = {}) {
+  const reboques = String(d.placas_reboque || '').split(/[,;\s]+/).map(placaLimpa).filter(Boolean);
+  const ano = soDigitos(d.ano).slice(0, 4);
+  const r = { id: d.id ? String(d.id) : null, placa: placaLimpa(d.placa), placas_reboque: reboques.join(', ') || null, transportadora_id: d.transportadora_id ? String(d.transportadora_id) : null,
+    marca_modelo: txt(d.marca_modelo).toUpperCase() || null, ano: ano || null, cor: txt(d.cor, 40).toUpperCase() || null, tipo: txt(d.tipo, 60) || null,
+    ativo: d.ativo === false || d.ativo === 0 || d.ativo === '0' ? 0 : 1 };
+  const erros = [];
+  if (!placaValida(r.placa)) erros.push(r.placa ? 'Placa inválida (ABC1234 ou ABC1D23).' : 'Informe a placa.');
+  const ruim = reboques.find((x) => !placaValida(x));
+  if (ruim) erros.push(`Placa do reboque inválida: ${ruim}.`);
+  if (ano && (ano.length !== 4 || Number(ano) < 1960 || Number(ano) > new Date().getFullYear() + 1)) erros.push('Ano inválido.');
+  return { dados: r, erros };
+}
+
+module.exports = { cnpjValido, documentoFmt, validarTransportadora, validarCaminhao, variedadeDoTalhao, pesoValido, pesadoEmValido, cpfValido, cpfFmt, placaLimpa, placaValida, placaFmt, cnhValida, numeroFmt, validarRomaneio, calcularPesos, soDigitos, CATEGORIAS_CNH };

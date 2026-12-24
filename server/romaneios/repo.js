@@ -5,6 +5,7 @@
  */
 
 const crypto = require('node:crypto');
+const R = require('./regras');
 
 const agora = () => new Date().toISOString();
 const novoId = () => crypto.randomUUID();
@@ -28,8 +29,8 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
   const safras = () => q('SELECT id, nome, data_inicial, data_final, padrao, encerrada FROM sscrop_safras WHERE excluido_em IS NULL ORDER BY data_inicial DESC, nome');
 
   /**
-   * Talhões dos cultivos ativos da fazenda na safra, com a cultura e a variedade do plantio (da mesma cultura do
-   * cultivo; plantio de cobertura não conta). Mais de uma variedade: a de maior área plantada primeiro.
+   * Talhões dos cultivos ativos da fazenda na safra, com a cultura e a variedade: a do nome do talhão ("Pivô 01 IPRO
+   * OLIMPO" → IPRO OLIMPO) ou, sem esse padrão, a do plantio da mesma cultura (mais de uma: a de maior área primeiro).
    */
   async function talhoes(fazendaId, safraId) {
     const ts = await q(`SELECT t.id, t.nome, t.area, c.id AS cultivo_id, c.apelido AS cultivo, c.cultura_id, cu.nome AS cultura
@@ -43,7 +44,9 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
     return ts.map((t) => {
       const vs = pls.filter((p) => String(p.talhao_id) === String(t.id) && String(p.cultura_id) === String(t.cultura_id))
         .sort((a, b) => Number(b.area) - Number(a.area)).map((p) => String(p.variedade).trim());
-      const variedades = [...new Set(vs)];
+      // a variedade é a do nome do talhão (depois de "Pivô 01"); sem o padrão, a do plantio da mesma cultura
+      const doNome = R.variedadeDoTalhao(t.nome);
+      const variedades = doNome ? [doNome] : [...new Set(vs)];
       const plantado = pls.filter((p) => String(p.talhao_id) === String(t.id) && String(p.cultura_id) === String(t.cultura_id)).reduce((x, p) => x + Number(p.area || 0), 0);
       return { id: Number(t.id), nome: t.nome, area: t.area == null ? null : Number(t.area), cultivo_id: Number(t.cultivo_id), cultivo: t.cultivo,
         cultura_id: t.cultura_id == null ? null : Number(t.cultura_id), cultura: t.cultura, area_plantada: Math.round(plantado * 100) / 100, variedade: variedades[0] || null, variedades };
@@ -197,7 +200,37 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
 
   const historicoDe = (id) => q('SELECT quando, usuario_nome, acao, detalhe, motivo FROM lav_romaneio_historico WHERE romaneio_id = ? ORDER BY quando', [id]);
 
-  return { fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe,
+  // --- cadastro de transportadoras e caminhões
+  const transportadoras = () => q('SELECT * FROM lav_transportadoras ORDER BY ativo DESC, nome');
+  const transportadora = (id) => um('SELECT * FROM lav_transportadoras WHERE id = ?', [id]);
+  async function salvarTransportadora(d) {
+    if (d.id && await transportadora(d.id)) {
+      await q('UPDATE lav_transportadoras SET nome = ?, documento = ?, telefone = ?, contato = ?, ativo = ?, atualizado_em = ? WHERE id = ?',
+        [d.nome, d.documento, d.telefone, d.contato, d.ativo, agora(), d.id]);
+      return transportadora(d.id);
+    }
+    const id = novoId();
+    await inserir('lav_transportadoras', { id, nome: d.nome, documento: d.documento, telefone: d.telefone, contato: d.contato, ativo: d.ativo, criado_em: agora(), atualizado_em: agora() });
+    return transportadora(id);
+  }
+  const SEL_CAMINHAO = 'SELECT c.*, t.nome AS transportadora FROM lav_caminhoes c LEFT JOIN lav_transportadoras t ON t.id = c.transportadora_id';
+  const caminhoes = () => q(`${SEL_CAMINHAO} ORDER BY c.ativo DESC, c.placa`);
+  const caminhao = (id) => um(`${SEL_CAMINHAO} WHERE c.id = ?`, [id]);
+  const caminhaoDaPlaca = (placa) => um(`${SEL_CAMINHAO} WHERE c.placa = ?`, [placa]);
+  const CAMPOS_CAMINHAO = ['placa', 'placas_reboque', 'transportadora_id', 'marca_modelo', 'ano', 'cor', 'tipo', 'ativo'];
+  async function salvarCaminhao(d) {
+    const existe = d.id ? await caminhao(d.id) : null;
+    if (existe) {
+      await q(`UPDATE lav_caminhoes SET ${CAMPOS_CAMINHAO.map((c) => `${c} = ?`).join(', ')}, atualizado_em = ? WHERE id = ?`, [...CAMPOS_CAMINHAO.map((c) => d[c] ?? null), agora(), d.id]);
+      return caminhao(d.id);
+    }
+    const id = novoId();
+    await inserir('lav_caminhoes', { id, ...Object.fromEntries(CAMPOS_CAMINHAO.map((c) => [c, d[c] ?? null])), criado_em: agora(), atualizado_em: agora() });
+    return caminhao(id);
+  }
+
+  return { transportadoras, transportadora, salvarTransportadora, caminhoes, caminhao, caminhaoDaPlaca, salvarCaminhao,
+    fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe,
     pesagensDe, pesagensDeVarios, registrarPesagem, pesagem, removerPesagem, removerDocumento, anexarDocumento };
 }
 

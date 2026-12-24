@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
  */
 
 import { API, pedir, fmtData, fmtArea, s, COR } from '../comum';
+import Frota from './Frota';
 
 const AMBAR = '#9a5800';
 const AZUL = '#2853a8';
@@ -119,7 +120,7 @@ function Campo({ rotulo, valor, aoMudar, erro, aviso, largo, ...resto }) {
 function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   const estreito = useEstreito();
   const [d, setD] = useState({ fazenda_id: opcoes.padrao.fazenda_id || '', safra_id: opcoes.padrao.safra_id || '', motorista_nome: '', motorista_cpf: '', motorista_cnh: '',
-    motorista_cnh_categoria: '', placa: '', veiculo_marca_modelo: '', talhao_id: '', variedade: '', observacao: '', peso_inicial: '', ticket_inicial: '', pesado_em: agoraLocal() });
+    motorista_cnh_categoria: '', placa: '', veiculo_marca_modelo: '', transportadora_id: '', talhao_id: '', variedade: '', observacao: '', peso_inicial: '', ticket_inicial: '', pesado_em: agoraLocal() });
   const [veiculoDados, setVeiculoDados] = useState({});
   const [docs, setDocs] = useState({});
   const [faltando, setFaltando] = useState({ cnh: [], crlv: [] });
@@ -132,6 +133,21 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const mudar = (c) => (v) => setD((x) => ({ ...x, [c]: v }));
+  // cadastro: a placa preenche o caminhão e a transportadora
+  const [transps, setTransps] = useState([]);
+  const [cadastrado, setCadastrado] = useState(null);
+  useEffect(() => { pedir('/romaneios/transportadoras').then((r) => setTransps(r.transportadoras.filter((t) => t.ativo))).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!placaValida(d.placa)) { setCadastrado(null); return; }
+    pedir(`/romaneios/caminhoes/placa/${placaLimpa(d.placa)}`).then((r) => {
+      const c = r.caminhao;
+      setCadastrado(c || false);
+      if (c) {
+        setD((x) => ({ ...x, veiculo_marca_modelo: x.veiculo_marca_modelo || c.marca_modelo || '', transportadora_id: x.transportadora_id || c.transportadora_id || '' }));
+        setVeiculoDados((v) => ({ ...v, ano_fabricacao: v.ano_fabricacao || c.ano || undefined, cor: v.cor || c.cor || undefined }));
+      }
+    }).catch(() => setCadastrado(null));
+  }, [placaLimpa(d.placa)]);
 
   useEffect(() => {
     if (!d.fazenda_id || !d.safra_id) { setTalhoes(null); setCulturas([]); return; }
@@ -244,7 +260,15 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <Campo rotulo="Placa" valor={d.placa} aoMudar={(v) => mudar('placa')(placaLimpa(v))} erro={mostrar('placa')} autoComplete="off" autoCapitalize="characters" />
           <Campo rotulo="Marca / modelo" valor={d.veiculo_marca_modelo} aoMudar={(v) => mudar('veiculo_marca_modelo')(v.toUpperCase())} autoComplete="off" />
+          <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Transportadora
+            <select style={{ ...s.lista, width: '100%' }} value={d.transportadora_id} onChange={(e) => mudar('transportadora_id')(e.target.value)}>
+              <option value="">— sem transportadora —</option>
+              {transps.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
+            </select>
+          </label>
         </div>
+        {cadastrado && <div style={{ fontSize: 12.5, color: COR.verdeForte, marginTop: 8 }}>✓ Caminhão do cadastro{cadastrado.placas_reboque ? ` · reboque ${cadastrado.placas_reboque}` : ''}{cadastrado.tipo ? ` · ${cadastrado.tipo}` : ''}{cadastrado.transportadora ? ` · ${cadastrado.transportadora}` : ''}</div>}
+        {cadastrado === false && <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 8 }}>Placa nova: o caminhão entra no cadastro ao emitir.</div>}
         {Object.keys(veiculoDados).length > 0 && (
           <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 8 }}>
             Do CRLV: {[veiculoDados.ano_fabricacao && `ano ${veiculoDados.ano_fabricacao}${veiculoDados.ano_modelo ? `/${veiculoDados.ano_modelo}` : ''}`, veiculoDados.cor, veiculoDados.especie_tipo,
@@ -324,7 +348,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
   );
 }
 
-const NOMES_CAMPO = { motorista_nome: 'nome do motorista', motorista_cpf: 'CPF', motorista_cnh: 'CNH', motorista_cnh_categoria: 'categoria da CNH', placa: 'placa',
+const NOMES_CAMPO = { transportadora_id: 'transportadora (id)', transportadora: 'transportadora', motorista_nome: 'nome do motorista', motorista_cpf: 'CPF', motorista_cnh: 'CNH', motorista_cnh_categoria: 'categoria da CNH', placa: 'placa',
   veiculo_marca_modelo: 'marca/modelo', talhao_efetivo_id: 'talhão efetivo (id)', talhao_efetivo: 'talhão efetivo', variedade_efetiva: 'variedade efetiva', observacao: 'observação' };
 const ACOES = { emitido: 'Emitiu', alterado: 'Alterou', cancelado: 'Cancelou', impresso: 'Imprimiu', pesagem: 'Registrou pesagem', pesagem_removida: 'Removeu pesagem',
   documento_removido: 'Removeu foto', documento_anexado: 'Anexou foto' };
@@ -340,13 +364,18 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
   const [x, setX] = useState(null);
   const [erro, setErro] = useState('');
   const [talhoes, setTalhoes] = useState(null);
-  const [efetivo, setEfetivo] = useState({ talhao_efetivo_id: '', variedade_efetiva: '', observacao: '' });
+  // apontamento do campo: "teve mudança de talhão ou variedade?" — não: o efetivo é o previsto; sim: o novo talhão e/ou variedade
+  const [efetivo, setEfetivo] = useState({ mudou: '', talhao_efetivo_id: '', variedade_efetiva: '', observacao: '' });
   const [corrigir, setCorrigir] = useState(null);
+  const [transps, setTransps] = useState([]);
+  useEffect(() => { if (corrigir && !transps.length) pedir('/romaneios/transportadoras').then((t) => setTransps(t.transportadoras)).catch(() => {}); }, [Boolean(corrigir)]);
   const [ok, setOk] = useState('');
   const [nova, setNova] = useState({ peso: '', ticket: '', pesado_em: agoraLocal() });
   const carregar = () => pedir(`/romaneios/${id}`).then((r) => {
     setX(r);
-    setEfetivo({ talhao_efetivo_id: r.romaneio.talhao_efetivo_id || '', variedade_efetiva: r.romaneio.variedade_efetiva || '', observacao: r.romaneio.observacao || '' });
+    const m = r.romaneio;
+    const mudou = m.variedade_efetiva || (m.talhao_efetivo_id && m.talhao_efetivo_id !== m.talhao_id) ? 'sim' : m.talhao_efetivo_id ? 'nao' : '';
+    setEfetivo({ mudou, talhao_efetivo_id: String(m.talhao_efetivo_id || m.talhao_id), variedade_efetiva: m.variedade_efetiva || m.variedade || '', observacao: m.observacao || '' });
   }).catch((e) => setErro(e.message));
   useEffect(() => { carregar(); }, [id]);
   const r = x?.romaneio;
@@ -373,7 +402,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
         {cancelado && <div style={{ ...s.erro, marginBottom: 12 }}>Cancelado em {quando(r.cancelado_em)}{r.cancelado_por_nome ? ` por ${r.cancelado_por_nome}` : ''}: {r.cancelado_motivo}</div>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px 18px' }}>
           {linha('Motorista', r.motorista_nome)}{linha('CPF', r.motorista_cpf_fmt)}{linha('CNH', `${r.motorista_cnh}${r.motorista_cnh_categoria ? ` · ${r.motorista_cnh_categoria}` : ''}`)}
-          {linha('Placa', r.placa_fmt)}{linha('Marca / modelo', r.veiculo_marca_modelo)}{linha('Safra', r.safra)}
+          {linha('Placa', r.placa_fmt)}{linha('Marca / modelo', r.veiculo_marca_modelo)}{linha('Transportadora', r.transportadora)}{linha('Safra', r.safra)}
           {linha('Talhão previsto', r.talhao)}{linha('Variedade', r.variedade)}{linha('Cultura', r.cultura)}
           {linha('Talhão efetivo', r.talhao_efetivo)}{linha('Variedade efetiva', r.variedade_efetiva)}{linha('Observação', r.observacao)}
         </div>
@@ -448,24 +477,43 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
       {opcoes.pode.editar && !cancelado && (
         <section style={secao}>
           <h2 style={tituloSecao}>Apontamento do campo</h2>
-          <div style={{ fontSize: 12.5, color: COR.suave, marginBottom: 10 }}>O talhão previsto não muda: o efetivo é apontado aqui (o que vier da folha física) e fica no histórico.</div>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Talhão efetivo
-              <select style={{ ...s.lista, width: '100%' }} value={efetivo.talhao_efetivo_id} onChange={(e) => {
-                const t = talhoes?.find((y) => String(y.id) === e.target.value);
-                setEfetivo((v) => ({ ...v, talhao_efetivo_id: e.target.value, variedade_efetiva: t && t.variedade !== r.variedade ? (t.variedade || '') : v.variedade_efetiva }));
-              }}>
-                <option value="">— igual ao previsto —</option>
-                {(talhoes || []).map((t) => <option key={t.id} value={t.id}>{t.nome}{t.variedade ? ` · ${t.variedade}` : ''}</option>)}
-              </select>
-            </label>
-            <Campo rotulo="Variedade efetiva (se diferente)" valor={efetivo.variedade_efetiva} aoMudar={(v) => setEfetivo((y) => ({ ...y, variedade_efetiva: v }))} />
-            <Campo largo rotulo="Observação" valor={efetivo.observacao} aoMudar={(v) => setEfetivo((y) => ({ ...y, observacao: v }))} />
-            <button type="button" style={s.botao} onClick={() => enviar(`/romaneios/${r.id}/alterar`, { talhao_efetivo_id: efetivo.talhao_efetivo_id || null, variedade_efetiva: efetivo.variedade_efetiva, observacao: efetivo.observacao }, 'Apontamento salvo.')}>Salvar apontamento</button>
+          <div style={{ fontSize: 12.5, color: COR.suave, marginBottom: 10 }}>O que vier da folha do campo. O talhão previsto ({r.talhao}{r.variedade ? ` · ${r.variedade}` : ''}) não muda; o apontamento fica no histórico.</div>
+          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>Teve mudança de talhão ou de variedade?</div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+            {[['nao', 'Não, foi o previsto'], ['sim', 'Sim, mudou']].map(([v, t]) => (
+              <button key={v} type="button" onClick={() => setEfetivo((y) => ({ ...y, mudou: v }))}
+                style={{ ...(efetivo.mudou === v ? s.botao : s.botaoSec), minWidth: 170 }}>{efetivo.mudou === v ? '● ' : '○ '}{t}</button>
+            ))}
           </div>
+          {efetivo.mudou === 'sim' && (
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+              <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Talhão carregado
+                <select style={{ ...s.lista, width: '100%' }} value={efetivo.talhao_efetivo_id} onChange={(e) => {
+                  const t = talhoes?.find((y) => String(y.id) === e.target.value);
+                  setEfetivo((v) => ({ ...v, talhao_efetivo_id: e.target.value, variedade_efetiva: t?.variedade || v.variedade_efetiva }));
+                }}>
+                  {(talhoes || []).map((t) => <option key={t.id} value={t.id}>{t.nome}{t.variedade && !t.nome.includes(t.variedade) ? ` · ${t.variedade}` : ''}{t.id === r.talhao_id ? ' (previsto)' : ''}</option>)}
+                </select>
+              </label>
+              <Campo rotulo="Variedade carregada" valor={efetivo.variedade_efetiva} aoMudar={(v) => setEfetivo((y) => ({ ...y, variedade_efetiva: v.toUpperCase() }))} />
+            </div>
+          )}
+          {efetivo.mudou && (
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <Campo largo rotulo="Observação" valor={efetivo.observacao} aoMudar={(v) => setEfetivo((y) => ({ ...y, observacao: v }))} />
+              <button type="button" style={s.botao}
+                disabled={efetivo.mudou === 'sim' && String(efetivo.talhao_efetivo_id) === String(r.talhao_id) && (!efetivo.variedade_efetiva.trim() || efetivo.variedade_efetiva.trim() === r.variedade)}
+                onClick={() => {
+                  const sim = efetivo.mudou === 'sim';
+                  const variedade = sim && efetivo.variedade_efetiva.trim() !== (r.variedade || '') ? efetivo.variedade_efetiva.trim() : '';
+                  enviar(`/romaneios/${r.id}/alterar`, { talhao_efetivo_id: sim ? efetivo.talhao_efetivo_id : r.talhao_id, variedade_efetiva: variedade, observacao: efetivo.observacao },
+                    sim ? 'Apontamento salvo: mudou o talhão ou a variedade.' : 'Apontamento salvo: carregou o previsto.');
+                }}>Salvar apontamento</button>
+            </div>
+          )}
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COR.linha}` }}>
             {!corrigir ? (
-              <button type="button" style={{ ...s.botaoSec, fontSize: 13 }} onClick={() => setCorrigir({ motorista_nome: r.motorista_nome, motorista_cpf: r.motorista_cpf_fmt, motorista_cnh: r.motorista_cnh, motorista_cnh_categoria: r.motorista_cnh_categoria || '', placa: r.placa, veiculo_marca_modelo: r.veiculo_marca_modelo || '', motivo: '' })}>
+              <button type="button" style={{ ...s.botaoSec, fontSize: 13 }} onClick={() => setCorrigir({ motorista_nome: r.motorista_nome, motorista_cpf: r.motorista_cpf_fmt, motorista_cnh: r.motorista_cnh, motorista_cnh_categoria: r.motorista_cnh_categoria || '', placa: r.placa, veiculo_marca_modelo: r.veiculo_marca_modelo || '', transportadora_id: r.transportadora_id || '', motivo: '' })}>
                 Corrigir dados do motorista ou do caminhão
               </button>
             ) : (
@@ -476,6 +524,12 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
                 <Campo rotulo="Categoria" valor={corrigir.motorista_cnh_categoria} aoMudar={(v) => setCorrigir((c) => ({ ...c, motorista_cnh_categoria: v.toUpperCase().slice(0, 2) }))} />
                 <Campo rotulo="Placa" valor={corrigir.placa} aoMudar={(v) => setCorrigir((c) => ({ ...c, placa: placaLimpa(v) }))} />
                 <Campo rotulo="Marca / modelo" valor={corrigir.veiculo_marca_modelo} aoMudar={(v) => setCorrigir((c) => ({ ...c, veiculo_marca_modelo: v.toUpperCase() }))} />
+                <label style={{ ...rotuloCampo, flex: '1 1 220px' }}>Transportadora
+                  <select style={{ ...s.lista, width: '100%' }} value={corrigir.transportadora_id} onChange={(e) => setCorrigir((c) => ({ ...c, transportadora_id: e.target.value }))}>
+                    <option value="">— sem transportadora —</option>
+                    {transps.filter((t) => t.ativo || t.id === corrigir.transportadora_id).map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
+                  </select>
+                </label>
                 <Campo largo rotulo="Motivo da correção (obrigatório)" valor={corrigir.motivo} aoMudar={(v) => setCorrigir((c) => ({ ...c, motivo: v }))} />
                 <button type="button" style={s.botao} onClick={() => enviar(`/romaneios/${r.id}/alterar`, { ...corrigir, motorista_cpf: soDigitos(corrigir.motorista_cpf) }, 'Correção salva; o original ficou no histórico.')}>Salvar correção</button>
                 <button type="button" style={s.botaoSec} onClick={() => setCorrigir(null)}>Desistir</button>
@@ -535,6 +589,7 @@ export default function Romaneios() {
   if (erro && !opcoes) return <div style={s.erro}>{erro}</div>;
   if (!opcoes) return <div style={s.aviso}>Carregando…</div>;
 
+  if (modo.tela === 'frota') return <Frota pode={opcoes.pode} aoVoltar={() => setModo({ tela: 'lista' })} />;
   if (modo.tela === 'novo') {
     return <NovoRomaneio opcoes={opcoes} aoCancelar={() => setModo({ tela: 'lista' })}
       aoEmitir={(r) => { setEmitido(r); setRecarga((n) => n + 1); setModo({ tela: 'detalhe', id: r.id }); window.open(urlApi(`/romaneios/${r.id}/imprimir`), '_blank'); }} />;
@@ -567,6 +622,7 @@ export default function Romaneios() {
             {opcoes.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
           </select>
         </label>
+        <button type="button" style={{ ...s.botaoSec, height: 46 }} onClick={() => setModo({ tela: 'frota' })}>Caminhões e transportadoras</button>
       </section>
       {erro && <div style={s.erro}>{erro}</div>}
       <section style={secao}>
