@@ -350,7 +350,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
 
 const NOMES_CAMPO = { transportadora_id: 'transportadora (id)', transportadora: 'transportadora', motorista_nome: 'nome do motorista', motorista_cpf: 'CPF', motorista_cnh: 'CNH', motorista_cnh_categoria: 'categoria da CNH', placa: 'placa',
   veiculo_marca_modelo: 'marca/modelo', talhao_efetivo_id: 'talhão efetivo (id)', talhao_efetivo: 'talhão efetivo', variedade_efetiva: 'variedade efetiva', observacao: 'observação' };
-const ACOES = { emitido: 'Emitiu', alterado: 'Alterou', cancelado: 'Cancelou', impresso: 'Imprimiu', pesagem: 'Registrou pesagem', pesagem_removida: 'Removeu pesagem',
+const ACOES = { emitido: 'Emitiu', alterado: 'Alterou', cancelado: 'Cancelou', impresso: 'Abriu a folha para imprimir', pdf: 'Baixou o PDF', pesagem: 'Registrou pesagem', pesagem_removida: 'Removeu pesagem',
   documento_removido: 'Removeu foto', documento_anexado: 'Anexou foto' };
 const detalheHist = (h) => {
   const d = h.detalhe || {};
@@ -367,6 +367,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
   // apontamento do campo: "teve mudança de talhão ou variedade?" — não: o efetivo é o previsto; sim: o novo talhão e/ou variedade
   const [efetivo, setEfetivo] = useState({ mudou: '', talhao_efetivo_id: '', variedade_efetiva: '', observacao: '' });
   const [corrigir, setCorrigir] = useState(null);
+  const [verHist, setVerHist] = useState(false);
   const [transps, setTransps] = useState([]);
   useEffect(() => { if (corrigir && !transps.length) pedir('/romaneios/transportadoras').then((t) => setTransps(t.transportadoras)).catch(() => {}); }, [Boolean(corrigir)]);
   const [ok, setOk] = useState('');
@@ -550,8 +551,11 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
       )}
 
       <section style={secao}>
-        <h2 style={tituloSecao}>Histórico</h2>
-        {x.historico.map((h, i) => (
+        {/* fechado; clicar abre */}
+        <button type="button" onClick={() => setVerHist((v) => !v)} style={{ ...tituloSecao, margin: 0, background: 'none', border: 0, padding: 0, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left' }}>
+          <span style={{ fontSize: 13, color: COR.suave }}>{verHist ? '▾' : '▸'}</span>Histórico<span style={{ fontSize: 13, fontWeight: 500, color: COR.suave }}>({x.historico.length})</span>
+        </button>
+        {verHist && x.historico.map((h, i) => (
           <div key={i} style={{ padding: '7px 0', borderTop: i ? `1px solid ${COR.linha}` : 'none', fontSize: 13.5 }}>
             <b>{quando(h.quando)}</b> · {h.usuario_nome || '–'} · {ACOES[h.acao] || h.acao}{detalheHist(h) ? ` · ${detalheHist(h)}` : ''}
             {h.acao === 'alterado' && Array.isArray(h.detalhe) && h.detalhe.map((m, k) => (
