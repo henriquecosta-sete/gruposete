@@ -29,7 +29,7 @@ function paraTela(r, pesagens = null) {
   if (!r) return null;
   let veiculo = {};
   try { veiculo = r.veiculo_dados ? JSON.parse(r.veiculo_dados) : {}; } catch { veiculo = {}; }
-  return { ...r, numero: Number(r.numero), numero_fmt: R.numeroFmt(r.numero), fazenda_id: Number(r.fazenda_id), safra_id: Number(r.safra_id),
+  return { ...r, talhao: R.talhaoCurto(r.talhao), talhao_efetivo: r.talhao_efetivo ? R.talhaoCurto(r.talhao_efetivo) : r.talhao_efetivo, numero: Number(r.numero), numero_fmt: R.numeroFmt(r.numero), fazenda_id: Number(r.fazenda_id), safra_id: Number(r.safra_id),
     talhao_id: Number(r.talhao_id), talhao_efetivo_id: r.talhao_efetivo_id == null ? null : Number(r.talhao_efetivo_id),
     cultivo_id: r.cultivo_id == null ? null : Number(r.cultivo_id), motorista_cpf_fmt: R.cpfFmt(r.motorista_cpf), placa_fmt: R.placaFmt(r.placa), veiculo_dados: veiculo,
     ...(pesagens ? { pesos: R.calcularPesos(pesagens.map((p) => ({ peso: Number(p.peso) }))) } : {}) };
@@ -216,7 +216,7 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     const transpId = req.body?.transportadora_id ? String(req.body.transportadora_id) : cam?.transportadora_id || null;
     const transp = transpId ? await repo.transportadora(transpId) : null;
     if (transpId && !transp) return res.status(400).json({ error: 'Transportadora não encontrada.' });
-    const r = await repo.criar({ ...dados, cultivo_id: t.cultivo_id, cultura: t.cultura, talhao: t.nome, variedade, veiculo_dados: veic,
+    const r = await repo.criar({ ...dados, cultivo_id: t.cultivo_id, cultura: t.cultura, talhao: R.talhaoCurto(t.nome), variedade, veiculo_dados: veic,
       transportadora_id: transp?.id || null, transportadora: transp?.nome || null }, usuario(req), docs);
     // caminhão que ainda não está no cadastro entra com o que veio na emissão (do CRLV); o cadastrado não muda aqui
     if (!cam) {
@@ -249,7 +249,7 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
       else {
         const t = (await repo.talhoes(Number(r.fazenda_id), Number(r.safra_id))).find((x) => x.id === Number(b.talhao_efetivo_id));
         if (!t) return res.status(400).json({ error: 'O talhão efetivo tem que ser da mesma fazenda e safra.' });
-        Object.assign(campos, { talhao_efetivo_id: t.id, talhao_efetivo: t.nome });
+        Object.assign(campos, { talhao_efetivo_id: t.id, talhao_efetivo: R.talhaoCurto(t.nome) });
         if (!('variedade_efetiva' in b) && t.variedade && t.variedade !== r.variedade) campos.variedade_efetiva = t.variedade;
       }
     }

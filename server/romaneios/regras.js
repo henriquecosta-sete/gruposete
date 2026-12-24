@@ -132,4 +132,11 @@ function validarCaminhao(d = {}) {
   return { dados: r, erros };
 }
 
-module.exports = { cnpjValido, documentoFmt, validarTransportadora, validarCaminhao, variedadeDoTalhao, pesoValido, pesadoEmValido, cpfValido, cpfFmt, placaLimpa, placaValida, placaFmt, cnhValida, numeroFmt, validarRomaneio, calcularPesos, soDigitos, CATEGORIAS_CNH };
+/** Nome do talhão sem a variedade: "Pivô 01 IPRO OLIMPO" → "Pivô 01" (a variedade vai no campo dela). Sem o padrão: o nome. */
+function talhaoCurto(nome) {
+  const t = txt(nome);
+  const m = t.match(/^((?:piv[oô]|talh[aã]o|t)\s*\.?\s*\d+[a-z]?)\s*[-–·:]?\s+.+$/i);
+  return m ? m[1] : t;
+}
+
+module.exports = { talhaoCurto, cnpjValido, documentoFmt, validarTransportadora, validarCaminhao, variedadeDoTalhao, pesoValido, pesadoEmValido, cpfValido, cpfFmt, placaLimpa, placaValida, placaFmt, cnhValida, numeroFmt, validarRomaneio, calcularPesos, soDigitos, CATEGORIAS_CNH };

@@ -277,7 +277,7 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   // apontamento "não mudou": o efetivo é o previsto; a folha sai com o Não marcado, 2 vias e as 3 assinaturas
   await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '52000', ticket: '1224', pesado_em: new Date().toISOString() } });
   r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc.id }, body: { talhao_efetivo_id: 1001, variedade_efetiva: '' } });
-  assert.deepEqual([r.out.romaneio.talhao_efetivo, r.out.romaneio.variedade_efetiva], ['Pivô 01 IPRO OLIMPO', null]);
+  assert.deepEqual([r.out.romaneio.talhao, r.out.romaneio.talhao_efetivo, r.out.romaneio.variedade_efetiva], ['Pivô 01', 'Pivô 01', null]);
   const folha = (await chamar('GET /romaneios/:id/imprimir', { params: { id: rc.id } })).out;
   assert.equal((folha.match(/class="via"/g) || []).length, 2);
   assert.match(folha, /1ª via/); assert.match(folha, /2ª via/);
@@ -286,5 +286,7 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   assert.equal((folha.match(/>1224</g) || []).length, 2); // o ticket, uma vez em cada via
   for (const a of ['Balança', 'Responsável do campo', 'Motorista · MOTORISTA TESTE']) assert.equal(folha.split(a).length - 1, 2);
   assert.match(folha, /TRANSP TESTE/);
+  assert.doesNotMatch(folha, /Pivô 01 IPRO/); // o talhão sai só "Pivô 01"; a variedade vai no campo dela
+  assert.equal(R.talhaoCurto('Pivô 15 SS NEO 690'), 'Pivô 15');
   await db.close();
 });

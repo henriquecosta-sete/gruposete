@@ -304,7 +304,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
                   <button key={t.id} type="button" onClick={() => setD((x) => ({ ...x, talhao_id: t.id, variedade: t.variedade || '' }))}
                     style={{ textAlign: 'left', padding: '10px 12px', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14,
                       border: `2px solid ${sel ? COR.verdeForte : COR.borda}`, background: sel ? COR.verdeClaro : '#fff', color: COR.texto }}>
-                    <div style={{ fontWeight: 700 }}>{t.nome}</div>
+                    <div style={{ fontWeight: 700 }}>{t.nome_curto || t.nome}</div>
                     <div style={{ fontSize: 12, color: COR.suave }}>{[t.cultura, t.variedade || 'sem variedade no plantio'].filter(Boolean).join(' · ')}</div>
                   </button>
                 );
@@ -332,7 +332,7 @@ function NovoRomaneio({ opcoes, aoEmitir, aoCancelar }) {
           <div style={{ fontSize: 13.5, lineHeight: 1.6, background: '#f7f8fa', borderRadius: 10, padding: '10px 14px', marginBottom: 12 }}>
             <b>{d.motorista_nome}</b> · CPF {cpfFmt(d.motorista_cpf)} · CNH {d.motorista_cnh}{d.motorista_cnh_categoria ? ` (${d.motorista_cnh_categoria})` : ''}<br />
             Placa <b>{placaLimpa(d.placa)}</b>{d.veiculo_marca_modelo ? ` · ${d.veiculo_marca_modelo}` : ''}<br />
-            {opcoes.fazendas.find((f) => String(f.id) === String(d.fazenda_id))?.nome} · {opcoes.safras.find((x) => String(x.id) === String(d.safra_id))?.nome} · talhão <b>{talhao.nome}</b>{d.variedade ? ` · ${d.variedade}` : ''}
+            {opcoes.fazendas.find((f) => String(f.id) === String(d.fazenda_id))?.nome} · {opcoes.safras.find((x) => String(x.id) === String(d.safra_id))?.nome} · talhão <b>{talhao.nome_curto || talhao.nome}</b>{d.variedade ? ` · ${d.variedade}` : ''}
             {okPesagem && <><br />Pesagem inicial <b>{d.peso_inicial} kg</b>{d.ticket_inicial ? ` · ticket ${d.ticket_inicial}` : ''}</>}
           </div>
         )}
@@ -492,7 +492,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
                   const t = talhoes?.find((y) => String(y.id) === e.target.value);
                   setEfetivo((v) => ({ ...v, talhao_efetivo_id: e.target.value, variedade_efetiva: t?.variedade || v.variedade_efetiva }));
                 }}>
-                  {(talhoes || []).map((t) => <option key={t.id} value={t.id}>{t.nome}{t.variedade && !t.nome.includes(t.variedade) ? ` · ${t.variedade}` : ''}{t.id === r.talhao_id ? ' (previsto)' : ''}</option>)}
+                  {(talhoes || []).map((t) => <option key={t.id} value={t.id}>{t.nome_curto || t.nome}{t.variedade ? ` · ${t.variedade}` : ''}{t.id === r.talhao_id ? ' (previsto)' : ''}</option>)}
                 </select>
               </label>
               <Campo rotulo="Variedade carregada" valor={efetivo.variedade_efetiva} aoMudar={(v) => setEfetivo((y) => ({ ...y, variedade_efetiva: v.toUpperCase() }))} />
