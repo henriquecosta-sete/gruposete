@@ -481,7 +481,12 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
           <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>Teve mudança de talhão ou de variedade?</div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
             {[['nao', 'Não, foi o previsto'], ['sim', 'Sim, mudou']].map(([v, t]) => (
-              <button key={v} type="button" onClick={() => setEfetivo((y) => ({ ...y, mudou: v }))}
+              <button key={v} type="button" onClick={() => {
+                setEfetivo((y) => ({ ...y, mudou: v }));
+                // "não": já grava (carregou o previsto), sem botão de salvar
+                const jaNao = r.talhao_efetivo_id === r.talhao_id && !r.variedade_efetiva;
+                if (v === 'nao' && !jaNao) enviar(`/romaneios/${r.id}/alterar`, { talhao_efetivo_id: r.talhao_id, variedade_efetiva: '', observacao: efetivo.observacao }, 'Apontamento salvo: carregou o previsto.');
+              }}
                 style={{ ...(efetivo.mudou === v ? s.botao : s.botaoSec), minWidth: 170 }}>{efetivo.mudou === v ? '● ' : '○ '}{t}</button>
             ))}
           </div>
@@ -500,15 +505,17 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
           )}
           {efetivo.mudou && (
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-              <Campo largo rotulo="Observação" valor={efetivo.observacao} aoMudar={(v) => setEfetivo((y) => ({ ...y, observacao: v }))} />
-              <button type="button" style={s.botao}
+              <Campo largo rotulo="Observação" valor={efetivo.observacao} aoMudar={(v) => setEfetivo((y) => ({ ...y, observacao: v }))}
+                // no "não" a observação grava sozinha ao sair do campo
+                onBlur={() => { if (efetivo.mudou === 'nao' && efetivo.observacao.trim() !== (r.observacao || '')) enviar(`/romaneios/${r.id}/alterar`, { observacao: efetivo.observacao }, 'Observação salva.'); }} />
+              {efetivo.mudou === 'sim' && <button type="button" style={s.botao}
                 disabled={efetivo.mudou === 'sim' && String(efetivo.talhao_efetivo_id) === String(r.talhao_id) && (!efetivo.variedade_efetiva.trim() || efetivo.variedade_efetiva.trim() === r.variedade)}
                 onClick={() => {
                   const sim = efetivo.mudou === 'sim';
                   const variedade = sim && efetivo.variedade_efetiva.trim() !== (r.variedade || '') ? efetivo.variedade_efetiva.trim() : '';
                   enviar(`/romaneios/${r.id}/alterar`, { talhao_efetivo_id: sim ? efetivo.talhao_efetivo_id : r.talhao_id, variedade_efetiva: variedade, observacao: efetivo.observacao },
                     sim ? 'Apontamento salvo: mudou o talhão ou a variedade.' : 'Apontamento salvo: carregou o previsto.');
-                }}>Salvar apontamento</button>
+                }}>Salvar apontamento</button>}
             </div>
           )}
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COR.linha}` }}>
