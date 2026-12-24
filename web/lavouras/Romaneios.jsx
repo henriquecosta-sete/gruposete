@@ -12,6 +12,8 @@ import Frota from './Frota';
 
 const AMBAR = '#9a5800';
 const AZUL = '#2853a8';
+// voltar à lista: escuro e cheio, para achar fácil (no celular também)
+const BOTAO_VOLTAR = { ...s.botao, background: '#1d2a22', color: '#fff', fontSize: 15, padding: '12px 20px', border: 0 };
 const postar = (caminho, corpo) => pedir(caminho, { method: 'POST', body: JSON.stringify(corpo) });
 const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–');
 const soDigitos = (v) => String(v ?? '').replace(/\D+/g, '');
@@ -431,7 +433,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
     <div style={{ maxWidth: 980 }}>
       <section style={secao}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
-          <button type="button" style={s.botaoSec} onClick={aoVoltar}>← Romaneios</button>
+          <button type="button" style={BOTAO_VOLTAR} onClick={aoVoltar}>← Voltar aos romaneios</button>
           <h2 style={{ ...s.secao, margin: 0 }}>{r.numero_fmt}</h2><Situacao r={r} />
           <span style={{ fontSize: 13, color: COR.suave }}>{r.fazenda} · emitido em {quando(r.emitido_em)}{r.emitido_por_nome ? ` por ${r.emitido_por_nome}` : ''}</span>
           <a href={urlApi(`/romaneios/${r.id}/pdf`)} download style={{ ...s.botaoSec, marginLeft: 'auto', textDecoration: 'none' }}>Baixar PDF</a>

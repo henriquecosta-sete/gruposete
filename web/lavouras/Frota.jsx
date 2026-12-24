@@ -7,6 +7,8 @@ import React, { useEffect, useState } from 'react';
 
 import { pedir, s, COR } from '../comum';
 
+// voltar à lista: escuro e cheio, para achar fácil (no celular também)
+const BOTAO_VOLTAR = { ...s.botao, background: '#1d2a22', color: '#fff', fontSize: 15, padding: '12px 20px', border: 0 };
 const postar = (caminho, corpo) => pedir(caminho, { method: 'POST', body: JSON.stringify(corpo) });
 const placaLimpa = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 7);
 const secao = { ...s.painel, padding: '18px 20px', marginBottom: 14 };
@@ -51,7 +53,7 @@ export default function Frota({ pode, aoVoltar }) {
   return (
     <div style={{ maxWidth: 1080 }}>
       <section style={{ ...secao, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" style={s.botaoSec} onClick={aoVoltar}>← Romaneios</button>
+        <button type="button" style={BOTAO_VOLTAR} onClick={aoVoltar}>← Voltar aos romaneios</button>
         <h2 style={{ ...s.secao, margin: 0 }}>Caminhões e transportadoras</h2>
         <span style={{ fontSize: 12.5, color: COR.suave }}>O caminhão entra aqui sozinho quando o romaneio é emitido; depois é só vincular à transportadora ou ao transportador (autônomo) na lista. Da próxima vez, a placa na emissão já traz o vínculo.</span>
       </section>
