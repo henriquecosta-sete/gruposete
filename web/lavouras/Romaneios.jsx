@@ -69,7 +69,8 @@ const tituloSecao = { margin: '0 0 12px', fontSize: 16, fontWeight: 800, display
 const Bola = ({ n, ok }) => <span style={{ width: 24, height: 24, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800, color: '#fff', background: ok ? COR.verdeForte : COR.suave }}>{ok ? '✓' : n}</span>;
 const Situacao = ({ r }) => {
   const c = r.situacao === 'cancelado' ? { t: 'Cancelado', cor: COR.vermelho, fundo: '#fdecea' }
-    : r.pesos?.completo ? { t: 'Pesado', cor: AZUL, fundo: '#e8eefb' }
+    : r.pesos?.completo && !r.destino_id ? { t: 'Aguarda destino', cor: AMBAR, fundo: '#fdf3e1' }
+      : r.pesos?.completo ? { t: 'Pesado', cor: AZUL, fundo: '#e8eefb' }
       : { t: r.pesos?.pesagens === 1 ? 'Aguarda pesagem final' : 'Emitido', cor: COR.verdeForte, fundo: COR.verdeClaro };
   return <span style={{ padding: '2px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, color: c.cor, background: c.fundo, whiteSpace: 'nowrap' }}>{c.t}</span>;
 };
@@ -510,10 +511,10 @@ function EscolhaDestino({ destinos, valor, aoMudar, salvo }) {
     ? [{ id: String(salvo.destino_id), nome: `${salvo.destino} (salvo)` }, ...lista] : lista;
   return (
     <div style={{ flex: '1 1 100%' }}>
-      <div style={{ ...rotuloCampo, marginBottom: 6 }}>Destino da carga</div>
+      <div style={{ ...rotuloCampo, marginBottom: 6 }}>Destino da carga{!salvo?.destino_id && <span style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 500, color: COR.suave }}> · se ainda não tem (contrato não liberado), salve sem: fica "aguarda destino"</span>}</div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
         {[['armazem', 'Armazém'], ['contrato', 'Contrato']].map(([k, rot]) => (
-          <button key={k} type="button" onClick={() => aoMudar({ tipo: k, id: '' })} style={{ ...(valor.tipo === k ? s.botao : s.botaoSec), minWidth: 140 }}>{valor.tipo === k ? '● ' : '○ '}{rot}</button>
+          <button key={k} type="button" onClick={() => aoMudar(valor.tipo === k && !salvo?.destino_id ? { tipo: '', id: '' } : { tipo: k, id: valor.tipo === k ? valor.id : '' })} style={{ ...(valor.tipo === k ? s.botao : s.botaoSec), minWidth: 140 }}>{valor.tipo === k ? '● ' : '○ '}{rot}</button>
         ))}
       </div>
       {valor.tipo && (
@@ -591,13 +592,13 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
       || (efetivo.mudou === 'sim' && (String(efetivo.talhao_efetivo_id) !== String(r.talhao_efetivo_id) || variedadeSim !== (r.variedade_efetiva || '')))),
     observacao: opcoes.pode.editar && !cancelado && efetivo.observacao.trim() !== (r.observacao || ''),
     // trocar o destino depois das 2 pesagens
-    destino: opcoes.pode.editar && !cancelado && r.pesos?.completo && Boolean(destino.id) && (destino.tipo !== (r.destino_tipo || '') || destino.id !== String(r.destino_id || '')),
+    destino: (r.destino_id ? opcoes.pode.editar : opcoes.pode.incluir) && !cancelado && r.pesos?.completo && Boolean(destino.id) && (destino.tipo !== (r.destino_tipo || '') || destino.id !== String(r.destino_id || '')),
   };
   const saida = x.pesagens.length === 1; // a próxima pesagem é a de saída: leva o destino
   const errosSalvar = [
     pend.pesagem && !pesoOk(nova.peso) && 'peso em kg, entre 500 e 99.999',
     pend.pesagem && !localParaIso(nova.pesado_em) && 'data e hora da pesagem',
-    pend.pesagem && saida && !(destino.tipo && destino.id) && 'o destino da carga (armazém ou contrato)',
+    pend.pesagem && saida && destino.tipo && !destino.id && (destino.tipo === 'contrato' ? 'escolha o contrato (ou desmarque Contrato para salvar sem destino)' : 'escolha o armazém (ou desmarque Armazém)'),
     pend.apontamento && efetivo.mudou === 'sim' && String(efetivo.talhao_efetivo_id) === String(r.talhao_id) && !variedadeSim && 'no "Sim", escolha o talhão ou a variedade carregada',
   ].filter(Boolean);
   const algo = pend.pesagem || pend.apontamento || pend.observacao || pend.destino;
@@ -607,12 +608,12 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
     try {
       if (pend.pesagem) {
         await postar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em),
-          ...(saida ? { destino_tipo: destino.tipo, destino_id: destino.id } : {}) });
-        feitos.push(saida ? 'pesagem de saída e destino' : 'pesagem'); setNova({ peso: '', ticket: nova.ticket, pesado_em: agoraLocal() });
+          ...(saida && destino.id ? { destino_tipo: destino.tipo, destino_id: destino.id } : {}) });
+        feitos.push(saida ? (destino.id ? 'pesagem de saída e destino' : 'pesagem de saída (destino a definir)') : 'pesagem'); setNova({ peso: '', ticket: nova.ticket, pesado_em: agoraLocal() });
       }
       if (pend.destino) {
-        await postar(`/romaneios/${r.id}/alterar`, { destino_tipo: destino.tipo, destino_id: destino.id, motivo: 'Destino trocado' });
-        feitos.push('destino');
+        await postar(`/romaneios/${r.id}/destino`, { destino_tipo: destino.tipo, destino_id: destino.id, motivo: 'Destino trocado' });
+        feitos.push(r.destino_id ? 'destino trocado' : 'destino');
       }
       if (pend.apontamento || pend.observacao) {
         const corpo = pend.observacao ? { observacao: efetivo.observacao } : {};
@@ -708,8 +709,9 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
             {saida && <EscolhaDestino destinos={destinos} valor={destino} aoMudar={setDestino} salvo={r} />}
           </div>
         )}
-        {r.pesos?.completo && opcoes.pode.editar && !cancelado && (
+        {r.pesos?.completo && !cancelado && (r.destino_id ? opcoes.pode.editar : opcoes.pode.incluir) && (
           <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${COR.linha}` }}>
+            {!r.destino_id && <div style={{ background: '#fdf3e1', color: AMBAR, borderRadius: 10, padding: '10px 14px', marginBottom: 10, fontWeight: 700, fontSize: 13.5 }}>Aguarda destino: escolha o armazém ou o contrato (quando for liberado) e salve.</div>}
             <EscolhaDestino destinos={destinos} valor={destino} aoMudar={setDestino} salvo={r} />
           </div>
         )}
@@ -776,7 +778,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
         <section style={{ ...secao, position: 'sticky', bottom: 8, zIndex: 2, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', boxShadow: algo ? '0 4px 18px rgba(0,0,0,.12)' : undefined }}>
           <button type="button" style={{ ...s.botao, padding: '13px 26px', fontSize: 15 }} disabled={!algo || errosSalvar.length > 0} onClick={salvarTudo}>Salvar</button>
           <span style={{ fontSize: 13, color: errosSalvar.length ? COR.vermelho : !algo && ok ? COR.verdeForte : COR.suave, fontWeight: !algo && ok ? 700 : 400 }}>
-            {errosSalvar.length ? `Falta: ${errosSalvar.join('; ')}.` : algo ? `Vai salvar: ${[pend.pesagem && (saida ? 'pesagem de saída e destino' : x.pesagens.length ? '2ª pesagem' : 'pesagem'), pend.destino && 'destino', pend.apontamento && 'apontamento do campo', pend.observacao && 'observação'].filter(Boolean).join(', ')}.` : ok || 'Nada para salvar.'}
+            {errosSalvar.length ? `Falta: ${errosSalvar.join('; ')}.` : algo ? `Vai salvar: ${[pend.pesagem && (saida ? (destino.id ? 'pesagem de saída e destino' : 'pesagem de saída, sem destino (fica "aguarda destino")') : x.pesagens.length ? '2ª pesagem' : 'pesagem'), pend.destino && 'destino', pend.apontamento && 'apontamento do campo', pend.observacao && 'observação'].filter(Boolean).join(', ')}.` : ok || 'Nada para salvar.'}
           </span>
         </section>
       )}

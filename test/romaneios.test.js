@@ -375,7 +375,7 @@ test('romaneios: chegada pelo celular (caminhão primeiro; último motorista ou 
   assert.equal((await db.query('SELECT id FROM lav_romaneio_documentos WHERE romaneio_id IS NULL')).rows.length, 0);
 });
 
-test('romaneios: destino na pesagem de saída (armazém da fazenda ou contrato liberado para entrega)', async () => {
+test('romaneios: destino na pesagem de saída (armazém da fazenda ou contrato liberado); sem destino fica "aguarda destino"', async () => {
   const { PGlite } = await import('@electric-sql/pglite');
   const { rotasRomaneios } = require('../server/rotas/romaneios');
   const { criarRepo } = require('../server/repo');
@@ -392,7 +392,8 @@ test('romaneios: destino na pesagem de saída (armazém da fazenda ou contrato l
   const repoPortal = criarRepo({ query, dialeto: 'postgres' });
   const rotas = {};
   const reg = (m) => (p, h) => { rotas[`${m} ${p}`] = h; };
-  rotasRomaneios({ get: reg('GET'), post: reg('POST') }, { query, dialeto: 'postgres', rota: (fn) => fn, podeRomaneio: () => true, iaConfigurada: () => false });
+  const permissoes = { ver: true, incluir: true, editar: true, excluir: true };
+  rotasRomaneios({ get: reg('GET'), post: reg('POST') }, { query, dialeto: 'postgres', rota: (fn) => fn, podeRomaneio: (u, a) => permissoes[a], iaConfigurada: () => false });
   const chamar = async (nome, { params = {}, body = {}, query: qs = {} } = {}) => {
     let st = 200; let out;
     const res = { status(x) { st = x; return this; }, json(x) { out = x; return this; }, set() { return this; }, type() { return this; }, send(x) { out = x; return this; } };
@@ -414,20 +415,36 @@ test('romaneios: destino na pesagem de saída (armazém da fazenda ou contrato l
 
   const rc = (await chamar('POST /romaneios', { body: { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: CPF, motorista_cnh: '12345678901',
     placa: 'ABC1234', peso_inicial: '15000' } })).out.romaneio;
-  // a 2ª pesagem (saída) exige o destino, da lista
-  assert.match((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000' } })).out.error, /destino/);
+  // destino fora da lista: não salva
   assert.match((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000', destino_tipo: 'armazem', destino_id: '2' } })).out.error, /armazém/);
   assert.match((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000', destino_tipo: 'contrato', destino_id: '51' } })).out.error, /liberado/);
+  // com o destino, na pesagem de saída
   let r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000', destino_tipo: 'contrato', destino_id: '50' } });
   assert.equal(r.st, 200);
   let det = (await chamar('GET /romaneios/:id', { params: { id: rc.id } })).out;
   assert.deepEqual([det.romaneio.destino_tipo, det.romaneio.destino_id, det.romaneio.destino], ['contrato', '50', 'CT-1 · CLIENTE X']);
   assert.ok(det.historico.some((h) => h.motivo === 'Destino escolhido na pesagem de saída'));
-  // trocar depois (correção, no histórico) e a folha mostra o destino
-  r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc.id }, body: { destino_tipo: 'armazem', destino_id: '1', motivo: 'Destino trocado' } });
-  assert.equal(r.st, 200);
-  det = (await chamar('GET /romaneios/:id', { params: { id: rc.id } })).out;
-  assert.equal(det.romaneio.destino, 'Armazém A');
-  const folha = (await chamar('GET /romaneios/:id/imprimir', { params: { id: rc.id } })).out;
+  // trocar o salvo é com quem edita (fica no histórico); a folha mostra o destino
+  permissoes.editar = false;
+  assert.equal((await chamar('POST /romaneios/:id/destino', { params: { id: rc.id }, body: { destino_tipo: 'armazem', destino_id: '1' } })).st, 403);
+  permissoes.editar = true;
+  r = await chamar('POST /romaneios/:id/destino', { params: { id: rc.id }, body: { destino_tipo: 'armazem', destino_id: '1', motivo: 'Destino trocado' } });
+  assert.equal(r.out.romaneio.destino, 'Armazém A');
+  let folha = (await chamar('GET /romaneios/:id/imprimir', { params: { id: rc.id } })).out;
   assert.match(String(folha), /Destino · armazém/);
+
+  // contrato ainda não liberado: a pesagem de saída é salva sem destino ("a definir" na folha); quem pesa define depois
+  const rc2 = (await chamar('POST /romaneios', { body: { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: CPF, motorista_cnh: '12345678901',
+    placa: 'ABC1234', peso_inicial: '16000' } })).out.romaneio;
+  r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc2.id }, body: { peso: '47000' } });
+  assert.deepEqual([r.st, r.out.romaneio.pesos.completo, r.out.romaneio.destino_id], [200, true, null]);
+  folha = (await chamar('GET /romaneios/:id/imprimir', { params: { id: rc2.id } })).out;
+  assert.match(String(folha), /<b>Destino<\/b><span>a definir<\/span>/);
+  await repoPortal.salvarContratoLiberado(51, true, { nome: 'Comercial' });
+  permissoes.editar = false;
+  r = await chamar('POST /romaneios/:id/destino', { params: { id: rc2.id }, body: { destino_tipo: 'contrato', destino_id: '51' } });
+  assert.equal(r.out.romaneio.destino, 'CT-2 · CLIENTE Y');
+  permissoes.editar = true;
+  det = (await chamar('GET /romaneios/:id', { params: { id: rc2.id } })).out;
+  assert.ok(det.historico.some((h) => h.motivo === 'Destino definido depois da pesagem de saída'));
 });

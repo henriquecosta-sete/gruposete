@@ -55,7 +55,7 @@ function modeloRomaneio(r, docs = [], pesagens = []) {
     origem: [{ rotulo: 'Safra', valor: r.safra }, { rotulo: 'Cultura', valor: r.cultura },
       ...(ps.completo
         ? [{ rotulo: 'Talhão', valor: R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao) }, { rotulo: 'Variedade', valor: apontado ? r.variedade_efetiva || r.variedade : r.variedade },
-          ...(r.destino ? [{ rotulo: r.destino_tipo === 'contrato' ? 'Destino · contrato' : 'Destino · armazém', valor: r.destino, larg: 4 }] : []),
+          { rotulo: r.destino ? (r.destino_tipo === 'contrato' ? 'Destino · contrato' : 'Destino · armazém') : 'Destino', valor: r.destino || 'a definir', larg: 4 },
           ...(r.observacao ? [{ rotulo: 'Observação', valor: r.observacao, larg: 4 }] : [])]
         : [{ rotulo: 'Talhão previsto', valor: r.talhao }, { rotulo: 'Variedade', valor: r.variedade }])],
     campo: ps.completo ? null : { nao: apontado && !mudou, sim: mudou, talhao: mudou ? r.talhao_efetivo : '', variedade: mudou ? r.variedade_efetiva || r.variedade : '', observacao: r.observacao || '' },
@@ -88,7 +88,7 @@ ${r.situacao === 'cancelado' ? `<div class="canc">CANCELADO em ${esc(quando(r.ca
 ${campo('Placa', r.placa_fmt)}${campo('Marca / modelo', r.veiculo_marca_modelo)}${campo('Ano · cor', veiculoExtra)}${campo('Transportadora', r.transportadora)}</div>
 <h2>Origem do carregamento</h2><div class="g">${campo('Safra', r.safra)}${campo('Cultura', r.cultura)}${ps.completo
   // com as 2 pesagens o carregamento está confirmado: o talhão e a variedade já são os carregados (se mudou, o atualizado)
-  ? `${campo('Talhão', R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao))}${campo('Variedade', apontado ? r.variedade_efetiva || r.variedade : r.variedade)}${r.destino ? campo(r.destino_tipo === 'contrato' ? 'Destino · contrato' : 'Destino · armazém', r.destino, 4) : ''}${r.observacao ? campo('Observação', r.observacao, 4) : ''}`
+  ? `${campo('Talhão', R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao))}${campo('Variedade', apontado ? r.variedade_efetiva || r.variedade : r.variedade)}${campo(r.destino ? (r.destino_tipo === 'contrato' ? 'Destino · contrato' : 'Destino · armazém') : 'Destino', r.destino || 'a definir', 4)}${r.observacao ? campo('Observação', r.observacao, 4) : ''}`
   : `${campo('Talhão previsto', r.talhao)}${campo('Variedade', r.variedade)}`}</div>
 ${ps.completo ? ''
   : `<h2>Preenchimento no campo</h2><div class="pergunta">Teve mudança de talhão ou de variedade? &nbsp; ${marca(!mudou)} Não &nbsp; ${marca(mudou)} Sim</div>
@@ -399,15 +399,28 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     if (!pesadoEm) return res.status(400).json({ error: 'Data/hora da pesagem inválida.' });
     if (ativas.some((p) => Number(p.peso) === peso)) return res.status(400).json({ error: 'Esse peso é igual ao da outra pesagem: confira o ticket.' });
     // a pesagem de saída (a 2ª) leva o destino da carga
+    // sem destino (ex.: o contrato ainda não foi liberado) a pesagem é salva e o romaneio fica "aguarda destino"
     let destino = null;
-    if (ativas.length === 1) {
-      destino = await resolverDestino(String(req.body?.destino_tipo || ''), req.body?.destino_id, r.fazenda_id);
+    if (ativas.length === 1 && req.body?.destino_tipo && !r.destino_id) {
+      destino = await resolverDestino(String(req.body.destino_tipo), req.body?.destino_id, r.fazenda_id);
       if (destino.erro) return res.status(400).json({ error: destino.erro });
     }
     await repo.registrarPesagem(r.id, { peso, ticket: String(req.body?.ticket || '').trim().slice(0, 60), pesado_em: pesadoEm }, usuario(req));
     if (destino) await repo.alterar(r.id, destino, usuario(req), 'Destino escolhido na pesagem de saída');
     const pesagens = await repo.pesagensDe(r.id);
     res.json({ romaneio: paraTela(r, pesagens) });
+  }));
+
+  // o destino depois da pesagem de saída: definir o pendente (quem pesa) ou trocar o que já tem (quem edita; fica no histórico)
+  router.post('/romaneios/:id/destino', exigir('incluir', async (req, res) => {
+    const r = await repo.obter(String(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Romaneio não encontrado.' });
+    if (r.situacao === 'cancelado') return res.status(400).json({ error: 'Romaneio cancelado não muda.' });
+    if (r.destino_id && !(await podeRomaneio(req.sscropUsuario, 'editar'))) return res.status(403).json({ error: 'Trocar o destino já salvo é com quem pode editar o romaneio.' });
+    const d = await resolverDestino(String(req.body?.destino_tipo || ''), req.body?.destino_id, r.fazenda_id);
+    if (d.erro) return res.status(400).json({ error: d.erro });
+    await repo.alterar(r.id, d, usuario(req), r.destino_id ? String(req.body?.motivo || 'Destino trocado').slice(0, 500) : 'Destino definido depois da pesagem de saída');
+    res.json({ romaneio: paraTela(await repo.obter(r.id), await repo.pesagensDe(r.id)) });
   }));
 
   router.post('/romaneios/:id/pesagens/:pesagem/remover', exigir('editar', async (req, res) => {
