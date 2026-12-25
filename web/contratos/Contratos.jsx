@@ -113,6 +113,14 @@ function ContratosVenda({ abas }) {
   const alternarProduto = (produto) => setSel((a) => ({ ...a, produto: a.produto === produto ? '' : produto }));
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
+  // liberado para entrega: o romaneio, na pesagem de saída, lista só esses contratos como destino
+  const liberar = async (c, liberado) => {
+    setDados((d) => ({ ...d, contratos: d.contratos.map((x) => (x.id === c.id ? { ...x, liberado_entrega: liberado } : x)) }));
+    try { await pedir('/contratos/liberado', { method: 'POST', body: JSON.stringify({ contrato_id: c.id, liberado }) }); } catch (e) {
+      setErro(e.message);
+      setDados((d) => ({ ...d, contratos: d.contratos.map((x) => (x.id === c.id ? { ...x, liberado_entrega: !liberado } : x)) }));
+    }
+  };
 
   // Padrão: contratos ativos da safra atual, da fazenda padrão e do produto da cultura plantada.
   useEffect(() => {
@@ -333,6 +341,7 @@ function ContratosVenda({ abas }) {
               <th style={{ ...s.th, ...s.num }}>Valor</th>
               <th style={{ ...s.th, ...s.num }}>Preço</th>
               <th style={s.th}>Recebimento</th>
+              <th style={{ ...s.th, textAlign: 'center' }} title="Marcado: o contrato aparece como destino no romaneio, na pesagem de saída">Liberado para entrega</th>
             </tr>
           </thead>
           <tbody>
@@ -419,10 +428,19 @@ function ContratosVenda({ abas }) {
                     <div style={{ ...s.aviso, marginTop: 4, color: COR.verdeForte, fontWeight: 600, whiteSpace: 'nowrap' }}>resumo financeiro ›</div>
                   </button>
                 </td>
+                <td style={{ ...s.td, textAlign: 'center', verticalAlign: 'middle' }}>
+                  {c.finalizado ? <span style={s.aviso}>–</span> : (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: c.liberado_entrega ? COR.verdeForte : COR.suave }}
+                      title="O romaneio lista este contrato como destino na pesagem de saída">
+                      <input type="checkbox" checked={Boolean(c.liberado_entrega)} onChange={(e) => liberar(c, e.target.checked)} style={{ width: 18, height: 18 }} />
+                      {c.liberado_entrega ? 'liberado' : 'não'}
+                    </label>
+                  )}
+                </td>
               </tr>
             ))}
             {dados && dados.contratos.length === 0 && (
-              <tr><td style={s.td} colSpan={12}>Nenhum contrato para os filtros escolhidos. Se a base estiver vazia, rode a sincronização.</td></tr>
+              <tr><td style={s.td} colSpan={13}>Nenhum contrato para os filtros escolhidos. Se a base estiver vazia, rode a sincronização.</td></tr>
             )}
           </tbody>
         </table>

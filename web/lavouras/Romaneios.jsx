@@ -501,7 +501,36 @@ function Chegadas({ chegadas, pode, aoEmitir, aoMudar }) {
   );
 }
 
-const NOMES_CAMPO = { transportadora_id: 'transportadora (id)', transportadora: 'transportadora', motorista_nome: 'nome do motorista', motorista_cpf: 'CPF', motorista_cnh: 'CNH', motorista_cnh_categoria: 'categoria da CNH', placa: 'placa',
+/** Destino da carga (na pesagem de saída): armazém da fazenda ou contrato liberado para entrega. */
+function EscolhaDestino({ destinos, valor, aoMudar, salvo }) {
+  if (!destinos) return <div style={s.aviso}>Carregando os destinos…</div>;
+  const lista = valor.tipo === 'contrato' ? destinos.contratos : destinos.armazens;
+  // o salvo continua na lista mesmo se saiu (contrato deixou de estar liberado)
+  const comSalvo = salvo?.destino_id && salvo.destino_tipo === valor.tipo && !lista.some((x) => x.id === String(salvo.destino_id))
+    ? [{ id: String(salvo.destino_id), nome: `${salvo.destino} (salvo)` }, ...lista] : lista;
+  return (
+    <div style={{ flex: '1 1 100%' }}>
+      <div style={{ ...rotuloCampo, marginBottom: 6 }}>Destino da carga</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+        {[['armazem', 'Armazém'], ['contrato', 'Contrato']].map(([k, rot]) => (
+          <button key={k} type="button" onClick={() => aoMudar({ tipo: k, id: '' })} style={{ ...(valor.tipo === k ? s.botao : s.botaoSec), minWidth: 140 }}>{valor.tipo === k ? '● ' : '○ '}{rot}</button>
+        ))}
+      </div>
+      {valor.tipo && (
+        <>
+          <select style={{ ...s.lista, width: '100%', maxWidth: 520 }} value={valor.id} onChange={(e) => aoMudar({ ...valor, id: e.target.value })}>
+            <option value="">{valor.tipo === 'contrato' ? 'Escolha o contrato…' : 'Escolha o armazém…'}</option>
+            {comSalvo.map((x) => <option key={x.id} value={x.id}>{x.nome}{x.produto ? ` · ${x.produto}` : ''}{x.safra ? ` · ${x.safra}` : ''}{x.proprio === false ? ' (de terceiro)' : ''}</option>)}
+          </select>
+          {valor.tipo === 'contrato' && !destinos.contratos.length && <div style={{ fontSize: 12.5, color: AMBAR, marginTop: 6 }}>Nenhum contrato liberado para entrega. Marque "Liberado para entrega" no contrato, na tela Contratos.</div>}
+          {valor.tipo === 'armazem' && !destinos.armazens_da_fazenda && destinos.armazens.length > 0 && <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 6 }}>Nenhum armazém vinculado a esta fazenda: a lista mostra todos. Para mostrar só os da fazenda, vincule em Auditoria › Pontos de estoque × fazenda.</div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+const NOMES_CAMPO = { destino_tipo: 'tipo do destino', destino_id: 'destino (id)', destino: 'destino', transportadora_id: 'transportadora (id)', transportadora: 'transportadora', motorista_nome: 'nome do motorista', motorista_cpf: 'CPF', motorista_cnh: 'CNH', motorista_cnh_categoria: 'categoria da CNH', placa: 'placa',
   veiculo_marca_modelo: 'marca/modelo', talhao_efetivo_id: 'talhão efetivo (id)', talhao_efetivo: 'talhão efetivo', variedade_efetiva: 'variedade efetiva', observacao: 'observação' };
 const ACOES = { emitido: 'Emitiu', alterado: 'Alterou', cancelado: 'Cancelou', impresso: 'Abriu a folha para imprimir', pdf: 'Baixou o PDF', pesagem: 'Registrou pesagem', pesagem_removida: 'Removeu pesagem',
   documento_removido: 'Removeu foto', documento_anexado: 'Anexou foto' };
@@ -525,8 +554,11 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
   useEffect(() => { if (corrigir && !transps.length) pedir('/romaneios/transportadoras').then((t) => setTransps(t.transportadoras)).catch(() => {}); }, [Boolean(corrigir)]);
   const [ok, setOk] = useState('');
   const [nova, setNova] = useState({ peso: '', ticket: '', pesado_em: agoraLocal() });
+  const [destino, setDestino] = useState({ tipo: '', id: '' });
+  const [destinos, setDestinos] = useState(null);
   const carregar = () => pedir(`/romaneios/${id}`).then((r) => {
     setX(r);
+    setDestino({ tipo: r.romaneio.destino_tipo || '', id: r.romaneio.destino_id ? String(r.romaneio.destino_id) : '' });
     // a 2ª pesagem é do mesmo ticket da 1ª: já vem preenchido
     if (r.pesagens.length === 1) setNova((n) => ({ ...n, ticket: n.ticket || r.pesagens[0].ticket || '' }));
     const m = r.romaneio;
@@ -539,6 +571,11 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
     if (!r || !opcoes.pode.editar || r.situacao === 'cancelado') return;
     pedir(`/romaneios/talhoes?fazenda_id=${r.fazenda_id}&safra_id=${r.safra_id}`).then((t) => setTalhoes(t.talhoes)).catch(() => {});
   }, [r?.id]);
+  // os destinos (armazéns da fazenda e contratos liberados): para a pesagem de saída e para trocar o destino depois
+  useEffect(() => {
+    if (!r || r.situacao === 'cancelado' || destinos) return;
+    if (x.pesagens.length >= 1) pedir(`/romaneios/destinos?fazenda_id=${r.fazenda_id}`).then(setDestinos).catch(() => setDestinos({ armazens: [], contratos: [], armazens_da_fazenda: false }));
+  }, [r?.id, x?.pesagens.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const enviar = async (caminho, corpo, msg) => {
     setErro(''); setOk('');
     try { await postar(caminho, corpo); setOk(msg); setCorrigir(null); await carregar(); aoMudar(); return true; } catch (e) { setErro(e.message); return false; }
@@ -553,20 +590,29 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
     apontamento: opcoes.pode.editar && !cancelado && efetivo.mudou !== '' && (efetivo.mudou !== salvoMudou
       || (efetivo.mudou === 'sim' && (String(efetivo.talhao_efetivo_id) !== String(r.talhao_efetivo_id) || variedadeSim !== (r.variedade_efetiva || '')))),
     observacao: opcoes.pode.editar && !cancelado && efetivo.observacao.trim() !== (r.observacao || ''),
+    // trocar o destino depois das 2 pesagens
+    destino: opcoes.pode.editar && !cancelado && r.pesos?.completo && Boolean(destino.id) && (destino.tipo !== (r.destino_tipo || '') || destino.id !== String(r.destino_id || '')),
   };
+  const saida = x.pesagens.length === 1; // a próxima pesagem é a de saída: leva o destino
   const errosSalvar = [
     pend.pesagem && !pesoOk(nova.peso) && 'peso em kg, entre 500 e 99.999',
     pend.pesagem && !localParaIso(nova.pesado_em) && 'data e hora da pesagem',
+    pend.pesagem && saida && !(destino.tipo && destino.id) && 'o destino da carga (armazém ou contrato)',
     pend.apontamento && efetivo.mudou === 'sim' && String(efetivo.talhao_efetivo_id) === String(r.talhao_id) && !variedadeSim && 'no "Sim", escolha o talhão ou a variedade carregada',
   ].filter(Boolean);
-  const algo = pend.pesagem || pend.apontamento || pend.observacao;
+  const algo = pend.pesagem || pend.apontamento || pend.observacao || pend.destino;
   const salvarTudo = async () => {
     setErro(''); setOk('');
     const feitos = [];
     try {
       if (pend.pesagem) {
-        await postar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em) });
-        feitos.push('pesagem'); setNova({ peso: '', ticket: nova.ticket, pesado_em: agoraLocal() });
+        await postar(`/romaneios/${r.id}/pesagens`, { peso: soDigitos(nova.peso), ticket: nova.ticket, pesado_em: localParaIso(nova.pesado_em),
+          ...(saida ? { destino_tipo: destino.tipo, destino_id: destino.id } : {}) });
+        feitos.push(saida ? 'pesagem de saída e destino' : 'pesagem'); setNova({ peso: '', ticket: nova.ticket, pesado_em: agoraLocal() });
+      }
+      if (pend.destino) {
+        await postar(`/romaneios/${r.id}/alterar`, { destino_tipo: destino.tipo, destino_id: destino.id, motivo: 'Destino trocado' });
+        feitos.push('destino');
       }
       if (pend.apontamento || pend.observacao) {
         const corpo = pend.observacao ? { observacao: efetivo.observacao } : {};
@@ -596,6 +642,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
           {linha('Placa', r.placa_fmt)}{linha('Marca / modelo', r.veiculo_marca_modelo)}{linha('Transportadora', r.transportadora)}{linha('Safra', r.safra)}
           {linha('Talhão previsto', r.talhao)}{linha('Variedade', r.variedade)}{linha('Cultura', r.cultura)}
           {linha('Talhão efetivo', r.talhao_efetivo)}{linha('Variedade efetiva', r.variedade_efetiva)}{linha('Observação', r.observacao)}
+          {linha('Destino', r.destino ? `${r.destino_tipo === 'contrato' ? 'Contrato' : 'Armazém'}: ${r.destino}` : null)}
         </div>
         {x.documentos.length > 0 && (
           <div style={{ display: 'flex', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
@@ -658,6 +705,12 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
             <Campo rotulo={x.pesagens.length ? 'Peso da 2ª pesagem (kg)' : 'Peso da pesagem inicial (kg)'} valor={nova.peso} aoMudar={(v) => setNova((n) => ({ ...n, peso: pesoDigitado(v) }))} inputMode="numeric" autoComplete="off" />
             <Campo rotulo="Nº do ticket da balança" valor={nova.ticket} aoMudar={(v) => setNova((n) => ({ ...n, ticket: v }))} autoComplete="off" />
             <Campo rotulo="Data e hora" type="datetime-local" valor={nova.pesado_em} aoMudar={(v) => setNova((n) => ({ ...n, pesado_em: v }))} />
+            {saida && <EscolhaDestino destinos={destinos} valor={destino} aoMudar={setDestino} salvo={r} />}
+          </div>
+        )}
+        {r.pesos?.completo && opcoes.pode.editar && !cancelado && (
+          <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${COR.linha}` }}>
+            <EscolhaDestino destinos={destinos} valor={destino} aoMudar={setDestino} salvo={r} />
           </div>
         )}
       </section>
@@ -723,7 +776,7 @@ function Detalhe({ id, opcoes, aoVoltar, aoMudar }) {
         <section style={{ ...secao, position: 'sticky', bottom: 8, zIndex: 2, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', boxShadow: algo ? '0 4px 18px rgba(0,0,0,.12)' : undefined }}>
           <button type="button" style={{ ...s.botao, padding: '13px 26px', fontSize: 15 }} disabled={!algo || errosSalvar.length > 0} onClick={salvarTudo}>Salvar</button>
           <span style={{ fontSize: 13, color: errosSalvar.length ? COR.vermelho : !algo && ok ? COR.verdeForte : COR.suave, fontWeight: !algo && ok ? 700 : 400 }}>
-            {errosSalvar.length ? `Falta: ${errosSalvar.join('; ')}.` : algo ? `Vai salvar: ${[pend.pesagem && (x.pesagens.length ? '2ª pesagem' : 'pesagem'), pend.apontamento && 'apontamento do campo', pend.observacao && 'observação'].filter(Boolean).join(', ')}.` : ok || 'Nada para salvar.'}
+            {errosSalvar.length ? `Falta: ${errosSalvar.join('; ')}.` : algo ? `Vai salvar: ${[pend.pesagem && (saida ? 'pesagem de saída e destino' : x.pesagens.length ? '2ª pesagem' : 'pesagem'), pend.destino && 'destino', pend.apontamento && 'apontamento do campo', pend.observacao && 'observação'].filter(Boolean).join(', ')}.` : ok || 'Nada para salvar.'}
           </span>
         </section>
       )}

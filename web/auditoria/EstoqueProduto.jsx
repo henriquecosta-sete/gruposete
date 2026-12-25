@@ -83,7 +83,8 @@ function PontosFazenda({ aoSalvar, aoFechar }) {
     pedir('/auditoria/estoque/pontos', { method: 'POST', body: JSON.stringify({ pontos: d.pontos.map((p) => ({ id: p.id, fazenda_id: mapa[p.id] || null })) }) })
       .then((x) => { setOk(`Salvo: ${x.vinculados} ponto(s) vinculado(s).`); aoSalvar(); }).catch((e) => setErro(e.message)).finally(() => setSalvando(false));
   };
-  const grupos = [['I', 'Insumos'], ['F', 'Combustíveis']];
+  // P: armazéns (produção); o romaneio lista, no destino da carga, os armazéns da fazenda
+  const grupos = [['I', 'Insumos'], ['F', 'Combustíveis'], ['P', 'Armazéns (produção) · destino do romaneio']];
   return (
     <section style={s.painel}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>

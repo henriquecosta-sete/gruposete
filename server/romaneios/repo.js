@@ -100,6 +100,21 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
   /** O motorista do último romaneio (não cancelado) desse caminhão: na chegada, o celular sugere ele. */
   const ultimoMotoristaDaPlaca = (placa) => um(`SELECT motorista_nome, motorista_cpf, motorista_cnh, motorista_cnh_categoria, emitido_em FROM lav_romaneios
     WHERE placa = ? AND situacao <> 'cancelado' ORDER BY emitido_em DESC LIMIT 1`, [placa]);
+  // --- destino da carga (na pesagem de saída)
+  /** Armazéns: pontos de estoque de produção (P) da SSCrop; os vinculados à fazenda (Auditoria › Pontos × fazenda), ou todos se nenhum estiver. */
+  async function armazens(fazendaId) {
+    const pontos = await q("SELECT id, nome, proprio FROM sscrop_pontos_estoque WHERE excluido_em IS NULL AND ativo = 1 AND UPPER(usado_em) = 'P' ORDER BY nome");
+    const [cfg] = await q("SELECT valor FROM sup_config WHERE chave = 'auditoria_pontos_fazenda'");
+    let mapa = {};
+    try { mapa = JSON.parse(cfg?.valor || '{}') || {}; } catch { mapa = {}; }
+    const lista = pontos.map((p) => ({ id: String(p.id), nome: p.nome, proprio: Number(p.proprio) !== 0, fazenda_id: mapa[String(p.id)] ? String(mapa[String(p.id)]) : null }));
+    const daFazenda = lista.filter((p) => fazendaId != null && p.fazenda_id === String(fazendaId));
+    return { armazens: daFazenda.length ? daFazenda : lista, da_fazenda: daFazenda.length > 0 };
+  }
+  /** Contratos de venda liberados para entrega (Contratos › flag) e não finalizados. */
+  const contratosLiberados = () => q(`SELECT c.id, c.documento, c.cliente, c.produto, c.safra, c.fazenda FROM sscrop_contratos_venda c
+    JOIN sscrop_contratos_entrega e ON e.contrato_id = c.id WHERE e.liberado = 1 AND c.excluido_em IS NULL AND c.finalizado = 0 ORDER BY c.cliente, c.documento`);
+
   const chegada = (id) => um('SELECT * FROM lav_romaneio_chegadas WHERE id = ?', [id]);
   /** As que aguardam o romaneio, com o que foi lido de cada foto (a mais antiga primeiro: é a fila da balança). */
   async function chegadasAguardando() {
@@ -288,7 +303,7 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
   }
 
   return { transportadoras, transportadora, salvarTransportadora, caminhoes, caminhao, caminhaoDaPlaca, salvarCaminhao, cadastrarCaminhoesDosRomaneios, vincularRomaneiosDoCaminhao,
-    criarChegada, chegada, chegadasAguardando, ultimoMotoristaDaPlaca, fecharChegada,
+    criarChegada, chegada, chegadasAguardando, ultimoMotoristaDaPlaca, armazens, contratosLiberados, fecharChegada,
     fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe,
     pesagensDe, pesagensDeVarios, registrarPesagem, pesagem, removerPesagem, removerDocumento, anexarDocumento };
 }

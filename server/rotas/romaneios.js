@@ -55,6 +55,7 @@ function modeloRomaneio(r, docs = [], pesagens = []) {
     origem: [{ rotulo: 'Safra', valor: r.safra }, { rotulo: 'Cultura', valor: r.cultura },
       ...(ps.completo
         ? [{ rotulo: 'Talhão', valor: R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao) }, { rotulo: 'Variedade', valor: apontado ? r.variedade_efetiva || r.variedade : r.variedade },
+          ...(r.destino ? [{ rotulo: r.destino_tipo === 'contrato' ? 'Destino · contrato' : 'Destino · armazém', valor: r.destino, larg: 4 }] : []),
           ...(r.observacao ? [{ rotulo: 'Observação', valor: r.observacao, larg: 4 }] : [])]
         : [{ rotulo: 'Talhão previsto', valor: r.talhao }, { rotulo: 'Variedade', valor: r.variedade }])],
     campo: ps.completo ? null : { nao: apontado && !mudou, sim: mudou, talhao: mudou ? r.talhao_efetivo : '', variedade: mudou ? r.variedade_efetiva || r.variedade : '', observacao: r.observacao || '' },
@@ -87,7 +88,7 @@ ${r.situacao === 'cancelado' ? `<div class="canc">CANCELADO em ${esc(quando(r.ca
 ${campo('Placa', r.placa_fmt)}${campo('Marca / modelo', r.veiculo_marca_modelo)}${campo('Ano · cor', veiculoExtra)}${campo('Transportadora', r.transportadora)}</div>
 <h2>Origem do carregamento</h2><div class="g">${campo('Safra', r.safra)}${campo('Cultura', r.cultura)}${ps.completo
   // com as 2 pesagens o carregamento está confirmado: o talhão e a variedade já são os carregados (se mudou, o atualizado)
-  ? `${campo('Talhão', R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao))}${campo('Variedade', apontado ? r.variedade_efetiva || r.variedade : r.variedade)}${r.observacao ? campo('Observação', r.observacao, 4) : ''}`
+  ? `${campo('Talhão', R.talhaoCurto(apontado ? r.talhao_efetivo : r.talhao))}${campo('Variedade', apontado ? r.variedade_efetiva || r.variedade : r.variedade)}${r.destino ? campo(r.destino_tipo === 'contrato' ? 'Destino · contrato' : 'Destino · armazém', r.destino, 4) : ''}${r.observacao ? campo('Observação', r.observacao, 4) : ''}`
   : `${campo('Talhão previsto', r.talhao)}${campo('Variedade', r.variedade)}`}</div>
 ${ps.completo ? ''
   : `<h2>Preenchimento no campo</h2><div class="pergunta">Teve mudança de talhão ou de variedade? &nbsp; ${marca(!mudou)} Não &nbsp; ${marca(mudou)} Sim</div>
@@ -226,6 +227,26 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     res.type(d.mime).send(Buffer.from(d.conteudo, 'base64'));
   }));
 
+  // destino da carga, escolhido na pesagem de saída: armazém da fazenda ou contrato liberado para entrega
+  const nomeContrato = (c) => [c.documento, c.cliente].filter(Boolean).join(' · ') || `Contrato ${c.id}`;
+  async function resolverDestino(tipo, id, fazendaId) {
+    if (tipo === 'armazem') {
+      const a = (await repo.armazens(fazendaId)).armazens.find((x) => x.id === String(id));
+      return a ? { destino_tipo: 'armazem', destino_id: a.id, destino: a.nome } : { erro: 'Escolha um armazém da lista.' };
+    }
+    if (tipo === 'contrato') {
+      const c = (await repo.contratosLiberados()).find((x) => String(x.id) === String(id));
+      return c ? { destino_tipo: 'contrato', destino_id: String(c.id), destino: nomeContrato(c) } : { erro: 'Esse contrato não está liberado para entrega.' };
+    }
+    return { erro: 'Escolha o destino da carga: armazém ou contrato.' };
+  }
+  router.get('/romaneios/destinos', exigir('ver', async (req, res) => {
+    const [a, cs] = await Promise.all([repo.armazens(req.query.fazenda_id ? String(req.query.fazenda_id) : null), repo.contratosLiberados()]);
+    // só o que a balança precisa para escolher: nada de valor ou preço do contrato
+    res.json({ armazens: a.armazens.map(({ id, nome, proprio }) => ({ id, nome, proprio })), armazens_da_fazenda: a.da_fazenda,
+      contratos: cs.map((c) => ({ id: String(c.id), nome: nomeContrato(c), produto: c.produto, safra: c.safra, fazenda: c.fazenda })) });
+  }));
+
   // chegada pelo celular: quem está na balança só tira as 2 fotos e envia; o romaneio é emitido no computador
   const lido = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
   const chegadaParaTela = (c) => ({ id: c.id, enviado_em: c.enviado_em, enviado_por_nome: c.enviado_por_nome, placa: c.placa, placa_fmt: c.placa ? R.placaFmt(c.placa) : null,
@@ -332,6 +353,11 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     }
     if ('variedade_efetiva' in b) campos.variedade_efetiva = String(b.variedade_efetiva || '').trim().slice(0, 255) || null;
     if ('observacao' in b) campos.observacao = String(b.observacao || '').trim().slice(0, 2000) || null;
+    if ('destino_tipo' in b) {
+      const d = await resolverDestino(String(b.destino_tipo || ''), b.destino_id, r.fazenda_id);
+      if (d.erro) return res.status(400).json({ error: d.erro });
+      Object.assign(campos, d);
+    }
     if ('transportadora_id' in b) {
       const tr = b.transportadora_id ? await repo.transportadora(String(b.transportadora_id)) : null;
       if (b.transportadora_id && !tr) return res.status(400).json({ error: 'Transportadora não encontrada.' });
@@ -372,7 +398,14 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     if (!peso) return res.status(400).json({ error: 'Peso inválido (em kg, entre 500 e 99.999).' });
     if (!pesadoEm) return res.status(400).json({ error: 'Data/hora da pesagem inválida.' });
     if (ativas.some((p) => Number(p.peso) === peso)) return res.status(400).json({ error: 'Esse peso é igual ao da outra pesagem: confira o ticket.' });
+    // a pesagem de saída (a 2ª) leva o destino da carga
+    let destino = null;
+    if (ativas.length === 1) {
+      destino = await resolverDestino(String(req.body?.destino_tipo || ''), req.body?.destino_id, r.fazenda_id);
+      if (destino.erro) return res.status(400).json({ error: destino.erro });
+    }
     await repo.registrarPesagem(r.id, { peso, ticket: String(req.body?.ticket || '').trim().slice(0, 60), pesado_em: pesadoEm }, usuario(req));
+    if (destino) await repo.alterar(r.id, destino, usuario(req), 'Destino escolhido na pesagem de saída');
     const pesagens = await repo.pesagensDe(r.id);
     res.json({ romaneio: paraTela(r, pesagens) });
   }));

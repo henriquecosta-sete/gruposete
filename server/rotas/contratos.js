@@ -59,7 +59,17 @@ function rotasContratos(router, { repo, cfg, classificar, rota, podeVerContratos
       corretora: String(corretora || '').trim().slice(0, 255),
     };
     const linhas = filtrarContratos(compensarEntregas(await repo.contratosVenda()), filtros);
-    res.json(montarContratos(linhas, { pesoSaca: cfg.pesoSaca, pesoArroba: cfg.pesoArroba, senarPct: cfg.senarPct, cotacoes: await repo.cotacoesDolar() }));
+    const r = montarContratos(linhas, { pesoSaca: cfg.pesoSaca, pesoArroba: cfg.pesoArroba, senarPct: cfg.senarPct, cotacoes: await repo.cotacoesDolar() });
+    const liberados = await repo.contratosLiberados();
+    res.json({ ...r, contratos: r.contratos.map((c) => ({ ...c, liberado_entrega: liberados.has(Number(c.id)) })) });
+  }));
+
+  // { contrato_id, liberado }: liberado para entrega (o romaneio, na pesagem de saída, lista só os liberados)
+  router.post('/contratos/liberado', exigir(async (req, res) => {
+    const id = Number(req.body?.contrato_id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Contrato inválido.' });
+    await repo.salvarContratoLiberado(id, Boolean(req.body?.liberado), req.sscropUsuario);
+    res.json({ ok: true, liberado: Boolean(req.body?.liberado) });
   }));
 
   // ------------------------------------------------------------ gestão do algodão (server/algodao.js)

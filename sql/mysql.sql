@@ -588,6 +588,15 @@ CREATE TABLE IF NOT EXISTS sscrop_contratos_prazo (
   atualizado_por     VARCHAR(255)
 ) DEFAULT CHARSET = utf8mb4;
 
+-- Contratos: liberado para entrega (o romaneio, na pesagem de saída, lista só os contratos liberados como destino).
+-- Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_contratos_entrega (
+  contrato_id        BIGINT        PRIMARY KEY,
+  liberado           SMALLINT      NOT NULL DEFAULT 0,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+) DEFAULT CHARSET = utf8mb4;
+
 -- Gestão do algodão: cessão de crédito em linhas (cessionário e valor na moeda do contrato); a quantidade cedida é
 -- calculada na tela pelo preço líquido do contrato. Substitui sscrop_contratos_cessao (lida só se o contrato não tem linhas).
 CREATE TABLE IF NOT EXISTS sscrop_contratos_cessao_linhas (
@@ -1022,6 +1031,9 @@ CREATE TABLE IF NOT EXISTS lav_romaneios (
   veiculo_dados      TEXT,
   transportadora_id  VARCHAR(40),
   transportadora     VARCHAR(255),
+  destino_tipo       VARCHAR(10),
+  destino_id         VARCHAR(40),
+  destino            VARCHAR(255),
   observacao         TEXT,
   situacao           VARCHAR(20)   NOT NULL,
   emitido_por        VARCHAR(40),

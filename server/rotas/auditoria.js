@@ -197,7 +197,7 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     res.json({
       pode_editar: Boolean(await podeClassificarAuditoria(req.sscropUsuario)),
       fazendas: fazendas.map((f) => ({ id: String(f.id), nome: f.nome })),
-      pontos: pontos.filter((p) => ['I', 'F'].includes(String(p.usado_em || '').toUpperCase()))
+      pontos: pontos.filter((p) => ['I', 'F', 'P'].includes(String(p.usado_em || '').toUpperCase()))
         .map((p) => ({ id: String(p.id), nome: p.nome, usado_em: String(p.usado_em).toUpperCase(), ativo: Number(p.ativo) !== 0, fazenda_id: mapa[String(p.id)] ? String(mapa[String(p.id)]) : null })),
     });
   }));

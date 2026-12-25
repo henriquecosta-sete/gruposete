@@ -582,6 +582,15 @@ CREATE TABLE IF NOT EXISTS sscrop_contratos_prazo (
   atualizado_por     VARCHAR(255)
 );
 
+-- Contratos: liberado para entrega (o romaneio, na pesagem de saída, lista só os contratos liberados como destino).
+-- Só no portal; a SSCrop não muda.
+CREATE TABLE IF NOT EXISTS sscrop_contratos_entrega (
+  contrato_id        BIGINT        PRIMARY KEY,
+  liberado           SMALLINT      NOT NULL DEFAULT 0,
+  atualizado_em      VARCHAR(30),
+  atualizado_por     VARCHAR(255)
+);
+
 -- Gestão do algodão: cessão de crédito em linhas (cessionário e valor na moeda do contrato); a quantidade cedida é
 -- calculada na tela pelo preço líquido do contrato. Substitui sscrop_contratos_cessao (lida só se o contrato não tem linhas).
 CREATE TABLE IF NOT EXISTS sscrop_contratos_cessao_linhas (
@@ -1191,6 +1200,10 @@ CREATE TABLE IF NOT EXISTS lav_caminhoes (
 CREATE UNIQUE INDEX IF NOT EXISTS lav_caminhoes_placa ON lav_caminhoes (placa);
 ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS transportadora_id VARCHAR(40);
 ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS transportadora VARCHAR(255);
+-- destino da carga, escolhido na pesagem de saída: armazem (ponto de estoque de produção da SSCrop) ou contrato (liberado para entrega)
+ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS destino_tipo VARCHAR(10);
+ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS destino_id VARCHAR(40);
+ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS destino VARCHAR(255);
 -- chegada pelo celular: a placa (do CRLV ou digitada) e o motorista (o último do caminhão ou o da CNH)
 ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS placa VARCHAR(8);
 ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS motorista_nome VARCHAR(255);

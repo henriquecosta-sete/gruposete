@@ -827,6 +827,14 @@ function criarRepo({ query, dialeto = 'postgres' }) {
   }
 
   /** Prazo do contrato (null ou tudo vazio: apaga). */
+  /** Contratos liberados para entrega (o romaneio lista só esses como destino): Set dos ids. */
+  async function contratosLiberados() {
+    return new Set((await q('SELECT contrato_id FROM sscrop_contratos_entrega WHERE liberado = 1')).map((x) => Number(x.contrato_id)));
+  }
+  async function salvarContratoLiberado(contratoId, liberado, usuario) {
+    await q(`INSERT INTO sscrop_contratos_entrega (contrato_id, liberado, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
+      ${upsertSql('contrato_id', ['liberado', 'atualizado_em', 'atualizado_por'])}`, [Number(contratoId), liberado ? 1 : 0, agoraISO(), quemDe(usuario)]);
+  }
   async function salvarContratoPrazo(contratoId, prazo, usuario) {
     const id = Number(contratoId);
     if (!prazo || (!prazo.de && !prazo.ate && !prazo.pagamento)) { await q('DELETE FROM sscrop_contratos_prazo WHERE contrato_id = ?', [id]); return; }
@@ -1137,7 +1145,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     deParaCompras, salvarDePara, fornecedoresNotasCompra, despesasDasNotas, tiposDespesa,
     financeiroVendasVazio, parcelasFinanceiro, safras, contasBancarias, reclassificarSafra, desfazerReclassificacao, marcarReclassAjustada,
     reclassificacoes, parcelasDosLancamentos, confirmarSafra, desfazerConfirmacao, desfazerPorAutor,
-    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoSimulador, salvarAlgodaoSimulador, graosSimulador, salvarGraosSimulador, algodaoDestinos, algodaoPlantios, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
+    algodaoCenarioFora, salvarAlgodaoCenario, algodaoTalhoesFora, salvarAlgodaoTalhoesIncluidos, algodaoTalhoesMes, salvarAlgodaoTalhoesMes, algodaoParametros, salvarAlgodaoParametros, algodaoSimulador, salvarAlgodaoSimulador, graosSimulador, salvarGraosSimulador, algodaoDestinos, algodaoPlantios, algodaoProdutividades, salvarAlgodaoProdutividade, contratosMes, salvarContratoMes, contratosValor, salvarContratoValor, contratosCessao, salvarContratoCessao, contratosPrazo, salvarContratoPrazo, contratosLiberados, salvarContratoLiberado, contratosFixacaoBrl, salvarContratoFixacaoBrl, algodaoIce, salvarAlgodaoIce, contratosPreco, salvarContratoPreco,
     desfazerContratosMes, contratosDistribuicao, salvarContratoDistribuicao, comprasFixadas, salvarCompraFixada, excluirCompraFixada,
   };
 }

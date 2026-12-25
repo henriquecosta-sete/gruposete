@@ -64,7 +64,8 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
   const query = async (sql, params = []) => (await db.query(sql, params)).rows;
-  await db.exec(`INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1), (2, 'FAZ B', 0);
+  await db.exec(`INSERT INTO sscrop_pontos_estoque (id, nome, usado_em, proprio, ativo) VALUES (1, 'Armazém A', 'P', 1, 1);
+    INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1), (2, 'FAZ B', 0);
     INSERT INTO sscrop_safras (id, nome, data_inicial, data_final) VALUES (10, '26/27', '2026-07-01', '2027-06-30');
     INSERT INTO sscrop_culturas (id, nome) VALUES (5, 'Soja');
     INSERT INTO sscrop_cultivos (id, fazenda_id, safra_id, cultura_id, apelido, ativo) VALUES (100, 1, 10, 5, 'Soja A', 1), (200, 2, 10, 5, 'Soja B', 1);
@@ -153,14 +154,14 @@ test('romaneios pela rota: emite com número por fazenda, variedade do plantio, 
   r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
   assert.deepEqual(r.out.pesagens.map((p) => [p.peso, p.ticket]), [[15320, 'T-881']]);
   assert.equal((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '15320' } })).st, 400); // igual à outra
-  r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '52.140', ticket: 'T-902' } });
+  r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { destino_tipo: 'armazem', destino_id: '1', peso: '52.140', ticket: 'T-902' } });
   assert.deepEqual(r.out.romaneio.pesos, { bruto: 52140, tara: 15320, liquido: 36820, sequencia: 'vazio_cheio', completo: true, pesagens: 2 });
   assert.equal((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '30000' } })).st, 400); // já tem duas
   r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
   const errada = r.out.pesagens[1];
   assert.equal((await chamar('POST /romaneios/:id/pesagens/:pesagem/remover', { params: { id: rc1.id, pesagem: errada.id }, body: {} })).st, 400); // sem motivo
   await chamar('POST /romaneios/:id/pesagens/:pesagem/remover', { params: { id: rc1.id, pesagem: errada.id }, body: { motivo: 'ticket trocado' } });
-  r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { peso: '51900' } });
+  r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc1.id }, body: { destino_tipo: 'armazem', destino_id: '1', peso: '51900' } });
   assert.equal(r.out.romaneio.pesos.liquido, 36580);
   assert.equal((await chamar('GET /romaneios', { query: { busca: 'xyz' } })).out.romaneios[0].pesos.liquido, 36580);
   r = await chamar('GET /romaneios/:id', { params: { id: rc1.id } });
@@ -218,7 +219,8 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
   const query = async (sql, params = []) => (await db.query(sql, params)).rows;
   // o plantio traz a cobertura (milheto) na mesma cultura: a variedade é a do nome do talhão
-  await db.exec(`INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1);
+  await db.exec(`INSERT INTO sscrop_pontos_estoque (id, nome, usado_em, proprio, ativo) VALUES (1, 'Armazém A', 'P', 1, 1);
+    INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1);
     INSERT INTO sscrop_safras (id, nome, data_inicial, data_final) VALUES (10, '26/27', '2026-07-01', '2027-06-30');
     INSERT INTO sscrop_culturas (id, nome) VALUES (5, 'Soja');
     INSERT INTO sscrop_cultivos (id, fazenda_id, safra_id, cultura_id, apelido, ativo) VALUES (100, 1, 10, 5, 'Soja A', 1);
@@ -277,7 +279,7 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   // apontamento "não mudou": o efetivo é o previsto; a folha sai com o Não marcado, 2 vias e as 3 assinaturas
   // com 1 pesagem só, a folha leva a pergunta para o campo marcar
   assert.match((await chamar('GET /romaneios/:id/imprimir', { params: { id: rc.id } })).out, /Teve mudança de talhão ou de variedade\?/);
-  await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '52000', ticket: '1224', pesado_em: new Date().toISOString() } });
+  await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { destino_tipo: 'armazem', destino_id: '1', peso: '52000', ticket: '1224', pesado_em: new Date().toISOString() } });
   r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc.id }, body: { talhao_efetivo_id: 1001, variedade_efetiva: '' } });
   assert.deepEqual([r.out.romaneio.talhao, r.out.romaneio.talhao_efetivo, r.out.romaneio.variedade_efetiva], ['Pivô 01', 'Pivô 01', null]);
   const folha = (await chamar('GET /romaneios/:id/imprimir', { params: { id: rc.id } })).out;
@@ -371,4 +373,61 @@ test('romaneios: chegada pelo celular (caminhão primeiro; último motorista ou 
   fila = (await chamar('GET /romaneios/chegadas')).out.chegadas;
   assert.equal(fila.length, 0);
   assert.equal((await db.query('SELECT id FROM lav_romaneio_documentos WHERE romaneio_id IS NULL')).rows.length, 0);
+});
+
+test('romaneios: destino na pesagem de saída (armazém da fazenda ou contrato liberado para entrega)', async () => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { rotasRomaneios } = require('../server/rotas/romaneios');
+  const { criarRepo } = require('../server/repo');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'sql', 'postgres.sql'), 'utf8'));
+  const query = async (sql, params = []) => (await db.query(sql, params)).rows;
+  await db.exec(`INSERT INTO sscrop_fazendas (id, nome, padrao) VALUES (1, 'FAZ A', 1), (2, 'FAZ B', 0);
+    INSERT INTO sscrop_safras (id, nome, data_inicial, data_final) VALUES (10, '26/27', '2026-07-01', '2027-06-30');
+    INSERT INTO sscrop_culturas (id, nome) VALUES (5, 'Soja');
+    INSERT INTO sscrop_cultivos (id, fazenda_id, safra_id, cultura_id, apelido, ativo) VALUES (100, 1, 10, 5, 'Soja A', 1);
+    INSERT INTO sscrop_talhoes (id, cultivo_id, nome, area) VALUES (1001, 100, 'Pivô 01 IPRO OLIMPO', 50);
+    INSERT INTO sscrop_pontos_estoque (id, nome, usado_em, proprio, ativo) VALUES (1, 'Armazém A', 'P', 1, 1), (2, 'Armazém B', 'P', 1, 1), (3, 'Diesel', 'F', 1, 1), (4, 'Terceiro', 'P', 0, 1);
+    INSERT INTO sscrop_contratos_venda (id, documento, cliente, produto, safra, finalizado) VALUES (50, 'CT-1', 'CLIENTE X', 'Soja', 'Safra 26/27', 0), (51, 'CT-2', 'CLIENTE Y', 'Soja', 'Safra 26/27', 0), (52, 'CT-3', 'CLIENTE Z', 'Soja', 'Safra 26/27', 1)`);
+  const repoPortal = criarRepo({ query, dialeto: 'postgres' });
+  const rotas = {};
+  const reg = (m) => (p, h) => { rotas[`${m} ${p}`] = h; };
+  rotasRomaneios({ get: reg('GET'), post: reg('POST') }, { query, dialeto: 'postgres', rota: (fn) => fn, podeRomaneio: () => true, iaConfigurada: () => false });
+  const chamar = async (nome, { params = {}, body = {}, query: qs = {} } = {}) => {
+    let st = 200; let out;
+    const res = { status(x) { st = x; return this; }, json(x) { out = x; return this; }, set() { return this; }, type() { return this; }, send(x) { out = x; return this; } };
+    await rotas[nome]({ params, body, query: qs, sscropUsuario: { id: 7, nome: 'Balança' } }, res);
+    return { st, out };
+  };
+  // sem vínculo: todos os armazéns (P); nenhum contrato liberado
+  let d = (await chamar('GET /romaneios/destinos', { query: { fazenda_id: '1' } })).out;
+  assert.deepEqual([d.armazens.map((a) => a.nome), d.armazens_da_fazenda, d.contratos.length], [['Armazém A', 'Armazém B', 'Terceiro'], false, 0]);
+  // vínculo ao ponto (Auditoria) e flag no contrato (Contratos); o finalizado não entra mesmo liberado
+  await db.query("INSERT INTO sup_config (chave, valor) VALUES ('auditoria_pontos_fazenda', $1)", [JSON.stringify({ 1: '1', 2: '2', 3: '1' })]);
+  await repoPortal.salvarContratoLiberado(50, true, { nome: 'Comercial' });
+  await repoPortal.salvarContratoLiberado(52, true, { nome: 'Comercial' });
+  await repoPortal.salvarContratoLiberado(51, true, { nome: 'Comercial' });
+  await repoPortal.salvarContratoLiberado(51, false, { nome: 'Comercial' });
+  assert.deepEqual([...(await repoPortal.contratosLiberados())].sort(), [50, 52]);
+  d = (await chamar('GET /romaneios/destinos', { query: { fazenda_id: '1' } })).out;
+  assert.deepEqual([d.armazens.map((a) => a.nome), d.armazens_da_fazenda, d.contratos.map((c) => c.nome)], [['Armazém A'], true, ['CT-1 · CLIENTE X']]);
+
+  const rc = (await chamar('POST /romaneios', { body: { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: CPF, motorista_cnh: '12345678901',
+    placa: 'ABC1234', peso_inicial: '15000' } })).out.romaneio;
+  // a 2ª pesagem (saída) exige o destino, da lista
+  assert.match((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000' } })).out.error, /destino/);
+  assert.match((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000', destino_tipo: 'armazem', destino_id: '2' } })).out.error, /armazém/);
+  assert.match((await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000', destino_tipo: 'contrato', destino_id: '51' } })).out.error, /liberado/);
+  let r = await chamar('POST /romaneios/:id/pesagens', { params: { id: rc.id }, body: { peso: '45000', destino_tipo: 'contrato', destino_id: '50' } });
+  assert.equal(r.st, 200);
+  let det = (await chamar('GET /romaneios/:id', { params: { id: rc.id } })).out;
+  assert.deepEqual([det.romaneio.destino_tipo, det.romaneio.destino_id, det.romaneio.destino], ['contrato', '50', 'CT-1 · CLIENTE X']);
+  assert.ok(det.historico.some((h) => h.motivo === 'Destino escolhido na pesagem de saída'));
+  // trocar depois (correção, no histórico) e a folha mostra o destino
+  r = await chamar('POST /romaneios/:id/alterar', { params: { id: rc.id }, body: { destino_tipo: 'armazem', destino_id: '1', motivo: 'Destino trocado' } });
+  assert.equal(r.st, 200);
+  det = (await chamar('GET /romaneios/:id', { params: { id: rc.id } })).out;
+  assert.equal(det.romaneio.destino, 'Armazém A');
+  const folha = (await chamar('GET /romaneios/:id/imprimir', { params: { id: rc.id } })).out;
+  assert.match(String(folha), /Destino · armazém/);
 });
