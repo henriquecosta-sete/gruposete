@@ -104,12 +104,17 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
   /** Armazéns: pontos de estoque de produção (P) da SSCrop; os vinculados à fazenda (Auditoria › Pontos × fazenda), ou todos se nenhum estiver. */
   async function armazens(fazendaId) {
     const pontos = await q("SELECT id, nome, proprio FROM sscrop_pontos_estoque WHERE excluido_em IS NULL AND ativo = 1 AND UPPER(usado_em) = 'P' ORDER BY nome");
-    const [cfg] = await q("SELECT valor FROM sup_config WHERE chave = 'auditoria_pontos_fazenda'");
-    let mapa = {};
-    try { mapa = JSON.parse(cfg?.valor || '{}') || {}; } catch { mapa = {}; }
-    const lista = pontos.map((p) => ({ id: String(p.id), nome: p.nome, proprio: Number(p.proprio) !== 0, fazenda_id: mapa[String(p.id)] ? String(mapa[String(p.id)]) : null }));
-    const daFazenda = lista.filter((p) => fazendaId != null && p.fazenda_id === String(fazendaId));
-    return { armazens: daFazenda.length ? daFazenda : lista, da_fazenda: daFazenda.length > 0 };
+    const cfg = async (chave) => { const [x] = await q('SELECT valor FROM sup_config WHERE chave = ?', [chave]); try { return JSON.parse(x?.valor || '{}') || {}; } catch { return {}; } };
+    const [mapa, tipos] = await Promise.all([cfg('auditoria_pontos_fazenda'), cfg('armazens_tipo')]);
+    // próprio ou de terceiro: o apontado no portal (Auditoria › Pontos × fazenda); sem ele, o da SSCrop
+    const lista = pontos.map((p) => ({ id: String(p.id), nome: p.nome, proprio: tipos[String(p.id)] ? tipos[String(p.id)] === 'proprio' : Number(p.proprio) !== 0,
+      fazenda_id: mapa[String(p.id)] ? String(mapa[String(p.id)]) : null }));
+    // da fazenda: os próprios vinculados a ela e os de terceiro (sem fazenda ou vinculados a ela); nenhum vinculado: todos
+    const f = fazendaId == null ? null : String(fazendaId);
+    const daFazenda = lista.filter((p) => p.fazenda_id === f);
+    if (!daFazenda.length) return { armazens: lista, da_fazenda: false };
+    const terceiros = lista.filter((p) => !p.proprio && !p.fazenda_id);
+    return { armazens: [...daFazenda, ...terceiros].sort((a, b) => Number(b.proprio) - Number(a.proprio) || a.nome.localeCompare(b.nome, 'pt-BR')), da_fazenda: true };
   }
   /** Contratos de venda liberados para entrega (Contratos › flag) e não finalizados. */
   const contratosLiberados = () => q(`SELECT c.id, c.documento, c.cliente, c.produto, c.safra, c.fazenda FROM sscrop_contratos_venda c

@@ -193,12 +193,14 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
   }));
   // pontos de estoque × fazenda: o vínculo que separa o estoque por fazenda (ver: quem vê a auditoria; mudar: quem classifica)
   router.get('/auditoria/estoque/pontos', exigir(async (req, res) => {
-    const [pontos, fazendas, mapa] = await Promise.all([repo.auditoriaPontosEstoque(), repo.auditoriaFazendas(), repo.auditoriaPontoFazenda()]);
+    const [pontos, fazendas, mapa, tipos] = await Promise.all([repo.auditoriaPontosEstoque(), repo.auditoriaFazendas(), repo.auditoriaPontoFazenda(), repo.armazensTipo()]);
     res.json({
       pode_editar: Boolean(await podeClassificarAuditoria(req.sscropUsuario)),
       fazendas: fazendas.map((f) => ({ id: String(f.id), nome: f.nome })),
       pontos: pontos.filter((p) => ['I', 'F', 'P'].includes(String(p.usado_em || '').toUpperCase()))
-        .map((p) => ({ id: String(p.id), nome: p.nome, usado_em: String(p.usado_em).toUpperCase(), ativo: Number(p.ativo) !== 0, fazenda_id: mapa[String(p.id)] ? String(mapa[String(p.id)]) : null })),
+        .map((p) => ({ id: String(p.id), nome: p.nome, usado_em: String(p.usado_em).toUpperCase(), ativo: Number(p.ativo) !== 0, fazenda_id: mapa[String(p.id)] ? String(mapa[String(p.id)]) : null,
+          // armazém: próprio ou de terceiro (o apontado no portal; sem ele, o da SSCrop)
+          ...(String(p.usado_em).toUpperCase() === 'P' ? { proprio: tipos[String(p.id)] ? tipos[String(p.id)] === 'proprio' : Number(p.proprio) !== 0 } : {}) })),
     });
   }));
   router.post('/auditoria/estoque/pontos', exigir(async (req, res) => {
@@ -209,14 +211,18 @@ function rotasAuditoria(router, { repo, api, rota, podeVerAuditoria, podeClassif
     const idsPontos = new Set(pontos.map((p) => String(p.id)));
     const idsFaz = new Set(fazendas.map((f) => String(f.id)));
     const mapa = {};
+    const tipos = {};
+    const armazens = new Set(pontos.filter((p) => String(p.usado_em || '').toUpperCase() === 'P').map((p) => String(p.id)));
     for (const x of lista) {
       const pt = String(x?.id ?? '');
       const f = x?.fazenda_id == null || x.fazenda_id === '' ? null : String(x.fazenda_id);
       if (!idsPontos.has(pt)) return res.status(400).json({ error: `Ponto de estoque ${pt} não encontrado.` });
       if (f && !idsFaz.has(f)) return res.status(400).json({ error: `Fazenda ${f} não encontrada.` });
       if (f) mapa[pt] = f;
+      if (armazens.has(pt) && typeof x?.proprio === 'boolean') tipos[pt] = x.proprio ? 'proprio' : 'terceiro';
     }
     await repo.salvarAuditoriaPontoFazenda(mapa);
+    if (Object.keys(tipos).length) await repo.salvarArmazensTipo(tipos);
     res.json({ ok: true, vinculados: Object.keys(mapa).length });
   }));
   // quem e quando lançou um movimento na SSCrop (a pedido, linha a linha: buscar de todos deixaria a consulta lenta)

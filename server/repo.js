@@ -1095,12 +1095,22 @@ function criarRepo({ query, dialeto = 'postgres' }) {
       LEFT JOIN sscrop_pessoas p ON p.id = l.pessoa_id LEFT JOIN sscrop_pontos_estoque pe ON pe.id = r.ponto_estoque_id
       LEFT JOIN sscrop_tipos_documento td ON td.id = r.doc_tipo_id
     WHERE r.excluido_em IS NULL AND i.tipo_id = ? ORDER BY r.data, r.id`, [id]);
-  const auditoriaPontosEstoque = () => q('SELECT id, nome, usado_em, ativo FROM sscrop_pontos_estoque WHERE excluido_em IS NULL ORDER BY nome');
+  const auditoriaPontosEstoque = () => q('SELECT id, nome, usado_em, proprio, ativo FROM sscrop_pontos_estoque WHERE excluido_em IS NULL ORDER BY nome');
   const auditoriaPessoaNome = async (id) => (await q('SELECT nome FROM sscrop_pessoas WHERE id = ?', [id]))[0]?.nome || null;
   const auditoriaFazendas = () => q('SELECT id, nome FROM sscrop_fazendas ORDER BY nome');
   // vínculo ponto de estoque → fazenda (Auditoria › Estoque por produto): o estoque da SSCrop não separa por fazenda.
   // Fica em sup_config (chave/valor que já existe no banco), como JSON { ponto_id: fazenda_id }.
   const CHAVE_PONTOS_FAZENDA = 'auditoria_pontos_fazenda';
+  // armazém próprio ou de terceiro, apontado no portal (vale no lugar do da SSCrop): JSON { ponto_id: 'proprio' | 'terceiro' }
+  const CHAVE_ARMAZENS_TIPO = 'armazens_tipo';
+  async function armazensTipo() {
+    const [x] = await q('SELECT valor FROM sup_config WHERE chave = ?', [CHAVE_ARMAZENS_TIPO]);
+    try { const v = JSON.parse(x?.valor || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
+  }
+  async function salvarArmazensTipo(mapa) {
+    await q('DELETE FROM sup_config WHERE chave = ?', [CHAVE_ARMAZENS_TIPO]);
+    await q('INSERT INTO sup_config (chave, valor) VALUES (?, ?)', [CHAVE_ARMAZENS_TIPO, JSON.stringify(mapa)]);
+  }
   async function auditoriaPontoFazenda() {
     const [x] = await q('SELECT valor FROM sup_config WHERE chave = ?', [CHAVE_PONTOS_FAZENDA]);
     try { const v = JSON.parse(x?.valor || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
@@ -1136,7 +1146,7 @@ function criarRepo({ query, dialeto = 'postgres' }) {
     auditoriaConsultaSscrop, salvarAuditoriaConsultaSscrop,
     auditoriaTanquesAntes, salvarAuditoriaTanquesAntes,
     auditoriaEstoqueProdutos, auditoriaEstoqueProduto, auditoriaEstoqueCompras, auditoriaEstoqueRecebimentos, auditoriaPontosEstoque,
-    auditoriaFazendas, auditoriaPontoFazenda, salvarAuditoriaPontoFazenda, auditoriaPessoaNome,
+    auditoriaFazendas, auditoriaPontoFazenda, salvarAuditoriaPontoFazenda, armazensTipo, salvarArmazensTipo, auditoriaPessoaNome,
     auditoriaFornecedores, auditoriaPessoas, auditoriaRecebimentos, auditoriaNotas, auditoriaCompras, auditoriaDocsInsumo,
     auditoriaClassificacoes, classificarNotaAuditoria, auditoriaCatalogoInsumos, auditoriaNotasPorNumero, auditoriaInicioReceptor, auditoriaLancamento, notaParaPdf,
     gravar, marcarExcluidos, iniciarExecucao, finalizarExecucao, ultimasExecucoes, ultimaExecucaoOk, datasColheitas, filtros, dadosLavouras,

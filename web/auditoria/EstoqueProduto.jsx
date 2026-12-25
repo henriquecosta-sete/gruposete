@@ -72,15 +72,19 @@ function EscolherProduto({ valor, aoEscolher }) {
 function PontosFazenda({ aoSalvar, aoFechar }) {
   const [d, setD] = useState(null);
   const [mapa, setMapa] = useState({});
+  const [tipos, setTipos] = useState({}); // armazém: true = próprio, false = de terceiro
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [ok, setOk] = useState('');
   useEffect(() => {
-    pedir('/auditoria/estoque/pontos').then((x) => { setD(x); setMapa(Object.fromEntries(x.pontos.map((p) => [p.id, p.fazenda_id || '']))); }).catch((e) => setErro(e.message));
+    pedir('/auditoria/estoque/pontos').then((x) => {
+      setD(x); setMapa(Object.fromEntries(x.pontos.map((p) => [p.id, p.fazenda_id || ''])));
+      setTipos(Object.fromEntries(x.pontos.filter((p) => p.usado_em === 'P').map((p) => [p.id, p.proprio])));
+    }).catch((e) => setErro(e.message));
   }, []);
   const salvar = () => {
     setSalvando(true); setErro(''); setOk('');
-    pedir('/auditoria/estoque/pontos', { method: 'POST', body: JSON.stringify({ pontos: d.pontos.map((p) => ({ id: p.id, fazenda_id: mapa[p.id] || null })) }) })
+    pedir('/auditoria/estoque/pontos', { method: 'POST', body: JSON.stringify({ pontos: d.pontos.map((p) => ({ id: p.id, fazenda_id: mapa[p.id] || null, ...(p.usado_em === 'P' ? { proprio: Boolean(tipos[p.id]) } : {}) })) }) })
       .then((x) => { setOk(`Salvo: ${x.vinculados} ponto(s) vinculado(s).`); aoSalvar(); }).catch((e) => setErro(e.message)).finally(() => setSalvando(false));
   };
   // P: armazéns (produção); o romaneio lista, no destino da carga, os armazéns da fazenda
@@ -104,10 +108,21 @@ function PontosFazenda({ aoSalvar, aoFechar }) {
                     {d.pontos.filter((p) => p.usado_em === k).map((p) => (
                       <tr key={p.id}>
                         <td style={{ ...s.td, color: p.ativo ? COR.texto : COR.suave }}>{p.nome}{!p.ativo && ' (inativo)'}</td>
+                        {k === 'P' && (
+                          <td style={{ ...s.td, width: 190 }}>
+                            <div style={{ display: 'inline-flex', border: `1px solid ${COR.borda}`, borderRadius: 8, overflow: 'hidden' }}>
+                              {[[true, 'Próprio'], [false, 'Terceiro']].map(([v, rot]) => (
+                                <button key={rot} type="button" disabled={!d.pode_editar} onClick={() => setTipos((m) => ({ ...m, [p.id]: v }))}
+                                  style={{ border: 0, padding: '7px 12px', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: d.pode_editar ? 'pointer' : 'default',
+                                    background: Boolean(tipos[p.id]) === v ? COR.verdeForte : '#fff', color: Boolean(tipos[p.id]) === v ? '#fff' : COR.texto }}>{rot}</button>
+                              ))}
+                            </div>
+                          </td>
+                        )}
                         <td style={{ ...s.td, width: 250 }}>
-                          <select style={{ ...s.lista, width: 240, borderColor: mapa[p.id] ? undefined : AMBAR }} value={mapa[p.id] || ''} disabled={!d.pode_editar}
+                          <select style={{ ...s.lista, width: 240, borderColor: mapa[p.id] || (k === 'P' && !tipos[p.id]) ? undefined : AMBAR }} value={mapa[p.id] || ''} disabled={!d.pode_editar}
                             onChange={(e) => setMapa((m) => ({ ...m, [p.id]: e.target.value }))}>
-                            <option value="">— sem fazenda —</option>
+                            <option value="">{k === 'P' && !tipos[p.id] ? '— todas as fazendas —' : '— sem fazenda —'}</option>
                             {d.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
                           </select>
                         </td>

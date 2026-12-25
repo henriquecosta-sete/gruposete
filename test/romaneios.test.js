@@ -411,7 +411,13 @@ test('romaneios: destino na pesagem de saída (armazém da fazenda ou contrato l
   await repoPortal.salvarContratoLiberado(51, false, { nome: 'Comercial' });
   assert.deepEqual([...(await repoPortal.contratosLiberados())].sort(), [50, 52]);
   d = (await chamar('GET /romaneios/destinos', { query: { fazenda_id: '1' } })).out;
-  assert.deepEqual([d.armazens.map((a) => a.nome), d.armazens_da_fazenda, d.contratos.map((c) => c.nome)], [['Armazém A'], true, ['CT-1 · CLIENTE X']]);
+  // da fazenda: os vinculados a ela e os de terceiro sem fazenda (atendem todas)
+  assert.deepEqual([d.armazens.map((a) => a.nome), d.armazens_da_fazenda, d.contratos.map((c) => c.nome)], [['Armazém A', 'Terceiro'], true, ['CT-1 · CLIENTE X']]);
+  // próprio ou terceiro apontado no portal vale no lugar do da SSCrop
+  await repoPortal.salvarArmazensTipo({ 4: 'proprio', 2: 'terceiro' });
+  d = (await chamar('GET /romaneios/destinos', { query: { fazenda_id: '1' } })).out;
+  assert.deepEqual(d.armazens.map((a) => [a.nome, a.proprio]), [['Armazém A', true]]);
+  await repoPortal.salvarArmazensTipo({});
 
   const rc = (await chamar('POST /romaneios', { body: { fazenda_id: 1, safra_id: 10, talhao_id: 1001, motorista_nome: 'Motorista Teste', motorista_cpf: CPF, motorista_cnh: '12345678901',
     placa: 'ABC1234', peso_inicial: '15000' } })).out.romaneio;
