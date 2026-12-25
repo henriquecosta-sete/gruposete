@@ -162,7 +162,13 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
     await repo.cadastrarCaminhoesDosRomaneios(); // os dos romaneios emitidos antes do cadastro (ou se a gravação falhou)
     res.json({ caminhoes: (await repo.caminhoes()).map(caminhaoTela) });
   }));
-  router.get('/romaneios/caminhoes/placa/:placa', exigir('ver', async (req, res) => res.json({ caminhao: caminhaoTela(await repo.caminhaoDaPlaca(R.placaLimpa(req.params.placa))) })));
+  // a placa traz o caminhão do cadastro e o último motorista que veio com ele (a chegada pelo celular sugere esse)
+  router.get('/romaneios/caminhoes/placa/:placa', exigir('ver', async (req, res) => {
+    const placa = R.placaLimpa(req.params.placa);
+    const [cam, m] = await Promise.all([repo.caminhaoDaPlaca(placa), repo.ultimoMotoristaDaPlaca(placa)]);
+    res.json({ caminhao: caminhaoTela(cam), ultimo_motorista: m ? { nome: m.motorista_nome, cpf: m.motorista_cpf, cpf_fmt: R.cpfFmt(m.motorista_cpf), cnh: m.motorista_cnh,
+      categoria: m.motorista_cnh_categoria || '', em: m.emitido_em } : null });
+  }));
   router.post('/romaneios/caminhoes', exigirSalvar(async (req, res) => {
     const { dados, erros } = R.validarCaminhao(req.body || {});
     if (erros.length) return res.status(400).json({ error: erros.join(' ') });
@@ -222,16 +228,31 @@ function rotasRomaneios(router, { query, dialeto = 'postgres', rota, cfg = {}, p
 
   // chegada pelo celular: quem está na balança só tira as 2 fotos e envia; o romaneio é emitido no computador
   const lido = (v) => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
-  const chegadaParaTela = (c) => ({ id: c.id, enviado_em: c.enviado_em, enviado_por_nome: c.enviado_por_nome,
+  const chegadaParaTela = (c) => ({ id: c.id, enviado_em: c.enviado_em, enviado_por_nome: c.enviado_por_nome, placa: c.placa, placa_fmt: c.placa ? R.placaFmt(c.placa) : null,
+    motorista_nome: c.motorista_nome, motorista_cpf: c.motorista_cpf, motorista_cnh: c.motorista_cnh, motorista_cnh_categoria: c.motorista_cnh_categoria, motorista_origem: c.motorista_origem,
     cnh: c.cnh ? { id: c.cnh.id, tipo: 'cnh', leitura: lido(c.cnh.leitura) } : null, crlv: c.crlv ? { id: c.crlv.id, tipo: 'crlv', leitura: lido(c.crlv.leitura) } : null });
   router.get('/romaneios/chegadas', exigir('ver', async (req, res) => {
     res.json({ chegadas: (await repo.chegadasAguardando()).map(chegadaParaTela) });
   }));
   router.post('/romaneios/chegadas', exigir('incluir', async (req, res) => {
-    const cnh = req.body?.cnh ? await repo.documentoSolto(String(req.body.cnh)) : null;
+    // o caminhão: a placa (lida do CRLV ou digitada); a foto do CRLV é obrigatória só para caminhão fora do cadastro
+    const placa = R.placaLimpa(req.body?.placa);
+    if (!R.placaValida(placa)) return res.status(400).json({ error: 'Informe a placa do caminhão (ABC1234 ou ABC1D23).' });
     const crlv = req.body?.crlv ? await repo.documentoSolto(String(req.body.crlv)) : null;
-    if (!cnh || cnh.tipo !== 'cnh' || !crlv || crlv.tipo !== 'crlv') return res.status(400).json({ error: 'Tire as 2 fotos: a da CNH e a do CRLV.' });
-    const c = await repo.criarChegada({ cnh: cnh.id, crlv: crlv.id }, usuario(req));
+    if (req.body?.crlv && (!crlv || crlv.tipo !== 'crlv')) return res.status(400).json({ error: 'A foto do CRLV não foi encontrada: tire de novo.' });
+    if (!crlv && !(await repo.caminhaoDaPlaca(placa))) return res.status(400).json({ error: 'Caminhão fora do cadastro: tire a foto do CRLV.' });
+    // o motorista: o último desse caminhão (confirmado no celular) ou a foto da CNH de outro
+    const cnh = req.body?.cnh ? await repo.documentoSolto(String(req.body.cnh)) : null;
+    if (req.body?.cnh && (!cnh || cnh.tipo !== 'cnh')) return res.status(400).json({ error: 'A foto da CNH não foi encontrada: tire de novo.' });
+    let motorista = {};
+    let origem = 'cnh';
+    if (!cnh) {
+      const m = await repo.ultimoMotoristaDaPlaca(placa);
+      if (!m) return res.status(400).json({ error: 'Tire a foto da CNH do motorista.' });
+      motorista = { nome: m.motorista_nome, cpf: m.motorista_cpf, cnh: m.motorista_cnh, categoria: m.motorista_cnh_categoria };
+      origem = 'ultimo';
+    }
+    const c = await repo.criarChegada({ cnh: cnh?.id, crlv: crlv?.id, placa, motorista, origem }, usuario(req));
     res.json({ chegada: { id: c.id, enviado_em: c.enviado_em } });
   }));
   router.post('/romaneios/chegadas/:id/descartar', exigir('incluir', async (req, res) => {

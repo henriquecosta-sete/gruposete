@@ -1109,6 +1109,12 @@ CREATE TABLE IF NOT EXISTS lav_romaneio_chegadas (
   situacao           VARCHAR(12)   NOT NULL,
   doc_cnh_id         VARCHAR(40),
   doc_crlv_id        VARCHAR(40),
+  placa              VARCHAR(8),
+  motorista_nome     VARCHAR(255),
+  motorista_cpf      VARCHAR(11),
+  motorista_cnh      VARCHAR(11),
+  motorista_cnh_categoria VARCHAR(3),
+  motorista_origem   VARCHAR(12),
   romaneio_id        VARCHAR(40),
   enviado_por        VARCHAR(40),
   enviado_por_nome   VARCHAR(255),
@@ -1185,3 +1191,10 @@ CREATE TABLE IF NOT EXISTS lav_caminhoes (
 CREATE UNIQUE INDEX IF NOT EXISTS lav_caminhoes_placa ON lav_caminhoes (placa);
 ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS transportadora_id VARCHAR(40);
 ALTER TABLE lav_romaneios ADD COLUMN IF NOT EXISTS transportadora VARCHAR(255);
+-- chegada pelo celular: a placa (do CRLV ou digitada) e o motorista (o último do caminhão ou o da CNH)
+ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS placa VARCHAR(8);
+ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS motorista_nome VARCHAR(255);
+ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS motorista_cpf VARCHAR(11);
+ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS motorista_cnh VARCHAR(11);
+ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS motorista_cnh_categoria VARCHAR(3);
+ALTER TABLE lav_romaneio_chegadas ADD COLUMN IF NOT EXISTS motorista_origem VARCHAR(12);

@@ -307,7 +307,7 @@ test('romaneios: variedade pelo nome do talhão (Pivô 01 IPRO OLIMPO), cadastro
   await db.close();
 });
 
-test('romaneios: chegada pelo celular (2 fotos) vira fila; o romaneio emitido no computador fecha a chegada', async () => {
+test('romaneios: chegada pelo celular (caminhão primeiro; último motorista ou CNH) vira fila; o romaneio emitido no computador fecha a chegada', async () => {
   const { PGlite } = await import('@electric-sql/pglite');
   const { rotasRomaneios } = require('../server/rotas/romaneios');
   const db = new PGlite();
@@ -330,12 +330,16 @@ test('romaneios: chegada pelo celular (2 fotos) vira fila; o romaneio emitido no
   const foto = async (tipo) => (await chamar('POST /romaneios/documentos', { body: { tipo, mime: 'image/jpeg', conteudo: 'AAAA' } })).out.id;
   const cnh = await foto('cnh');
   const crlv = await foto('crlv');
-  // precisa das 2, cada uma no seu lugar
-  assert.equal((await chamar('POST /romaneios/chegadas', { body: { cnh } })).st, 400);
-  assert.equal((await chamar('POST /romaneios/chegadas', { body: { cnh: crlv, crlv: cnh } })).st, 400);
-  const ch = (await chamar('POST /romaneios/chegadas', { body: { cnh, crlv } })).out.chegada;
+  // a placa é obrigatória; caminhão fora do cadastro precisa do CRLV; sem romaneio antes, precisa da CNH; cada foto no seu lugar
+  assert.equal((await chamar('POST /romaneios/chegadas', { body: { cnh, crlv } })).st, 400);
+  assert.match((await chamar('POST /romaneios/chegadas', { body: { placa: 'ABC1234', cnh } })).out.error, /fora do cadastro/);
+  assert.match((await chamar('POST /romaneios/chegadas', { body: { placa: 'ABC1234', crlv } })).out.error, /CNH/);
+  assert.equal((await chamar('POST /romaneios/chegadas', { body: { placa: 'ABC1234', cnh: crlv, crlv: cnh } })).st, 400);
+  let r0 = await chamar('GET /romaneios/caminhoes/placa/:placa', { params: { placa: 'ABC1234' } });
+  assert.deepEqual([r0.out.caminhao, r0.out.ultimo_motorista], [null, null]);
+  const ch = (await chamar('POST /romaneios/chegadas', { body: { placa: 'abc-1234', cnh, crlv } })).out.chegada;
   let fila = (await chamar('GET /romaneios/chegadas')).out.chegadas;
-  assert.deepEqual(fila.map((c) => [c.id, c.cnh.id, c.crlv.id, c.enviado_por_nome]), [[ch.id, cnh, crlv, 'Balança']]);
+  assert.deepEqual(fila.map((c) => [c.id, c.cnh.id, c.crlv.id, c.placa_fmt, c.motorista_origem, c.enviado_por_nome]), [[ch.id, cnh, crlv, 'ABC-1234', 'cnh', 'Balança']]);
 
   // as fotos da chegada não são apagadas como soltas (mais de 2 dias)
   await db.query("UPDATE lav_romaneio_documentos SET enviado_em = '2020-01-01T00:00:00.000Z'");
@@ -351,8 +355,17 @@ test('romaneios: chegada pelo celular (2 fotos) vira fila; o romaneio emitido no
   assert.equal((await chamar('GET /romaneios/chegadas')).out.chegadas.length, 0);
   assert.equal((await db.query('SELECT romaneio_id FROM lav_romaneio_chegadas WHERE id = $1', [ch.id])).rows[0].romaneio_id, r.out.romaneio.id);
 
+  // o caminhão voltou: a placa traz o cadastro e o último motorista; "é ele" vai sem foto nenhuma
+  r0 = await chamar('GET /romaneios/caminhoes/placa/:placa', { params: { placa: 'ABC1234' } });
+  assert.equal(r0.out.caminhao.placa_fmt, 'ABC-1234');
+  assert.deepEqual([r0.out.ultimo_motorista.nome, r0.out.ultimo_motorista.cpf_fmt], ['MOTORISTA TESTE', '529.982.247-25']);
+  const volta = (await chamar('POST /romaneios/chegadas', { body: { placa: 'ABC1234' } })).out.chegada;
+  fila = (await chamar('GET /romaneios/chegadas')).out.chegadas;
+  assert.deepEqual(fila.map((c) => [c.id, c.cnh, c.crlv, c.motorista_nome, c.motorista_cpf, c.motorista_origem]), [[volta.id, null, null, 'MOTORISTA TESTE', CPF, 'ultimo']]);
+  await chamar('POST /romaneios/chegadas/:id/descartar', { params: { id: volta.id } });
+
   // descartar: some da fila e apaga as fotos soltas
-  const outra = (await chamar('POST /romaneios/chegadas', { body: { cnh: descartavel, crlv: await foto('crlv') } })).out.chegada;
+  const outra = (await chamar('POST /romaneios/chegadas', { body: { placa: 'XYZ9A87', cnh: descartavel, crlv: await foto('crlv') } })).out.chegada;
   assert.equal((await chamar('POST /romaneios/chegadas/:id/descartar', { params: { id: outra.id } })).st, 200);
   assert.equal((await chamar('POST /romaneios/chegadas/:id/descartar', { params: { id: outra.id } })).st, 404);
   fila = (await chamar('GET /romaneios/chegadas')).out.chegadas;

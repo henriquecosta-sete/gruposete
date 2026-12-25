@@ -89,12 +89,17 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
   const documentoSolto = (id) => um('SELECT id, tipo FROM lav_romaneio_documentos WHERE id = ? AND romaneio_id IS NULL', [id]);
 
   // --- chegadas pelo celular (as 2 fotos; o romaneio é emitido depois, no computador)
-  async function criarChegada({ cnh, crlv }, usuario) {
+  async function criarChegada({ cnh, crlv, placa, motorista = {}, origem }, usuario) {
     const id = novoId();
     await inserir('lav_romaneio_chegadas', { id, situacao: 'aguardando', doc_cnh_id: cnh || null, doc_crlv_id: crlv || null, romaneio_id: null,
+      placa: placa || null, motorista_nome: motorista.nome || null, motorista_cpf: motorista.cpf || null, motorista_cnh: motorista.cnh || null,
+      motorista_cnh_categoria: motorista.categoria || null, motorista_origem: origem || null,
       enviado_por: usuario?.id ? String(usuario.id) : null, enviado_por_nome: usuario?.nome || null, enviado_em: agora(), atualizado_em: agora() });
     return chegada(id);
   }
+  /** O motorista do último romaneio (não cancelado) desse caminhão: na chegada, o celular sugere ele. */
+  const ultimoMotoristaDaPlaca = (placa) => um(`SELECT motorista_nome, motorista_cpf, motorista_cnh, motorista_cnh_categoria, emitido_em FROM lav_romaneios
+    WHERE placa = ? AND situacao <> 'cancelado' ORDER BY emitido_em DESC LIMIT 1`, [placa]);
   const chegada = (id) => um('SELECT * FROM lav_romaneio_chegadas WHERE id = ?', [id]);
   /** As que aguardam o romaneio, com o que foi lido de cada foto (a mais antiga primeiro: é a fila da balança). */
   async function chegadasAguardando() {
@@ -283,7 +288,7 @@ function criarRepoRomaneios({ query, dialeto = 'postgres' }) {
   }
 
   return { transportadoras, transportadora, salvarTransportadora, caminhoes, caminhao, caminhaoDaPlaca, salvarCaminhao, cadastrarCaminhoesDosRomaneios, vincularRomaneiosDoCaminhao,
-    criarChegada, chegada, chegadasAguardando, fecharChegada,
+    criarChegada, chegada, chegadasAguardando, ultimoMotoristaDaPlaca, fecharChegada,
     fazendas, safras, talhoes, gravarDocumento, documentosDe, documento, documentoSolto, obter, criar, listar, alterar, cancelar, historico, historicoDe,
     pesagensDe, pesagensDeVarios, registrarPesagem, pesagem, removerPesagem, removerDocumento, anexarDocumento };
 }

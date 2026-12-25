@@ -187,6 +187,9 @@ function NovoRomaneio({ opcoes, chegada, aoEmitir, aoCancelar }) {
     const comPrevia = (x) => ({ ...x, previa: urlApi(`/romaneios/documentos/${x.id}`) });
     if (chegada.cnh) leuCnh(comPrevia(chegada.cnh));
     if (chegada.crlv) leuCrlv(comPrevia(chegada.crlv));
+    setD((x) => ({ ...x, placa: chegada.placa || x.placa, motorista_nome: chegada.motorista_nome || x.motorista_nome,
+      motorista_cpf: chegada.motorista_cpf ? cpfFmt(chegada.motorista_cpf) : x.motorista_cpf, motorista_cnh: chegada.motorista_cnh || x.motorista_cnh,
+      motorista_cnh_categoria: chegada.motorista_cnh_categoria || x.motorista_cnh_categoria }));
   }, [chegada?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const talhao = talhoes?.find((t) => String(t.id) === String(d.talhao_id));
@@ -368,27 +371,46 @@ function NovoRomaneio({ opcoes, chegada, aoEmitir, aoCancelar }) {
 }
 
 /**
- * No celular, na chegada do caminhão: só as 2 fotos (CNH e CRLV) e Enviar ao portal. O romaneio é emitido no
- * computador, a partir da chegada (a fila "Chegadas do celular" na lista).
+ * No celular, na chegada do caminhão: primeiro o caminhão (a foto do CRLV ou a placa digitada). A placa traz o
+ * cadastro e o último motorista que veio com ele; se for outro, "Outro motorista" e a foto da CNH. Enviar ao portal:
+ * o romaneio é emitido no computador, a partir da chegada (a fila "Chegadas do celular" na lista).
  */
 function CapturaCelular({ aoVoltar, aoPreencherTudo }) {
   const [docs, setDocs] = useState({});
+  const [placa, setPlaca] = useState('');
+  const [achado, setAchado] = useState(null); // { caminhao, ultimo_motorista } da placa; null = ainda não buscou
+  const [outro, setOutro] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
   const [enviados, setEnviados] = useState([]);
-  const c = { ...(docs.cnh?.leitura?.campos || {}), ...(docs.crlv?.leitura?.campos || {}) };
-  const nome = docs.cnh?.leitura?.campos?.motorista_nome;
-  const placa = docs.crlv?.leitura?.campos?.placa;
-  const pronto = docs.cnh && docs.crlv;
+  const placaOk = placaValida(placa);
+  useEffect(() => {
+    setAchado(null); setOutro(false);
+    if (!placaOk) return undefined;
+    let vivo = true;
+    pedir(`/romaneios/caminhoes/placa/${placaLimpa(placa)}`).then((r) => { if (vivo) setAchado(r); }).catch(() => { if (vivo) setAchado({ caminhao: null, ultimo_motorista: null }); });
+    return () => { vivo = false; };
+  }, [placaLimpa(placa)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cam = achado?.caminhao;
+  const ultimo = achado?.ultimo_motorista;
+  const usaUltimo = Boolean(ultimo) && !outro;
+  const nomeCnh = docs.cnh?.leitura?.campos?.motorista_nome;
+  const faltaCrlv = achado && !cam && !docs.crlv;
+  const okCaminhao = placaOk && achado && !faltaCrlv;
+  const okMotorista = usaUltimo || Boolean(docs.cnh);
+  const pronto = okCaminhao && okMotorista;
+  const leuCrlv = (x) => { setDocs((d) => ({ ...d, crlv: x })); const p = x.leitura?.campos?.placa; if (p) setPlaca(placaLimpa(p)); };
+  const limpar = () => { setDocs({}); setPlaca(''); setAchado(null); setOutro(false); };
   const enviar = async () => {
     setEnviando(true); setErro('');
     try {
-      await postar('/romaneios/chegadas', { cnh: docs.cnh.id, crlv: docs.crlv.id });
-      setEnviados((x) => [{ nome: c.motorista_nome, placa: c.placa, em: new Date().toISOString() }, ...x]);
-      setDocs({});
+      await postar('/romaneios/chegadas', { placa: placaLimpa(placa), crlv: docs.crlv?.id, cnh: usaUltimo ? undefined : docs.cnh?.id });
+      setEnviados((x) => [{ nome: usaUltimo ? ultimo.nome : nomeCnh, placa: placaLimpa(placa), em: new Date().toISOString() }, ...x]);
+      limpar();
       window.scrollTo(0, 0);
     } catch (e) { setErro(e.message); } finally { setEnviando(false); }
   };
+  const faltas = [!placaOk && 'a placa (foto do CRLV ou digitada)', faltaCrlv && 'a foto do CRLV (caminhão fora do cadastro)', placaOk && achado && !okMotorista && 'a foto da CNH'].filter(Boolean);
   return (
     <div style={{ maxWidth: 560 }}>
       <section style={{ ...secao, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -397,26 +419,45 @@ function CapturaCelular({ aoVoltar, aoPreencherTudo }) {
       </section>
       {enviados[0] && (
         <div style={{ background: COR.verdeClaro, color: COR.verdeForte, padding: '12px 16px', borderRadius: 12, marginBottom: 12, fontWeight: 700 }}>
-          ✓ Enviado ao portal{enviados[0].nome || enviados[0].placa ? `: ${[enviados[0].nome, enviados[0].placa].filter(Boolean).join(' · ')}` : ''}.
-          <div style={{ fontWeight: 500, fontSize: 13, marginTop: 4 }}>O romaneio é emitido no computador. Para o próximo caminhão, tire as fotos de novo.</div>
+          ✓ Enviado ao portal: {[enviados[0].placa, enviados[0].nome].filter(Boolean).join(' · ')}.
+          <div style={{ fontWeight: 500, fontSize: 13, marginTop: 4 }}>O romaneio é emitido no computador. Próximo caminhão: comece pelo CRLV.</div>
         </div>
       )}
       <section style={secao}>
-        <h2 style={tituloSecao}><Bola n={1} ok={Boolean(docs.cnh)} />Foto da CNH do motorista</h2>
-        <FotoDocumento grande tipo="cnh" rotulo="CNH" doc={docs.cnh} aoLer={(x) => setDocs((d) => ({ ...d, cnh: x }))} aoRemover={() => setDocs((d) => ({ ...d, cnh: null }))}
-          lido={nome ? `Lido: ${nome}` : 'Foto recebida.'} />
+        <h2 style={tituloSecao}><Bola n={1} ok={Boolean(okCaminhao)} />Caminhão</h2>
+        <FotoDocumento grande tipo="crlv" rotulo="CRLV" doc={docs.crlv} aoLer={leuCrlv} aoRemover={() => setDocs((d) => ({ ...d, crlv: null }))}
+          lido={docs.crlv?.leitura?.campos?.placa ? 'Placa lida: confira abaixo.' : 'Foto recebida: digite a placa abaixo.'} />
+        <Campo largo rotulo={docs.crlv ? 'Placa' : 'Ou digite a placa'} valor={placa} aoMudar={(v) => setPlaca(placaLimpa(v))} autoComplete="off" autoCapitalize="characters"
+          erro={placa && !placaOk && placa.length >= 7 ? 'Placa inválida (ABC1234 ou ABC1D23).' : null} />
+        {placaOk && !achado && <div style={{ fontSize: 13, color: COR.suave, marginTop: 8 }}>Procurando o caminhão…</div>}
+        {cam && <div style={{ fontSize: 13.5, color: COR.verdeForte, marginTop: 8, fontWeight: 600 }}>✓ Caminhão do cadastro{cam.marca_modelo ? ` · ${cam.marca_modelo}` : ''}{cam.transportadora ? ` · ${cam.transportadora}` : ''}</div>}
+        {achado && !cam && <div style={{ fontSize: 13.5, color: AMBAR, marginTop: 8, fontWeight: 600 }}>Caminhão novo: {docs.crlv ? 'entra no cadastro com o romaneio.' : 'tire a foto do CRLV.'}</div>}
       </section>
-      <section style={secao}>
-        <h2 style={tituloSecao}><Bola n={2} ok={Boolean(docs.crlv)} />Foto do CRLV do caminhão</h2>
-        <FotoDocumento grande tipo="crlv" rotulo="CRLV" doc={docs.crlv} aoLer={(x) => setDocs((d) => ({ ...d, crlv: x }))} aoRemover={() => setDocs((d) => ({ ...d, crlv: null }))}
-          lido={placa ? `Lido: placa ${placa}` : 'Foto recebida.'} />
-      </section>
+      {placaOk && achado && (
+        <section style={secao}>
+          <h2 style={tituloSecao}><Bola n={2} ok={okMotorista} />Motorista</h2>
+          {ultimo && (
+            <div style={{ border: `2px solid ${usaUltimo ? COR.verdeForte : COR.borda}`, background: usaUltimo ? COR.verdeClaro : '#fff', borderRadius: 12, padding: '12px 14px', marginBottom: 12 }}>
+              <div style={{ fontSize: 12, color: COR.suave, fontWeight: 600 }}>Último motorista com esse caminhão ({fmtData(ultimo.em)})</div>
+              <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>{ultimo.nome}</div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                <button type="button" style={{ ...(usaUltimo ? s.botao : s.botaoSec), flex: '1 1 140px', padding: '12px 14px' }} onClick={() => setOutro(false)}>{usaUltimo ? '✓ É ele' : 'É ele'}</button>
+                <button type="button" style={{ ...(outro ? s.botao : s.botaoSec), flex: '1 1 140px', padding: '12px 14px' }} onClick={() => setOutro(true)}>Outro motorista</button>
+              </div>
+            </div>
+          )}
+          {!usaUltimo && (
+            <FotoDocumento grande tipo="cnh" rotulo="CNH" doc={docs.cnh} aoLer={(x) => setDocs((d) => ({ ...d, cnh: x }))} aoRemover={() => setDocs((d) => ({ ...d, cnh: null }))}
+              lido={nomeCnh ? `Lido: ${nomeCnh}` : 'Foto recebida.'} />
+          )}
+        </section>
+      )}
       <section style={secao}>
         {erro && <div style={s.erro}>{erro}</div>}
         <button type="button" style={{ ...s.botao, width: '100%', padding: '16px 22px', fontSize: 16, opacity: pronto && !enviando ? 1 : 0.55 }} disabled={!pronto || enviando} onClick={enviar}>
           {enviando ? 'Enviando…' : 'Enviar ao portal'}
         </button>
-        {!pronto && <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 8, textAlign: 'center' }}>Falta {[!docs.cnh && 'a foto da CNH', !docs.crlv && 'a foto do CRLV'].filter(Boolean).join(' e ')}.</div>}
+        {!pronto && faltas.length > 0 && <div style={{ fontSize: 12.5, color: COR.suave, marginTop: 8, textAlign: 'center' }}>Falta {faltas.join(' e ')}.</div>}
         <button type="button" style={{ ...s.botaoSec, width: '100%', marginTop: 12, fontSize: 13.5 }} onClick={aoPreencherTudo}>Emitir o romaneio completo aqui no celular</button>
       </section>
       {enviados.length > 1 && (
@@ -447,7 +488,8 @@ function Chegadas({ chegadas, pode, aoEmitir, aoMudar }) {
           <div key={c.id} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: '10px 0', borderTop: `1px solid ${COR.linha}` }}>
             {[c.cnh, c.crlv].filter(Boolean).map((d) => <img key={d.id} src={urlApi(`/romaneios/documentos/${d.id}`)} alt={d.tipo} style={{ width: 72, height: 48, objectFit: 'cover', borderRadius: 6, border: `1px solid ${COR.borda}` }} />)}
             <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-              <div style={{ fontWeight: 700 }}>{[v.placa, m.motorista_nome].filter(Boolean).join(' · ') || 'Sem leitura: confira nas fotos'}</div>
+              <div style={{ fontWeight: 700 }}>{[c.placa_fmt || v.placa, c.motorista_nome || m.motorista_nome].filter(Boolean).join(' · ') || 'Sem leitura: confira nas fotos'}</div>
+              {c.motorista_origem === 'ultimo' && <div style={sub}>Motorista: o último desse caminhão (confirmado no celular, sem foto da CNH)</div>}
               <div style={sub}>Chegou {quando(c.enviado_em)}{c.enviado_por_nome ? ` · enviado por ${c.enviado_por_nome}` : ''}</div>
             </div>
             {pode.incluir && <button type="button" style={s.botao} onClick={() => aoEmitir(c)}>Emitir romaneio</button>}
